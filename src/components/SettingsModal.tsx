@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Check, Download, Loader2, Moon, RotateCcw, Sun, Trash2, Upload, User, X} from 'lucide-react';
+import {Check, CloudDownload, Download, Loader2, Moon, Radio, RotateCcw, Sun, Trash2, Upload, User, WifiOff, X} from 'lucide-react';
 import {formatLichessRating, getAdaptiveEngineElo, PlayerRating} from '../chess/rating';
 import {
   deleteFullStockfishCache,
@@ -15,6 +15,11 @@ interface SettingsModalProps {
   open: boolean;
   settings: EngineSettings;
   playerRating: PlayerRating;
+  isOnline: boolean;
+  syncingData: boolean;
+  lastSyncAt: string | null;
+  cachedPuzzlesCount: number;
+  onSyncLatestData: () => void;
   onChange: (next: EngineSettings) => void;
   onResetRating: () => void;
   onExportProfile: () => void;
@@ -67,6 +72,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   settings,
   playerRating,
+  isOnline,
+  syncingData,
+  lastSyncAt,
+  cachedPuzzlesCount,
+  onSyncLatestData,
   onChange,
   onResetRating,
   onExportProfile,
@@ -205,8 +215,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* Complete Profile Backup / Restore */}
               <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
-                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                  <span>Backup &amp; restore (saved on this device)</span>
+                <div className="space-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  <div>Backup &amp; restore (saved on this device)</div>
+                  <div className="text-[10.5px] text-slate-400 dark:text-slate-500">
+                    Includes settings, rating, games, puzzle &amp; blindfold stats, and followed players.
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -525,6 +538,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               label="Sound effects"
               checked={settings.soundEnabled}
               onChange={(v) => update('soundEnabled', v)}
+            />
+          </section>
+
+          <hr className="border-slate-200 dark:border-slate-800" />
+
+          {/* Offline Cache & Optional Online Features */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">Offline &amp; online sync</h3>
+              <span
+                className={`inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full ${
+                  isOnline
+                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                    : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {isOnline ? <Radio className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+                {isOnline ? 'Online' : 'Offline'}
+              </span>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-2.5">
+              <div className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                Shatranj works offline out of the box. Pull fresh daily &amp; tactical puzzles whenever connected to store them locally for offline use.
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                <span>Cached online puzzles: {cachedPuzzlesCount}</span>
+                <span>
+                  {lastSyncAt ? `Last sync: ${new Date(lastSyncAt).toLocaleDateString()}` : 'Not synced yet'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onSyncLatestData}
+                disabled={syncingData || !isOnline}
+                className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+              >
+                {syncingData ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Pulling latest puzzles &amp; data…</span>
+                  </>
+                ) : (
+                  <>
+                    <CloudDownload className="w-3.5 h-3.5" />
+                    <span>{isOnline ? 'Pull Latest Puzzles & Data' : 'Offline (Connect to Sync)'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <ToggleRow
+              label="Tournaments & live boards (optional)"
+              desc="Show live GM TV boards, OTB broadcasts, and arenas in Games tab when online"
+              checked={settings.showLiveTournaments}
+              onChange={(v) => update('showLiveTournaments', v)}
             />
           </section>
         </div>

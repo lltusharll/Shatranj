@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {ChevronRight, Flame, Lightbulb, RefreshCw, Sparkles, Trophy} from 'lucide-react';
+import {ChevronRight, CloudDownload, Flame, Lightbulb, Loader2, RefreshCw, Sparkles, Trophy, WifiOff} from 'lucide-react';
 import {PuzzleStats} from '../chess/storage';
 import {PuzzleItem} from '../chess/types';
 
@@ -8,6 +8,9 @@ interface PuzzlesTabProps {
   status: 'playing' | 'solved' | 'wrong';
   stats: PuzzleStats;
   loadingDaily: boolean;
+  isOnline: boolean;
+  totalPuzzleCount: number;
+  cachedOnlineCount: number;
   hintLevel: 0 | 1 | 2;
   hintText?: string;
   autoExplanation?: string;
@@ -16,7 +19,7 @@ interface PuzzlesTabProps {
   onHint: () => void;
   onNext: () => void;
   onRetry: () => void;
-  onLoadLichessDaily: () => void;
+  onPullLatestPuzzles: () => void;
   onShowSolution: () => void;
   solutionSanPreview?: string[];
   turnColor: 'w' | 'b';
@@ -27,6 +30,9 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
   status,
   stats,
   loadingDaily,
+  isOnline,
+  totalPuzzleCount,
+  cachedOnlineCount,
   hintLevel,
   hintText,
   autoExplanation,
@@ -35,13 +41,18 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
   onHint,
   onNext,
   onRetry,
-  onLoadLichessDaily,
+  onPullLatestPuzzles,
   onShowSolution,
   solutionSanPreview,
   turnColor,
 }) => {
   const [hintUnlocked, setHintUnlocked] = useState(false);
-  const friendlyTitle = puzzle.source === 'lichess' ? 'Lichess Daily Puzzle' : puzzle.title;
+  const friendlyTitle =
+    puzzle.source === 'lichess'
+      ? `Lichess Daily (${puzzle.rating})`
+      : puzzle.source === 'chesscom'
+      ? puzzle.title
+      : puzzle.title;
 
   useEffect(() => {
     setHintUnlocked(false);
@@ -206,43 +217,62 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
         </div>
       )}
 
-      {/* Bottom quiet controls */}
-
-      {/* Quiet secondary links — Hint hidden by default! */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-        <div className="flex items-center gap-3">
-          {status === 'playing' && !hintUnlocked && hintLevel === 0 && (
+      {/* Bottom controls + Offline-cached Pull Latest Puzzles CTA */}
+      <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            {status === 'playing' && !hintUnlocked && hintLevel === 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setHintUnlocked(true);
+                  onHint();
+                }}
+                className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-amber-600 dark:hover:text-amber-400 transition-colors"
+              >
+                <Lightbulb className="w-3.5 h-3.5" />
+                Need a hint?
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => {
-                setHintUnlocked(true);
-                onHint();
-              }}
-              className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-amber-600 dark:hover:text-amber-400 transition-colors"
+              onClick={onShowSolution}
+              className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white underline underline-offset-4 transition-colors"
             >
-              <Lightbulb className="w-3.5 h-3.5" />
-              Need a hint?
+              Explanation
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onShowSolution}
-            className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white underline underline-offset-4 transition-colors"
-          >
-            Explanation
-          </button>
+          </div>
+
+          <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+            {totalPuzzleCount} offline{cachedOnlineCount > 0 ? ` · ${cachedOnlineCount} synced` : ''}
+          </span>
         </div>
 
         <button
           type="button"
           onClick={() => {
             setHintUnlocked(false);
-            onLoadLichessDaily();
+            onPullLatestPuzzles();
           }}
-          disabled={loadingDaily}
-          className="text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline underline-offset-4 disabled:opacity-50 transition-colors"
+          disabled={loadingDaily || !isOnline}
+          className="w-full inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-55 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
         >
-          {loadingDaily ? 'Loading Lichess…' : 'Lichess Daily'}
+          {loadingDaily ? (
+            <>
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
+              <span>Pulling latest puzzles…</span>
+            </>
+          ) : !isOnline ? (
+            <>
+              <WifiOff className="w-3.5 h-3.5 text-slate-400" />
+              <span>Offline ({totalPuzzleCount} puzzles ready)</span>
+            </>
+          ) : (
+            <>
+              <CloudDownload className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>Pull Latest Puzzles (Lichess &amp; Chess.com)</span>
+            </>
+          )}
         </button>
       </div>
     </div>

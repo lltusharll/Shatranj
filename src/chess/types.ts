@@ -171,6 +171,7 @@ export interface EngineSettings {
   soundEnabled: boolean;
   boardTheme: BoardThemeId;
   darkMode: boolean;
+  showLiveTournaments: boolean;
   timeControl?: TimeControlConfig;
 }
 
@@ -192,6 +193,7 @@ export const DEFAULT_SETTINGS: EngineSettings = {
   soundEnabled: true,
   boardTheme: 'slate',
   darkMode: true,
+  showLiveTournaments: false,
   timeControl: TIME_CONTROL_PRESETS[0],
 };
 
@@ -226,6 +228,8 @@ export interface SavedGame {
   eco?: string;
   summary?: GameSummaryStats;
   analyzedMoves?: AnalyzedMove[];
+  clocksMs?: {w: number; b: number};
+  clockConfig?: {baseSeconds: number; incrementSeconds: number};
 }
 
 export interface PartialGameState {
@@ -256,7 +260,62 @@ export interface PuzzleItem {
   themes: string[];
   title: string;
   explanation: string;
-  source: 'lichess' | 'curated';
+  source: 'lichess' | 'chesscom' | 'curated';
+}
+
+export interface BroadcastRoundSummary {
+  id: string;
+  name: string;
+  ongoing?: boolean;
+  finished?: boolean;
+  startsAt?: number;
+  url?: string;
+}
+
+export interface LiveBroadcastTournament {
+  id: string;
+  name: string;
+  location?: string;
+  tc?: string;
+  playersSummary?: string;
+  url?: string;
+  tier?: number;
+  defaultRoundId?: string;
+  rounds: BroadcastRoundSummary[];
+}
+
+export interface LiveArenaTournament {
+  id: string;
+  name: string;
+  status: 'created' | 'started' | 'finished';
+  perfName: string;
+  variantKey: string;
+  clockLabel: string;
+  nbPlayers: number;
+  startsAt?: number;
+  finishesAt?: number;
+  rated: boolean;
+}
+
+export interface LiveBoardGame {
+  id: string;
+  white: string;
+  black: string;
+  whiteRating?: number;
+  blackRating?: number;
+  whiteTitle?: string;
+  blackTitle?: string;
+  result: string;
+  status?: string;
+  speed?: string;
+  openingName?: string;
+  pgn: string;
+  lastFen?: string;
+  moveCount: number;
+  isLive: boolean;
+  sourceUrl?: string;
+  clocksMs?: {w: number; b: number};
+  clockConfig?: {baseSeconds: number; incrementSeconds: number};
 }
 
 export interface EngineStatus {
@@ -266,4 +325,26 @@ export interface EngineStatus {
   depth?: number;
   nodes?: number;
   nps?: number;
+}
+
+export interface FollowedPlayer {
+  id: string;
+  displayName: string;
+  title?: string;
+  federation?: string;
+  fideId?: string;
+  chessComUsername?: string;
+  lichessUsername?: string;
+  avatarUrl?: string;
+  ratingsSnapshot?: {
+    fideStandard?: number;
+    fideRapid?: number;
+    fideBlitz?: number;
+    chessComBlitz?: number;
+    chessComRapid?: number;
+    chessComBullet?: number;
+    lichessBlitz?: number;
+  };
+  aliases: string[];
+  followedAt: string;
 }

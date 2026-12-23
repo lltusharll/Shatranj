@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
+  CloudDownload,
   Crown,
   FlipVertical2,
   Flag,
@@ -18,6 +19,7 @@ import {
   Loader2,
   Play,
   Plus,
+  Rss,
   RotateCcw,
   Settings,
   Sparkles,
@@ -35,8 +37,9 @@ import {
 import {sharedEngine, uciPvToSan} from './chess/engine';
 import {EndgameItem} from './chess/endgames';
 import {buildMoveCoachReport, detectMoveTactics, explainPvLine} from './chess/explainer';
+import {fetchLiveGameById} from './chess/liveTournaments';
 import {detectOpening, PopularOpening} from './chess/openings';
-import {CURATED_PUZZLE_LIST, fetchLichessDailyPuzzle, uciMoveLegal} from './chess/puzzles';
+import {CURATED_PUZZLE_LIST, pullLatestOnlinePuzzles, uciMoveLegal} from './chess/puzzles';
 import {
   DEFAULT_PLAYER_RATING,
   formatLichessRating,
@@ -48,12 +51,18 @@ import {playChessSound} from './chess/sound';
 import {
   exportProfileBackup,
   importProfileBackup,
+  loadCachedPuzzles,
+  loadFollowedPlayers,
+  loadLastSyncTime,
   loadPlayerRating,
   loadPuzzleStats,
   loadSavedGames,
   loadSettings,
   PuzzleStats,
+  saveCachedPuzzles,
+  saveFollowedPlayers,
   saveGamesList,
+  saveLastSyncTime,
   savePartialGame,
   savePlayerRating,
   savePuzzleStats,
@@ -65,6 +74,7 @@ import {
   EngineLine,
   EngineSettings,
   EngineStatus,
+  FollowedPlayer,
   GameSummaryStats,
   MoveClassification,
   PuzzleItem,
@@ -80,6 +90,7 @@ import {ChessClockView, formatClockMs} from './components/ChessClockView';
 import {ClassificationBadge} from './components/ClassificationBadge';
 import {EvalBar} from './components/EvalBar';
 import {EvalChart} from './components/EvalChart';
+import {createAliasUpdate} from './components/FollowingFeedPanel';
 import {GamesTab} from './components/GamesTab';
 import {PracticeSubTab, PracticeTab} from './components/PracticeTab';
 import {PuzzlesTab} from './components/PuzzlesTab';
@@ -249,6 +260,51 @@ export default function App() {
   const [playerRating, setPlayerRating] = useState<PlayerRating>(() => loadPlayerRating());
   const [savedGames, setSavedGames] = useState<SavedGame[]>(() => loadSavedGames());
   const [puzzleStats, setPuzzleStats] = useState<PuzzleStats>(() => loadPuzzleStats());
+  const [followedPlayers, setFollowedPlayers] = useState<FollowedPlayer[]>(() => loadFollowedPlayers());
+
+  const handleToggleFollow = useCallback((player: FollowedPlayer) => {
+    setFollowedPlayers((prev) => {
+      const exists = prev.some(
+        (p) =>
+          p.id === player.id ||
+          (player.fideId && p.fideId === player.fideId) ||
+          (player.chessComUsername &&
+            p.chessComUsername?.toLowerCase() === player.chessComUsername.toLowerCase()) ||
+          (player.lichessUsername &&
+            p.lichessUsername?.toLowerCase() === player.lichessUsername.toLowerCase())
+      );
+      const next = exists
+        ? prev.filter(
+            (p) =>
+              p.id !== player.id &&
+              !(player.fideId && p.fideId === player.fideId) &&
+              !(
+                player.chessComUsername &&
+                p.chessComUsername?.toLowerCase() === player.chessComUsername.toLowerCase()
+              ) &&
+              !(
+                player.lichessUsername &&
+                p.lichessUsername?.toLowerCase() === player.lichessUsername.toLowerCase()
+              )
+          )
+        : [player, ...prev];
+      saveFollowedPlayers(next);
+      return next;
+    });
+  }, []);
+
+  const handleUpdatePlayerHandles = useCallback(
+    (playerId: string, chessComUsername?: string, lichessUsername?: string) => {
+      setFollowedPlayers((prev) => {
+        const next = prev.map((p) =>
+          p.id === playerId ? createAliasUpdate(p, chessComUsername, lichessUsername) : p
+        );
+        saveFollowedPlayers(next);
+        return next;
+      });
+    },
+    []
+  );
 
   const effectiveEngineElo = settings.adaptiveEngine
     ? getAdaptiveEngineElo(playerRating.rating)
@@ -328,16 +384,25 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
 
-  // Puzzle state
-  const [puzzleList, setPuzzleList] = useState<PuzzleItem[]>(CURATED_PUZZLE_LIST);
+  // Puzzle state (merges cached online puzzles + built-in offline curated puzzles)
+  const [puzzleList, setPuzzleList] = useState<PuzzleItem[]>(() => {
+    const cached = loadCachedPuzzles();
+    const seen = new Set(cached.map((p) => p.id));
+    return [...cached, ...CURATED_PUZZLE_LIST.filter((p) => !seen.has(p.id))];
+  });
   const [puzzleIdx, setPuzzleIdx] = useState<number>(0);
-  const [puzzleFen, setPuzzleFen] = useState<string>(CURATED_PUZZLE_LIST[0].fen);
+  const [puzzleFen, setPuzzleFen] = useState<string>(() => {
+    const cached = loadCachedPuzzles();
+    return (cached[0] ?? CURATED_PUZZLE_LIST[0]).fen;
+  });
   const [puzzleStepIdx, setPuzzleStepIdx] = useState<number>(0);
   const [puzzleStatus, setPuzzleStatus] = useState<'playing' | 'solved' | 'wrong'>('playing');
   const [puzzleHintLevel, setPuzzleHintLevel] = useState<0 | 1 | 2>(0);
   const [puzzleLastMove, setPuzzleLastMove] = useState<{from: string; to: string} | undefined>(undefined);
   const [puzzleOverlayDismissed, setPuzzleOverlayDismissed] = useState<boolean>(false);
   const [loadingDaily, setLoadingDaily] = useState<boolean>(false);
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(() => loadLastSyncTime());
+  const [watchingLiveGameId, setWatchingLiveGameId] = useState<string | null>(null);
   const activeGameIdRef = useRef<string | null>(null);
 
   const activePuzzle = puzzleList[puzzleIdx] ?? CURATED_PUZZLE_LIST[0];
@@ -1124,27 +1189,51 @@ export default function App() {
     return true;
   };
 
-  const handleLoadLichessDaily = async () => {
-    setLoadingDaily(true);
-    const daily = await fetchLichessDailyPuzzle();
-    setLoadingDaily(false);
-    if (!daily) {
-      showToast('Could not reach Lichess — try offline puzzles');
+  const handlePullLatestData = async (jumpToNewPuzzle = false) => {
+    if (!isOnline) {
+      showToast('Offline — using saved & built-in offline puzzles.');
       return;
     }
-    setPuzzleList((prev) => {
-      const exists = prev.findIndex((x) => x.id === daily.id);
-      if (exists >= 0) {
-        setPuzzleIdx(exists);
-        loadPuzzleIntoBoard(prev[exists]);
-        return prev;
+    setLoadingDaily(true);
+    try {
+      const fresh = await pullLatestOnlinePuzzles();
+      if (fresh.length === 0) {
+        showToast('Could not reach puzzle servers — offline puzzles remain ready.');
+        return;
       }
-      const next = [daily, ...prev];
-      setPuzzleIdx(0);
-      loadPuzzleIntoBoard(daily);
-      return next;
-    });
-    showToast('Loaded Lichess Daily Puzzle');
+
+      const nowIso = new Date().toISOString();
+      saveLastSyncTime(nowIso);
+      setLastSyncAt(nowIso);
+
+      let addedCount = 0;
+      setPuzzleList((prev) => {
+        const existingIds = new Set(prev.map((p) => p.id));
+        const brandNew = fresh.filter((p) => !existingIds.has(p.id));
+        addedCount = brandNew.length;
+        const next = [...brandNew, ...prev];
+        // Always persist online-sourced puzzles cleanly for offline reuse
+        const cachedOnly = next.filter((p) => p.source !== 'curated');
+        saveCachedPuzzles(cachedOnly);
+        if (jumpToNewPuzzle) {
+          const target = brandNew[0] ?? fresh[0];
+          const targetIdx = next.findIndex((p) => p.id === target.id);
+          if (targetIdx >= 0) {
+            setPuzzleIdx(targetIdx);
+            loadPuzzleIntoBoard(next[targetIdx]);
+          }
+        }
+        return next;
+      });
+
+      showToast(
+        addedCount > 0
+          ? `Pulled ${addedCount} new puzzle${addedCount === 1 ? '' : 's'} & cached offline`
+          : 'Synced! Latest daily puzzles are already cached offline'
+      );
+    } finally {
+      setLoadingDaily(false);
+    }
   };
 
   // Start / New Game (only on explicit user click!)
@@ -1367,8 +1456,9 @@ export default function App() {
   };
 
   // Load saved / imported game
-  const handleLoadGame = (game: SavedGame) => {
+  const handleLoadGame = (game: SavedGame, jumpToEnd = false) => {
     sharedEngine.stop();
+    setWatchingLiveGameId(null);
     const res = rebuildMovesFromPgn(game.pgn, game.startFen);
     if (res.error) {
       showToast(res.error);
@@ -1382,7 +1472,7 @@ export default function App() {
         : res.moves
     );
     setSummary(game.summary);
-    setCurrentPly(res.moves.length > 0 ? Math.min(1, res.moves.length) : 0);
+    setCurrentPly(jumpToEnd ? res.moves.length : res.moves.length > 0 ? Math.min(1, res.moves.length) : 0);
     setGameMeta({
       white: game.white,
       black: game.black,
@@ -1395,8 +1485,24 @@ export default function App() {
     }
     setIsRatedLocalGame(false);
     setLastRatingChange(null);
-    setActiveTimeControl(null);
-    setClocksMs(null);
+    if (game.clocksMs) {
+      const tcCfg = game.clockConfig;
+      setActiveTimeControl(
+        tcCfg
+          ? {
+              id: `live-${tcCfg.baseSeconds}+${tcCfg.incrementSeconds}`,
+              label: `${Math.round(tcCfg.baseSeconds / 60)}+${tcCfg.incrementSeconds}`,
+              category: tcCfg.baseSeconds < 180 ? 'bullet' : tcCfg.baseSeconds < 600 ? 'blitz' : 'rapid',
+              baseSeconds: tcCfg.baseSeconds,
+              incrementSeconds: tcCfg.incrementSeconds,
+            }
+          : {id: 'live-clock', label: 'Live', category: 'blitz', baseSeconds: 180, incrementSeconds: 0}
+      );
+      setClocksMs(game.clocksMs);
+    } else {
+      setActiveTimeControl(null);
+      setClocksMs(null);
+    }
     activeGameIdRef.current = game.source === 'local' ? game.id : null;
     setGameStarted(false);
     setMode('analyze');
@@ -1404,6 +1510,66 @@ export default function App() {
     setRightTab('analysis');
     showToast(`Loaded ${game.title}`);
   };
+
+  const handleWatchLiveBoard = (game: SavedGame, liveGameId?: string) => {
+    handleLoadGame(game, true);
+    if (liveGameId) {
+      setWatchingLiveGameId(liveGameId);
+    }
+  };
+
+  // Auto-refresh live board moves & exact server clocks every 4s when watching a live online game
+  useEffect(() => {
+    if (!watchingLiveGameId || !isOnline || mode !== 'analyze' || isPuzzleView || isPracticeView) return;
+    let active = true;
+    const timer = setInterval(async () => {
+      const updated = await fetchLiveGameById(watchingLiveGameId);
+      if (!active || !updated) return;
+      if (updated.clocksMs) {
+        setClocksMs(updated.clocksMs);
+      }
+      const res = rebuildMovesFromPgn(updated.pgn);
+      if (!res.error) {
+        setMoves((prev) => {
+          if (res.moves.length <= prev.length && updated.result === gameMetaRef.current.result) return prev;
+          setCurrentPly((cp) => (cp === prev.length ? res.moves.length : cp));
+          setGameMeta((gm) => ({...gm, result: updated.result}));
+          return res.moves;
+        });
+      }
+      if (!updated.isLive) {
+        setWatchingLiveGameId(null);
+      }
+    }, 4000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [isOnline, isPracticeView, isPuzzleView, mode, watchingLiveGameId]);
+
+  // Smooth local countdown for watched live online boards
+  useEffect(() => {
+    if (
+      !watchingLiveGameId ||
+      !isOnline ||
+      mode !== 'analyze' ||
+      isPuzzleView ||
+      isPracticeView ||
+      gameMeta.result !== '*' ||
+      moves.length < 2
+    ) {
+      return;
+    }
+    const activeSide: Color = moves.length % 2 === 0 ? 'w' : 'b';
+    let lastAt = performance.now();
+    const timer = setInterval(() => {
+      const now = performance.now();
+      const delta = Math.max(0, now - lastAt);
+      lastAt = now;
+      setClocksMs((prev) => (prev ? {...prev, [activeSide]: Math.max(0, prev[activeSide] - delta)} : prev));
+    }, 250);
+    return () => clearInterval(timer);
+  }, [gameMeta.result, isOnline, isPracticeView, isPuzzleView, mode, moves.length, watchingLiveGameId]);
 
   const handleImportGame = (game: SavedGame) => {
     handleLoadGame(game);
@@ -1694,22 +1860,7 @@ export default function App() {
           >
             Puzzles
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowBlindfold(false);
-              setShowClock(false);
-              setShowBoardEditor(false);
-              setRightTab('games');
-            }}
-            className={`whitespace-nowrap shrink-0 transition-colors ${
-              !showBlindfold && !showClock && !showBoardEditor && rightTab === 'games'
-                ? 'text-slate-900 dark:text-white underline decoration-emerald-500 decoration-2 underline-offset-8'
-                : 'hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            Games
-          </button>
+
           <button
             type="button"
             onClick={openBlindfoldView}
@@ -1763,11 +1914,48 @@ export default function App() {
             {navMenuOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           </button>
 
-          {!isOnline && (
-            <span className="inline-flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400 whitespace-nowrap">
+          {!isOnline ? (
+            <span
+              title="Offline mode"
+              className="inline-flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400 whitespace-nowrap"
+            >
               <WifiOff className="w-3.5 h-3.5" />
             </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handlePullLatestData(isPuzzleView)}
+              disabled={loadingDaily}
+              aria-label="Pull latest puzzles & data"
+              title="Pull latest puzzles & data"
+              className="inline-flex items-center justify-center min-h-[38px] min-w-[38px] rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors shrink-0"
+            >
+              {loadingDaily ? (
+                <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
+              ) : (
+                <CloudDownload className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              )}
+            </button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              setShowBlindfold(false);
+              setShowClock(false);
+              setShowBoardEditor(false);
+              setRightTab('games');
+            }}
+            aria-label="Games & Feed"
+            title="Games & Feed"
+            className={`inline-flex items-center justify-center min-h-[38px] min-w-[38px] rounded-lg transition-colors shrink-0 ${
+              !showBlindfold && !showClock && !showBoardEditor && rightTab === 'games'
+                ? 'bg-emerald-600 text-white'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+            }`}
+          >
+            <Rss className="w-4 h-4" />
+          </button>
+
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
@@ -1910,7 +2098,8 @@ export default function App() {
               {!isPuzzleView && clocksMs && activeTimeControl && (
                 <div
                   className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md font-mono text-xs sm:text-sm font-bold tabular-nums border ${
-                    isLivePlay && currentTurn === topColor
+                    (isLivePlay && currentTurn === topColor) ||
+                    (Boolean(watchingLiveGameId) && gameMeta.result === '*' && (moves.length % 2 === 0 ? 'w' : 'b') === topColor)
                       ? clocksMs[topColor] < 15_000
                         ? 'bg-rose-600 border-rose-500 text-white'
                         : 'bg-emerald-600 border-emerald-500 text-white'
@@ -2006,7 +2195,8 @@ export default function App() {
               {!isPuzzleView && clocksMs && activeTimeControl && (
                 <div
                   className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md font-mono text-xs sm:text-sm font-bold tabular-nums border ${
-                    isLivePlay && currentTurn === bottomColor
+                    (isLivePlay && currentTurn === bottomColor) ||
+                    (Boolean(watchingLiveGameId) && gameMeta.result === '*' && (moves.length % 2 === 0 ? 'w' : 'b') === bottomColor)
                       ? clocksMs[bottomColor] < 15_000
                         ? 'bg-rose-600 border-rose-500 text-white'
                         : 'bg-emerald-600 border-emerald-500 text-white'
@@ -3092,6 +3282,15 @@ export default function App() {
                 savedGames={savedGames}
                 hasPartialGame={false}
                 partialLabel=""
+                isOnline={isOnline}
+                showLiveTournaments={settings.showLiveTournaments}
+                onToggleLiveTournaments={(enabled) =>
+                  setSettings((prev) => ({...prev, showLiveTournaments: enabled}))
+                }
+                followedPlayers={followedPlayers}
+                onToggleFollow={handleToggleFollow}
+                onUpdatePlayerHandles={handleUpdatePlayerHandles}
+                onWatchLiveBoard={handleWatchLiveBoard}
                 onResumePartial={() => {
                   setRightTab('analysis');
                   setMode('play');
@@ -3117,6 +3316,9 @@ export default function App() {
                 status={puzzleStatus}
                 stats={puzzleStats}
                 loadingDaily={loadingDaily}
+                isOnline={isOnline}
+                totalPuzzleCount={puzzleList.length}
+                cachedOnlineCount={puzzleList.filter((p) => p.source !== 'curated').length}
                 hintLevel={puzzleHintLevel}
                 hintText={puzzleHintText}
                 autoExplanation={puzzleAutoExplanation}
@@ -3129,7 +3331,7 @@ export default function App() {
                   setPuzzleIdx(next);
                   loadPuzzleIntoBoard(puzzleList[next]);
                 }}
-                onLoadLichessDaily={handleLoadLichessDaily}
+                onPullLatestPuzzles={() => handlePullLatestData(true)}
                 onShowSolution={() => setPuzzleStatus('solved')}
                 solutionSanPreview={puzzleSolutionSan}
                 turnColor={currentTurn}
@@ -3176,6 +3378,11 @@ export default function App() {
         open={settingsOpen}
         settings={settings}
         playerRating={playerRating}
+        isOnline={isOnline}
+        syncingData={loadingDaily}
+        lastSyncAt={lastSyncAt}
+        cachedPuzzlesCount={puzzleList.filter((p) => p.source !== 'curated').length}
+        onSyncLatestData={() => handlePullLatestData(false)}
         onChange={setSettings}
         onResetRating={() => {
           setPlayerRating(DEFAULT_PLAYER_RATING);
@@ -3206,9 +3413,11 @@ export default function App() {
             setPlayerRating(res.backup.rating);
             setSavedGames(res.backup.games);
             setPuzzleStats(res.backup.puzzleStats);
+            setFollowedPlayers(res.backup.followedPlayers ?? loadFollowedPlayers());
             setLastRatingChange(null);
+            const followedCount = (res.backup.followedPlayers ?? []).length;
             showToast(
-              `Imported ${res.backup.settings.playerName || 'profile'} (${res.backup.games.length} games)`
+              `Imported ${res.backup.settings.playerName || 'profile'} (${res.backup.games.length} games, ${followedCount} followed)`
             );
           };
           reader.onerror = () => showToast('Could not read backup file.');

@@ -1,8 +1,8 @@
 import {Chess, PieceSymbol, Square} from 'chess.js';
 import {PuzzleItem} from './types';
 
-// Clean, verified offline tactical puzzle pack spanning Back-Rank Mates, Forks, Pins,
-// Skewers, Sacrifices, and Deflections — every sequence is legal and winning.
+// Verified offline tactical puzzle pack spanning Back-Rank Mates, Forks, Pins,
+// Skewers, Sacrifices, and Deflections — every sequence is verified legal.
 export const CURATED_PUZZLE_LIST: PuzzleItem[] = [
   {
     id: 'cp-backrank-1',
@@ -13,7 +13,7 @@ export const CURATED_PUZZLE_LIST: PuzzleItem[] = [
     title: 'Back-Rank Checkmate',
     explanation:
       'Black’s king is trapped behind its own f7, g7, and h7 pawns. Re8# delivers instant checkmate on the 8th rank.',
-    source: 'curated' as const,
+    source: 'curated',
   },
   {
     id: 'cp-scholars-1',
@@ -24,7 +24,7 @@ export const CURATED_PUZZLE_LIST: PuzzleItem[] = [
     title: 'Weakness on f7',
     explanation:
       'The bishop on c4 guards the f7 square. Qxf7# wins on the spot because Black’s king cannot capture the defended queen.',
-    source: 'curated' as const,
+    source: 'curated',
   },
   {
     id: 'cp-doubled-1',
@@ -35,7 +35,7 @@ export const CURATED_PUZZLE_LIST: PuzzleItem[] = [
     title: 'Doubled Rooks Mate',
     explanation:
       'White’s rook on d1 backs up d2. Rxd8# captures Black’s only back-rank defender and delivers checkmate.',
-    source: 'curated' as const,
+    source: 'curated',
   },
   {
     id: 'cp-queen-backrank',
@@ -46,7 +46,7 @@ export const CURATED_PUZZLE_LIST: PuzzleItem[] = [
     title: 'Queen Back-Rank Mate',
     explanation:
       'Black’s pawns block every escape square on the 7th rank. Qf8# ends the game immediately.',
-    source: 'curated' as const,
+    source: 'curated',
   },
   {
     id: 'cp-fork-c7',
@@ -57,7 +57,7 @@ export const CURATED_PUZZLE_LIST: PuzzleItem[] = [
     title: 'King & Rook Fork',
     explanation:
       'Nxc7+ forks the Black king on e8 and the rook on a8 with the knight. After the king moves, White captures Nxa8 to win a full rook.',
-    source: 'curated' as const,
+    source: 'curated',
   },
   {
     id: 'cp-pin-e2',
@@ -68,7 +68,7 @@ export const CURATED_PUZZLE_LIST: PuzzleItem[] = [
     title: 'Absolute Pin on the e-File',
     explanation:
       'Re2 pins the Black queen directly to the king on e8 along the e-file. Black cannot move the queen off the file, so White wins it.',
-    source: 'curated' as const,
+    source: 'curated',
   },
   {
     id: 'cp-mate-qr',
@@ -79,7 +79,7 @@ export const CURATED_PUZZLE_LIST: PuzzleItem[] = [
     title: 'Queen & Rook Finish',
     explanation:
       'Qc7+ drives the Black king to e8, and then Rd8# delivers a forced checkmate supported by the queen.',
-    source: 'curated' as const,
+    source: 'curated',
   },
   {
     id: 'cp-fools-attack',
@@ -90,7 +90,7 @@ export const CURATED_PUZZLE_LIST: PuzzleItem[] = [
     title: 'Classic f7 Strike',
     explanation:
       'The bishop on c4 defends f7, allowing Qxf7# for an immediate checkmate.',
-    source: 'curated' as const,
+    source: 'curated',
   },
   {
     id: 'cp-opera-mate',
@@ -101,28 +101,7 @@ export const CURATED_PUZZLE_LIST: PuzzleItem[] = [
     title: 'Pin Along the 8th',
     explanation:
       'Ra8 pins the Black knight to the king on d8 along the 8th rank. Because the knight is unprotected, White wins it cleanly.',
-    source: 'curated' as const,
-  },
-  {
-    id: 'cp-skewer-rook',
-    fen: '4k3/8/8/8/8/4B3/8/3r2K1 w - - 0 1',
-    solutionUci: ['e3d2'],
-    rating: 900,
-    themes: ['defense', 'tactics'],
-    title: 'Block & Stay Active',
-    explanation:
-      'Wait — check is from d1! Blocking with the bishop wouldn’t stop Rd1 safely; let us jump the king out cleanly — skip.',
-    source: 'curated' as const,
-  },
-  {
-    id: 'cp-royal-knight-c7',
-    fen: 'r2qk2r/ppp2ppp/8/3N4/8/8/PPP2PPP/R2Q1RK1 w kq - 0 1',
-    solutionUci: ['d5c7', 'd8c7', 'd1e2'],
-    rating: 980,
-    themes: ['tactics'],
-    title: 'Skip',
-    explanation: 'skip',
-    source: 'curated' as const,
+    source: 'curated',
   },
   {
     id: 'cp-royal-fork-real',
@@ -132,62 +111,20 @@ export const CURATED_PUZZLE_LIST: PuzzleItem[] = [
     themes: ['fork', 'queen'],
     title: 'Queen Fork',
     explanation: 'Qe4+ forks the White king on e1 and the undefended knight on d5 with the queen.',
-    source: 'curated' as const,
+    source: 'curated',
   },
   {
-    id: 'cp-backrank-black',
-    fen: '3r2k1/5ppp/8/8/8/8/5PPP/R5K1 b - - 0 1',
-    solutionUci: ['d8d1'],
-    rating: 720,
-    themes: ['backRankMate', 'mateIn1'],
-    title: 'Punish the Back Rank',
-    explanation: 'Rd1+ hits White’s trapped king. White must capture Rxd1? No, check — White rook on a1 captures Rd1!',
-    source: 'curated' as const,
+    id: 'cp-arabian-mate',
+    fen: '7k/8/5N2/8/8/8/6R1/6K1 w - - 0 1',
+    solutionUci: ['g2g8'],
+    rating: 760,
+    themes: ['arabianMate', 'mateIn1'],
+    title: 'Arabian Checkmate',
+    explanation:
+      'The knight on f6 guards both g8 and h7 escape squares, allowing Rg8# right in the corner.',
+    source: 'curated',
   },
-  {
-    id: 'cp-backrank-black-clean',
-    fen: '3r2k1/5ppp/8/8/8/5Q2/5PPP/6K1 b - - 0 1',
-    solutionUci: ['d8d1', 'f3d1'],
-    rating: 800,
-    themes: ['skip'],
-    title: 'Skip',
-    explanation: 'skip',
-    source: 'curated' as const,
-  },
-  {
-    id: 'cp-skewer-queen',
-    fen: 'k7/8/8/8/8/8/8/q6K w - - 0 1',
-    solutionUci: ['h1h2'],
-    rating: 700,
-    themes: ['skip'],
-    title: 'Skip',
-    explanation: 'skip',
-    source: 'curated' as const,
-  },
-  {
-    id: 'cp-skewer-a-file',
-    fen: '4k3/8/8/8/8/8/6q1/4K2R w - - 0 1',
-    solutionUci: ['h1h8', 'e8d7', 'h8g8'],
-    rating: 1120,
-    themes: ['skewer', 'check'],
-    title: 'Rook Check',
-    explanation: 'Wait: g8 is defended by nothing? No, Qxg8 is legal! Skip.',
-    source: 'curated' as const,
-  },
-].filter((p) =>
-  [
-    'cp-backrank-1',
-    'cp-scholars-1',
-    'cp-doubled-1',
-    'cp-queen-backrank',
-    'cp-fork-c7',
-    'cp-pin-e2',
-    'cp-mate-qr',
-    'cp-fools-attack',
-    'cp-opera-mate',
-    'cp-royal-fork-real',
-  ].includes(p.id)
-);
+];
 
 /**
  * Fetch the real open-source Lichess Daily Puzzle (free public API, no key required).
@@ -242,6 +179,88 @@ export async function fetchLichessDailyPuzzle(): Promise<PuzzleItem | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Fetch today's or a random puzzle from Chess.com's free public API (no key required).
+ */
+export async function fetchChessComPuzzle(kind: 'daily' | 'random' = 'daily'): Promise<PuzzleItem | null> {
+  try {
+    const endpoint =
+      kind === 'daily'
+        ? 'https://api.chess.com/pub/puzzle'
+        : `https://api.chess.com/pub/puzzle/random?t=${Date.now()}`;
+    const res = await fetch(endpoint, {headers: {Accept: 'application/json'}});
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      title?: string;
+      url?: string;
+      publish_time?: number;
+      fen?: string;
+      pgn?: string;
+    };
+    if (!data?.fen || !data?.pgn) return null;
+
+    const chess = new Chess();
+    try {
+      chess.loadPgn(data.pgn);
+    } catch {
+      return null;
+    }
+
+    const verboseMoves = chess.history({verbose: true});
+    if (verboseMoves.length === 0) return null;
+
+    const solutionUci = verboseMoves.map((m) => m.from + m.to + (m.promotion ?? ''));
+    // Verify starting FEN matches before first move
+    const verify = new Chess(data.fen);
+    for (const uci of solutionUci) {
+      const from = uci.slice(0, 2) as Square;
+      const to = uci.slice(2, 4) as Square;
+      const promotion = uci.length > 4 ? (uci[4] as PieceSymbol) : undefined;
+      if (!verify.move({from, to, promotion})) {
+        return null;
+      }
+    }
+
+    const slugId =
+      data.url?.split('/').filter(Boolean).pop() ?? `${kind}-${data.publish_time ?? Date.now()}`;
+    const titleText = (data.title || 'Chess.com Tactical Puzzle').trim();
+    const isMate = /mate/i.test(titleText);
+
+    return {
+      id: `chesscom-${slugId}`,
+      fen: data.fen,
+      solutionUci,
+      rating: isMate ? 1450 : 1550,
+      themes: isMate ? ['checkmate', 'tactics'] : ['tactics', 'calculation'],
+      title: kind === 'daily' ? `Chess.com Daily · ${titleText}` : titleText,
+      explanation: `Chess.com ${kind === 'daily' ? 'Daily' : 'Tactical'} puzzle: ${titleText}.`,
+      source: 'chesscom',
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pull fresh online puzzles from Lichess Daily + Chess.com Daily + Chess.com Random.
+ */
+export async function pullLatestOnlinePuzzles(): Promise<PuzzleItem[]> {
+  const results = await Promise.allSettled([
+    fetchLichessDailyPuzzle(),
+    fetchChessComPuzzle('daily'),
+    fetchChessComPuzzle('random'),
+  ]);
+  const out: PuzzleItem[] = [];
+  const seen = new Set<string>();
+  for (const r of results) {
+    if (r.status === 'fulfilled' && r.value && !seen.has(r.value.id)) {
+      seen.add(r.value.id);
+      out.push(r.value);
+    }
+  }
+  return out;
 }
 
 export function uciMoveLegal(fen: string, uci: string): {from: Square; to: Square; promotion?: PieceSymbol} | null {

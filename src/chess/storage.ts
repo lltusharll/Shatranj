@@ -1,13 +1,16 @@
 import {DEFAULT_PLAYER_RATING, PlayerRating} from './rating';
-import {DEFAULT_SETTINGS, EngineSettings, PartialGameState, SavedGame} from './types';
+import {DEFAULT_SETTINGS, EngineSettings, FollowedPlayer, PartialGameState, PuzzleItem, SavedGame} from './types';
 
 const KEYS = {
   settings: 'shatranj_settings_v1',
   partial: 'shatranj_partial_v1',
   games: 'shatranj_saved_games_v1',
   puzzleStreak: 'shatranj_puzzle_streak_v1',
+  cachedPuzzles: 'shatranj_cached_puzzles_v1',
+  lastSyncAt: 'shatranj_last_sync_v1',
   rating: 'shatranj_rating_v1',
   blindfoldStats: 'shatranj_blindfold_stats_v1',
+  followedPlayers: 'shatranj_followed_players_v1',
 };
 
 // Backward-compatible fallback keys from earlier Apex Chess naming
@@ -187,6 +190,48 @@ export function savePuzzleStats(stats: PuzzleStats): void {
   }
 }
 
+export function loadCachedPuzzles(): PuzzleItem[] {
+  try {
+    const raw = localStorage.getItem(KEYS.cachedPuzzles);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as PuzzleItem[];
+    return Array.isArray(parsed)
+      ? parsed.filter((p) => p && typeof p.id === 'string' && typeof p.fen === 'string' && Array.isArray(p.solutionUci) && p.solutionUci.length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCachedPuzzles(puzzles: PuzzleItem[]): void {
+  try {
+    // Cap at 80 most recently pulled online puzzles to keep localStorage lightweight
+    localStorage.setItem(KEYS.cachedPuzzles, JSON.stringify(puzzles.slice(0, 80)));
+  } catch {
+    try {
+      localStorage.setItem(KEYS.cachedPuzzles, JSON.stringify(puzzles.slice(0, 30)));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function loadLastSyncTime(): string | null {
+  try {
+    return localStorage.getItem(KEYS.lastSyncAt);
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastSyncTime(iso: string): void {
+  try {
+    localStorage.setItem(KEYS.lastSyncAt, iso);
+  } catch {
+    // ignore
+  }
+}
+
 export function loadBlindfoldStats(): BlindfoldStats {
   try {
     const raw = localStorage.getItem(KEYS.blindfoldStats);
@@ -228,6 +273,27 @@ export function saveBlindfoldStats(stats: BlindfoldStats): void {
   }
 }
 
+export function loadFollowedPlayers(): FollowedPlayer[] {
+  try {
+    const raw = localStorage.getItem(KEYS.followedPlayers);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as FollowedPlayer[];
+    return Array.isArray(parsed)
+      ? parsed.filter((p) => p && typeof p.id === 'string' && typeof p.displayName === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveFollowedPlayers(players: FollowedPlayer[]): void {
+  try {
+    localStorage.setItem(KEYS.followedPlayers, JSON.stringify(players.slice(0, 60)));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export interface ProfileBackup {
   app: 'shatranj';
   version: 1;
@@ -237,6 +303,7 @@ export interface ProfileBackup {
   games: SavedGame[];
   puzzleStats: PuzzleStats;
   blindfoldStats: BlindfoldStats;
+  followedPlayers?: FollowedPlayer[];
 }
 
 export function exportProfileBackup(): ProfileBackup {
@@ -249,6 +316,7 @@ export function exportProfileBackup(): ProfileBackup {
     games: loadSavedGames().filter((g) => g.source === 'local' && g.result && g.result !== '*'),
     puzzleStats: loadPuzzleStats(),
     blindfoldStats: loadBlindfoldStats(),
+    followedPlayers: loadFollowedPlayers(),
   };
 }
 
@@ -309,11 +377,16 @@ export function importProfileBackup(
         }
       : loadBlindfoldStats();
 
+  const nextFollowedPlayers: FollowedPlayer[] = Array.isArray(obj.followedPlayers)
+    ? obj.followedPlayers.filter((p) => p && typeof p.id === 'string' && typeof p.displayName === 'string')
+    : loadFollowedPlayers();
+
   saveSettings(nextSettings);
   savePlayerRating(nextRating);
   saveGamesList(nextGames);
   savePuzzleStats(nextPuzzleStats);
   saveBlindfoldStats(nextBlindfoldStats);
+  saveFollowedPlayers(nextFollowedPlayers);
 
   return {
     ok: true,
@@ -326,6 +399,7 @@ export function importProfileBackup(
       games: nextGames,
       puzzleStats: nextPuzzleStats,
       blindfoldStats: nextBlindfoldStats,
+      followedPlayers: nextFollowedPlayers,
     },
   };
 }
