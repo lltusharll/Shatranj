@@ -1,14 +1,18 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Chess, Color, PieceSymbol, Square} from 'chess.js';
 import {
+  BookOpen,
   ChevronDown,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Clock,
+  Crown,
   FlipVertical2,
   Flag,
+  Grid,
   Handshake,
   Lightbulb,
   Loader2,
@@ -29,8 +33,9 @@ import {
   formatEval,
 } from './chess/classifier';
 import {sharedEngine, uciPvToSan} from './chess/engine';
+import {EndgameItem} from './chess/endgames';
 import {buildMoveCoachReport, detectMoveTactics, explainPvLine} from './chess/explainer';
-import {detectOpening} from './chess/openings';
+import {detectOpening, PopularOpening} from './chess/openings';
 import {CURATED_PUZZLE_LIST, fetchLichessDailyPuzzle, uciMoveLegal} from './chess/puzzles';
 import {
   DEFAULT_PLAYER_RATING,
@@ -65,13 +70,18 @@ import {
   PuzzleItem,
   RightPanelTab,
   SavedGame,
+  TIME_CONTROL_PRESETS,
+  TimeControlConfig,
 } from './chess/types';
 import {BlindfoldView} from './components/BlindfoldView';
-import {ChessBoard} from './components/ChessBoard';
+import {BoardEditorView} from './components/BoardEditorView';
+import {ChessBoard, MAX_PREMOVES, PremoveMove} from './components/ChessBoard';
+import {ChessClockView, formatClockMs} from './components/ChessClockView';
 import {ClassificationBadge} from './components/ClassificationBadge';
 import {EvalBar} from './components/EvalBar';
 import {EvalChart} from './components/EvalChart';
 import {GamesTab} from './components/GamesTab';
+import {PracticeSubTab, PracticeTab} from './components/PracticeTab';
 import {PuzzlesTab} from './components/PuzzlesTab';
 import {SettingsModal} from './components/SettingsModal';
 import {ShatranjIcon} from './components/ShatranjIcon';
@@ -257,6 +267,11 @@ export default function App() {
   const [mode, setMode] = useState<AppMode>('play');
   const [rightTab, setRightTab] = useState<RightPanelTab>('analysis');
   const [showBlindfold, setShowBlindfold] = useState<boolean>(false);
+  const [showClock, setShowClock] = useState<boolean>(false);
+  const [showBoardEditor, setShowBoardEditor] = useState<boolean>(false);
+  const [practiceSubTab, setPracticeSubTab] = useState<PracticeSubTab>('openings');
+  const [selectedOpening, setSelectedOpening] = useState<PopularOpening | null>(null);
+  const [selectedEndgame, setSelectedEndgame] = useState<EndgameItem | null>(null);
   const [offeringDraw, setOfferingDraw] = useState<boolean>(false);
   const [isRatedLocalGame, setIsRatedLocalGame] = useState<boolean>(true);
   const [activeOpponentElo, setActiveOpponentElo] = useState<number>(effectiveEngineElo);
@@ -267,12 +282,31 @@ export default function App() {
     reason: '',
   });
   const [summary, setSummary] = useState<GameSummaryStats | undefined>(undefined);
-  const [lastRatingChange, setLastRatingChange] = useState<{delta: number; newRating: number; oppElo: number} | null>(null);
+  const [lastRatingChange, setLastRatingChange] = useState<{
+    delta: number;
+    newRating: number;
+    oppElo: number;
+    oppDelta: number;
+    oppNewElo: number;
+  } | null>(null);
 
   // Critical UX rule: NEVER auto-start computer play when opening the app!
   const [gameStarted, setGameStarted] = useState<boolean>(false);
   const [engineThinking, setEngineThinking] = useState<boolean>(false);
+  const [premoves, setPremoves] = useState<PremoveMove[]>([]);
   const [setupColorChoice, setSetupColorChoice] = useState<'w' | 'b' | 'random'>('w');
+
+  // Time control & live player clocks
+  const [setupTimeControl, setSetupTimeControl] = useState<TimeControlConfig>(
+    () => settings.timeControl ?? TIME_CONTROL_PRESETS[0]
+  );
+  const [showCustomTime, setShowCustomTime] = useState<boolean>(false);
+  const [customMinutes, setCustomMinutes] = useState<number>(10);
+  const [customIncrement, setCustomIncrement] = useState<number>(5);
+  const [activeTimeControl, setActiveTimeControl] = useState<TimeControlConfig | null>(null);
+  const [clocksMs, setClocksMs] = useState<{w: number; b: number} | null>(null);
+  const clocksRef = useRef<{w: number; b: number} | null>(null);
+  clocksRef.current = clocksMs;
 
   // Engine analysis state
   const [engineLines, setEngineLines] = useState<EngineLine[]>([]);
@@ -307,12 +341,38 @@ export default function App() {
   const activeGameIdRef = useRef<string | null>(null);
 
   const activePuzzle = puzzleList[puzzleIdx] ?? CURATED_PUZZLE_LIST[0];
-  const isPuzzleView = rightTab === 'puzzles' && !showBlindfold;
+  const isPuzzleView = rightTab === 'puzzles' && !showBlindfold && !showClock && !showBoardEditor;
+  const isPracticeView = rightTab === 'practice' && !showBlindfold && !showClock && !showBoardEditor;
 
   // Clear separation between live playing and learning/analysis!
-  const isLivePlay = mode === 'play' && gameStarted && gameMeta.result === '*' && !isPuzzleView && !showBlindfold;
+  const isLivePlay =
+    mode === 'play' &&
+    gameStarted &&
+    gameMeta.result === '*' &&
+    !isPuzzleView &&
+    !isPracticeView &&
+    !showBlindfold &&
+    !showClock &&
+    !showBoardEditor;
 
   const movesScrollRef = useRef<HTMLDivElement | null>(null);
+  const movesRef = useRef(moves);
+  movesRef.current = moves;
+  const gameMetaRef = useRef(gameMeta);
+  gameMetaRef.current = gameMeta;
+  const startFenRef = useRef(startFen);
+  startFenRef.current = startFen;
+
+  const playerRatingRef = useRef(playerRating);
+  playerRatingRef.current = playerRating;
+
+  const navigateToPly = useCallback((target: number | ((prev: number) => number)) => {
+    setPremoves([]);
+    setCurrentPly((prev) => {
+      const next = typeof target === 'function' ? target(prev) : target;
+      return Math.max(0, Math.min(movesRef.current.length, next));
+    });
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -432,6 +492,11 @@ export default function App() {
       if (lastSavedSigRef.current === sig) return;
       lastSavedSigRef.current = sig;
 
+      let playerRatingAfter: number | undefined;
+      let playerRatingDelta: number | undefined;
+      let engineRatingAfter: number | undefined;
+      let engineRatingDelta: number | undefined;
+
       // Update Glicko-2 rating for rated games vs Stockfish (require at least 2 plies)
       if (isRatedLocalGame && finalMoves.length >= 2) {
         const outcome: 1 | 0.5 | 0 =
@@ -440,17 +505,34 @@ export default function App() {
             : (result === '1-0' && playerColor === 'w') || (result === '0-1' && playerColor === 'b')
             ? 1
             : 0;
-        setPlayerRating((prev) => {
-          const updated = updateGlicko2(prev, activeOpponentElo, outcome);
-          setLastRatingChange({
-            delta: updated.lastDelta ?? 0,
-            newRating: updated.rating,
-            oppElo: activeOpponentElo,
-          });
-          const sign = (updated.lastDelta ?? 0) >= 0 ? '+' : '';
-          showToast(`Game saved · Rating ${updated.rating} (${sign}${updated.lastDelta ?? 0})`);
-          return updated;
+        const prevPlayer = playerRatingRef.current;
+        const updatedPlayer = updateGlicko2(prevPlayer, activeOpponentElo, outcome);
+        const pDelta = updatedPlayer.lastDelta ?? updatedPlayer.rating - prevPlayer.rating;
+
+        const engineBase: PlayerRating = {
+          ...DEFAULT_PLAYER_RATING,
+          rating: activeOpponentElo,
+          rd: 80,
+        };
+        const engineOutcome = (1 - outcome) as 1 | 0.5 | 0;
+        const updatedEngine = updateGlicko2(engineBase, prevPlayer.rating, engineOutcome, prevPlayer.rd);
+        const eDelta = updatedEngine.lastDelta ?? updatedEngine.rating - activeOpponentElo;
+
+        playerRatingAfter = updatedPlayer.rating;
+        playerRatingDelta = pDelta;
+        engineRatingAfter = updatedEngine.rating;
+        engineRatingDelta = eDelta;
+
+        setPlayerRating(updatedPlayer);
+        setLastRatingChange({
+          delta: pDelta,
+          newRating: updatedPlayer.rating,
+          oppElo: activeOpponentElo,
+          oppDelta: eDelta,
+          oppNewElo: updatedEngine.rating,
         });
+        const sign = pDelta >= 0 ? '+' : '';
+        showToast(`Game saved · Rating ${updatedPlayer.rating} (${sign}${pDelta})`);
       } else {
         showToast(`Game saved · ${result}`);
       }
@@ -472,6 +554,10 @@ export default function App() {
         source: 'local',
         playerColor,
         engineElo: activeOpponentElo,
+        playerRatingAfter,
+        playerRatingDelta,
+        engineRatingAfter,
+        engineRatingDelta,
         openingName: latestOpening?.openingName,
         eco: latestOpening?.eco,
       };
@@ -551,9 +637,23 @@ export default function App() {
       setCurrentPly(nextMoves.length);
       setSummary(undefined);
       setHintMoveUci(null);
+      if (!isLivePlay) {
+        setSelectedOpening((prev) => {
+          if (!prev) return null;
+          const prevTokens = prev.moves.trim().split(/\s+/);
+          return sanHist.every((s, idx) => prevTokens[idx] === s) ? prev : null;
+        });
+      }
+
+      const go = getGameOverInfo(newFen);
+
+      // Add Fischer increment to the side that just moved during a live timed game
+      if (isLivePlay && activeTimeControl && activeTimeControl.baseSeconds > 0 && !go.over && activeTimeControl.incrementSeconds > 0) {
+        const incMs = activeTimeControl.incrementSeconds * 1000;
+        setClocksMs((prev) => (prev ? {...prev, [mv.color]: prev[mv.color] + incMs} : prev));
+      }
 
       // Sound effect
-      const go = getGameOverInfo(newFen);
       if (go.over) {
         playChessSound('end', settings.soundEnabled);
         setGameMeta((prev) => ({...prev, result: go.result, reason: go.reason}));
@@ -570,10 +670,51 @@ export default function App() {
 
       return true;
     },
-    [currentPly, gameMeta.black, gameMeta.white, moves, recordCompletedGame, settings.soundEnabled, startFen]
+    [activeTimeControl, currentPly, gameMeta.black, gameMeta.white, isLivePlay, moves, recordCompletedGame, settings.soundEnabled, startFen]
   );
 
-  // Computer auto-response in Play mode (matched dynamically to current opponent Elo!)
+  // Live Chess Clock countdown during timed games vs Stockfish
+  useEffect(() => {
+    if (!isLivePlay || !activeTimeControl || activeTimeControl.baseSeconds <= 0) return;
+    if (reviewing || gameMeta.result !== '*') return;
+    // Start ticking once White makes move 1 (or immediately on move 1 if Stockfish plays White)
+    if (moves.length === 0 && currentTurn === playerColor) return;
+
+    let lastAt = performance.now();
+    const timer = setInterval(() => {
+      const now = performance.now();
+      const delta = Math.max(0, now - lastAt);
+      lastAt = now;
+
+      const cur = clocksRef.current;
+      if (!cur) return;
+      const nextVal = Math.max(0, cur[currentTurn] - delta);
+      if (nextVal <= 0) {
+        setClocksMs({...cur, [currentTurn]: 0});
+        sharedEngine.stop();
+        const winnerResult = currentTurn === 'w' ? '0-1' : '1-0';
+        const loserLabel = currentTurn === 'w' ? 'White' : 'Black';
+        const reason = `${loserLabel} lost on time`;
+        playChessSound('end', settings.soundEnabled);
+        setGameMeta((prev) => ({...prev, result: winnerResult, reason}));
+        setGameStarted(false);
+        recordCompletedGame(
+          movesRef.current,
+          winnerResult,
+          reason,
+          gameMetaRef.current.white,
+          gameMetaRef.current.black,
+          startFenRef.current
+        );
+      } else {
+        setClocksMs({...cur, [currentTurn]: nextVal});
+      }
+    }, 100);
+
+    return () => clearInterval(timer);
+  }, [activeTimeControl, currentTurn, gameMeta.result, isLivePlay, moves.length, playerColor, recordCompletedGame, reviewing, settings.soundEnabled]);
+
+  // Computer auto-response in Play mode (matched dynamically to current opponent Elo & clock!)
   useEffect(() => {
     if (!isLivePlay || reviewing) return;
     if (currentPly !== moves.length) return;
@@ -590,9 +731,20 @@ export default function App() {
     };
 
     const think = async () => {
-      await new Promise((r) => setTimeout(r, 320));
+      await new Promise((r) => setTimeout(r, activeTimeControl ? 140 : 320));
       if (cancelled) return;
-      const uci = await sharedEngine.getBestMove(currentFen, engineSettingsForTurn);
+      const cNow = clocksRef.current;
+      const clockCtx =
+        activeTimeControl && activeTimeControl.baseSeconds > 0 && cNow
+          ? {
+              wtimeMs: cNow.w,
+              btimeMs: cNow.b,
+              wincMs: activeTimeControl.incrementSeconds * 1000,
+              bincMs: activeTimeControl.incrementSeconds * 1000,
+              plyCount: moves.length,
+            }
+          : undefined;
+      const uci = await sharedEngine.getBestMove(currentFen, engineSettingsForTurn, clockCtx);
       if (cancelled) return;
       setEngineThinking(false);
       if (uci && uci.length >= 4) {
@@ -609,7 +761,25 @@ export default function App() {
       cancelled = true;
       setEngineThinking(false);
     };
-  }, [activeOpponentElo, currentFen, currentPly, currentTurn, isLivePlay, makeBoardMove, moves.length, playerColor, reviewing, settings]);
+  }, [activeOpponentElo, activeTimeControl, currentFen, currentPly, currentTurn, isLivePlay, makeBoardMove, moves.length, playerColor, reviewing, settings]);
+
+  // Execute next queued premove sequentially (or clear queue if navigated away / illegal)
+  useEffect(() => {
+    if (premoves.length === 0) return;
+    if (!isLivePlay || reviewing || currentPly !== moves.length) {
+      setPremoves([]);
+      return;
+    }
+    if (currentTurn !== playerColor) return;
+
+    const [nextPm, ...rest] = premoves;
+    const timer = setTimeout(() => {
+      const ok = makeBoardMove(nextPm.from, nextPm.to, nextPm.promotion);
+      setPremoves(ok ? rest : []);
+    }, 35);
+
+    return () => clearTimeout(timer);
+  }, [currentPly, currentTurn, isLivePlay, makeBoardMove, moves.length, playerColor, premoves, reviewing]);
 
   // Puzzle initialization helper
   const loadPuzzleIntoBoard = useCallback((p: PuzzleItem) => {
@@ -638,14 +808,249 @@ export default function App() {
   const openPuzzlesTab = () => {
     sharedEngine.stop();
     setShowBlindfold(false);
+    setShowClock(false);
+    setShowBoardEditor(false);
     setRightTab('puzzles');
     loadPuzzleIntoBoard(activePuzzle);
+  };
+
+  const resetPracticeBoard = useCallback(() => {
+    sharedEngine.stop();
+    setSelectedOpening(null);
+    setSelectedEndgame(null);
+    setStartFen(START_FEN);
+    setMoves([]);
+    setCurrentPly(0);
+    setPremoves([]);
+    setSummary(undefined);
+    setEngineLines([]);
+    setHintMoveUci(null);
+    setLastRatingChange(null);
+    setActiveTimeControl(null);
+    setClocksMs(null);
+    setGameStarted(false);
+    setMode('play');
+    setOrientation('w');
+    setGameMeta({
+      white: 'White',
+      black: 'Black',
+      result: '*',
+      reason: '',
+    });
+  }, []);
+
+  const handlePracticeSubTabChange = useCallback(
+    (tab: PracticeSubTab) => {
+      setPracticeSubTab(tab);
+      if (tab === 'openings' && startFenRef.current !== START_FEN) {
+        resetPracticeBoard();
+      }
+    },
+    [resetPracticeBoard]
+  );
+
+  const openPracticeView = (tab: PracticeSubTab = 'openings') => {
+    sharedEngine.stop();
+    setGameStarted(false);
+    setShowBlindfold(false);
+    setShowClock(false);
+    setShowBoardEditor(false);
+    setPracticeSubTab(tab);
+    setRightTab('practice');
+    if (tab === 'openings' && startFenRef.current !== START_FEN) {
+      resetPracticeBoard();
+    }
+  };
+
+  const playPracticeExplorerSan = useCallback(
+    (san: string) => {
+      const fromStart = startFenRef.current === START_FEN;
+      const baseMoves = fromStart ? movesRef.current.slice(0, currentPly) : [];
+      const baseFen =
+        !fromStart || baseMoves.length === 0 ? START_FEN : baseMoves[baseMoves.length - 1]?.fenAfter ?? START_FEN;
+
+      const c = new Chess(baseFen);
+      let mv;
+      try {
+        mv = c.move(san);
+      } catch {
+        return;
+      }
+      if (!mv) return;
+
+      const newFen = c.fen();
+      const sanHist = [...baseMoves.map((m) => m.san), mv.san];
+      const opening = detectOpening(sanHist);
+      const newEntry: AnalyzedMove = {
+        ply: baseMoves.length + 1,
+        color: mv.color,
+        san: mv.san,
+        uci: mv.from + mv.to + (mv.promotion ?? ''),
+        from: mv.from,
+        to: mv.to,
+        fenBefore: baseFen,
+        fenAfter: newFen,
+        openingName: opening?.name,
+        eco: opening?.eco,
+      };
+      const nextMoves = [...baseMoves, newEntry];
+      setStartFen(START_FEN);
+      setMoves(nextMoves);
+      setCurrentPly(nextMoves.length);
+      setSelectedEndgame(null);
+      setSelectedOpening((prev) => {
+        if (!prev) return null;
+        const prevTokens = prev.moves.trim().split(/\s+/);
+        const stillMatches = sanHist.every((s, idx) => prevTokens[idx] === s);
+        return stillMatches ? prev : null;
+      });
+      setSummary(undefined);
+      setHintMoveUci(null);
+      setGameMeta((prev) => ({...prev, result: '*', reason: ''}));
+      playChessSound(mv.captured ? 'capture' : 'move', settings.soundEnabled);
+    },
+    [currentPly, settings.soundEnabled]
+  );
+
+  const openBoardEditor = () => {
+    sharedEngine.stop();
+    setGameStarted(false);
+    setShowBlindfold(false);
+    setShowClock(false);
+    setShowBoardEditor(true);
   };
 
   const openBlindfoldView = () => {
     sharedEngine.stop();
     setGameStarted(false);
+    setShowClock(false);
+    setShowBoardEditor(false);
     setShowBlindfold(true);
+  };
+
+  const openClockView = () => {
+    sharedEngine.stop();
+    setGameStarted(false);
+    setShowBlindfold(false);
+    setShowBoardEditor(false);
+    setShowClock(true);
+  };
+
+  const handleSelectOpening = (op: PopularOpening) => {
+    sharedEngine.stop();
+    const rebuilt = rebuildMovesFromPgn(op.moves, START_FEN);
+    if (rebuilt.error) {
+      showToast(rebuilt.error);
+      return;
+    }
+    const defaultSide: Color = op.side === 'b' ? 'b' : 'w';
+    setSelectedOpening(op);
+    setSelectedEndgame(null);
+    setStartFen(START_FEN);
+    setMoves(rebuilt.moves);
+    setCurrentPly(rebuilt.moves.length);
+    setPremoves([]);
+    setSummary(undefined);
+    setEngineLines([]);
+    setHintMoveUci(null);
+    setLastRatingChange(null);
+    setActiveTimeControl(null);
+    setClocksMs(null);
+    setPlayerColor(defaultSide);
+    setOrientation(defaultSide);
+    setGameStarted(false);
+    setMode('play');
+    setGameMeta({
+      white: op.eco,
+      black: op.name,
+      result: '*',
+      reason: '',
+    });
+  };
+
+  const handleSelectEndgame = (eg: EndgameItem) => {
+    sharedEngine.stop();
+    setSelectedEndgame(eg);
+    setSelectedOpening(null);
+    setStartFen(eg.fen);
+    setMoves([]);
+    setCurrentPly(0);
+    setPremoves([]);
+    setSummary(undefined);
+    setEngineLines([]);
+    setHintMoveUci(null);
+    setLastRatingChange(null);
+    setActiveTimeControl(null);
+    setClocksMs(null);
+    setPlayerColor(eg.playerSide);
+    setOrientation(eg.playerSide);
+    setGameStarted(false);
+    setMode('play');
+    setGameMeta({
+      white: eg.playerSide === 'w' ? activePlayerName : `Stockfish (${eg.recommendedElo})`,
+      black: eg.playerSide === 'b' ? activePlayerName : `Stockfish (${eg.recommendedElo})`,
+      result: '*',
+      reason: '',
+    });
+  };
+
+  const startPlayFromPosition = ({
+    customFen,
+    side,
+    engineEloOverride,
+    isRated,
+  }: {
+    customFen?: string;
+    side: Color;
+    engineEloOverride?: number;
+    isRated: boolean;
+  }) => {
+    sharedEngine.stop();
+    const oppElo =
+      engineEloOverride ??
+      (settings.adaptiveEngine ? getAdaptiveEngineElo(playerRating.rating) : settings.engineElo);
+
+    if (customFen) {
+      setStartFen(customFen);
+      setMoves([]);
+      setCurrentPly(0);
+      setSelectedOpening(null);
+      setSelectedEndgame(null);
+    } else if (currentPly < moves.length) {
+      // Allow stepping back to any move in an opening history and playing directly from that ply
+      setMoves((prev) => prev.slice(0, currentPly));
+    }
+
+    setPremoves([]);
+    setSummary(undefined);
+    setEngineLines([]);
+    setMoveFilter('all');
+    setHintMoveUci(null);
+    setLastRatingChange(null);
+    setPlayerColor(side);
+    setOrientation(side);
+    setActiveOpponentElo(oppElo);
+    setIsRatedLocalGame(isRated);
+    setShowBoardEditor(false);
+    setShowBlindfold(false);
+    setShowClock(false);
+    setMode('play');
+    setRightTab('analysis');
+    const tc = setupTimeControl.baseSeconds > 0 ? setupTimeControl : null;
+    setActiveTimeControl(tc);
+    setClocksMs(tc ? {w: tc.baseSeconds * 1000, b: tc.baseSeconds * 1000} : null);
+    const pLabel = isRated ? `${activePlayerName} (${formatLichessRating(playerRating)})` : activePlayerName;
+    const eLabel = `Stockfish (${oppElo})`;
+    setGameMeta({
+      white: side === 'w' ? pLabel : eLabel,
+      black: side === 'b' ? pLabel : eLabel,
+      result: '*',
+      reason: '',
+    });
+    lastSavedSigRef.current = '';
+    activeGameIdRef.current = null;
+    setGameStarted(true);
+    showToast(`Playing ${side === 'w' ? 'White' : 'Black'} vs Stockfish (${oppElo})`);
   };
 
   // Handle puzzle move
@@ -753,6 +1158,7 @@ export default function App() {
     setStartFen(START_FEN);
     setMoves([]);
     setCurrentPly(0);
+    setPremoves([]);
     setSummary(undefined);
     setEngineLines([]);
     setMoveFilter('all');
@@ -764,6 +1170,9 @@ export default function App() {
     setIsRatedLocalGame(true);
     setMode('play');
     setRightTab('analysis');
+    const tc = setupTimeControl.baseSeconds > 0 ? setupTimeControl : null;
+    setActiveTimeControl(tc);
+    setClocksMs(tc ? {w: tc.baseSeconds * 1000, b: tc.baseSeconds * 1000} : null);
     const pLabel = `${activePlayerName} (${formatLichessRating(playerRating)})`;
     const eLabel = `Stockfish (${oppElo})`;
     setGameMeta({
@@ -775,12 +1184,15 @@ export default function App() {
     setGameStarted(true);
     lastSavedSigRef.current = '';
     activeGameIdRef.current = null;
-    showToast(`Playing as ${resolvedColor === 'w' ? 'White' : 'Black'} vs Stockfish (${oppElo})`);
+    showToast(
+      `Playing ${tc ? tc.label + ' ' : ''}as ${resolvedColor === 'w' ? 'White' : 'Black'} vs Stockfish (${oppElo})`
+    );
   };
 
   const handleUndo = () => {
     if (moves.length === 0) return;
     sharedEngine.stop();
+    setPremoves([]);
     const dropCount = isLivePlay && currentTurn === playerColor && moves.length >= 2 ? 2 : 1;
     const nextPly = Math.max(0, moves.length - dropCount);
     setMoves((prev) => prev.slice(0, nextPly));
@@ -791,6 +1203,7 @@ export default function App() {
 
   const handleResign = () => {
     if (gameMeta.result !== '*' || moves.length === 0) return;
+    setPremoves([]);
     const result = playerColor === 'w' ? '0-1' : '1-0';
     const reason = `${playerColor === 'w' ? 'White' : 'Black'} resigned`;
     setGameMeta((prev) => ({...prev, result, reason}));
@@ -962,6 +1375,7 @@ export default function App() {
       return;
     }
     setStartFen(res.startFen);
+    setPremoves([]);
     setMoves(
       game.analyzedMoves && game.analyzedMoves.length === res.moves.length
         ? game.analyzedMoves
@@ -981,6 +1395,8 @@ export default function App() {
     }
     setIsRatedLocalGame(false);
     setLastRatingChange(null);
+    setActiveTimeControl(null);
+    setClocksMs(null);
     activeGameIdRef.current = game.source === 'local' ? game.id : null;
     setGameStarted(false);
     setMode('analyze');
@@ -1002,11 +1418,14 @@ export default function App() {
     }
     sharedEngine.stop();
     setStartFen(fen);
+    setPremoves([]);
     setMoves([]);
     setCurrentPly(0);
     setSummary(undefined);
     setIsRatedLocalGame(false);
     setLastRatingChange(null);
+    setActiveTimeControl(null);
+    setClocksMs(null);
     activeGameIdRef.current = null;
     setGameMeta({white: 'White', black: 'Black', result: '*', reason: ''});
     setGameStarted(false);
@@ -1046,10 +1465,10 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === 'ArrowLeft') setCurrentPly((p) => Math.max(0, p - 1));
-      else if (e.key === 'ArrowRight') setCurrentPly((p) => Math.min(moves.length, p + 1));
-      else if (e.key === 'Home') setCurrentPly(0);
-      else if (e.key === 'End') setCurrentPly(moves.length);
+      if (e.key === 'ArrowLeft') navigateToPly((p) => p - 1);
+      else if (e.key === 'ArrowRight') navigateToPly((p) => p + 1);
+      else if (e.key === 'Home') navigateToPly(0);
+      else if (e.key === 'End') navigateToPly(moves.length);
       else if (e.key.toLowerCase() === 'f') setOrientation((o) => (o === 'w' ? 'b' : 'w'));
       else if (e.key.toLowerCase() === 'h' && !isLivePlay) handleHint();
     };
@@ -1187,7 +1606,8 @@ export default function App() {
     : hintMoveUci;
   const boardInteractive = isPuzzleView
     ? puzzleStatus === 'playing'
-    : gameMeta.result === '*' && (mode === 'analyze' || gameStarted);
+    : gameMeta.result === '*' &&
+      (mode === 'analyze' || gameStarted || (isPracticeView && practiceSubTab === 'openings'));
   const boardMovableColor: Color | undefined = isPuzzleView
     ? undefined
     : isLivePlay
@@ -1195,7 +1615,7 @@ export default function App() {
     : undefined;
 
   // Show evaluation bar strictly in Analysis / Review mode (never blocking the board while playing)
-  const showEvalBar = !isPuzzleView && !showBlindfold && mode === 'analyze';
+  const showEvalBar = !isPuzzleView && !isPracticeView && !showBlindfold && !showClock && !showBoardEditor && mode === 'analyze';
 
   return (
     <div className="min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden flex flex-col bg-slate-50 text-slate-900 dark:bg-[#0b0f17] dark:text-slate-100">
@@ -1205,6 +1625,8 @@ export default function App() {
           type="button"
           onClick={() => {
             setShowBlindfold(false);
+            setShowClock(false);
+            setShowBoardEditor(false);
             setMode('play');
             setRightTab('analysis');
           }}
@@ -1214,16 +1636,18 @@ export default function App() {
           <span>Shatranj</span>
         </button>
 
-        <nav className="hidden sm:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-400">
+        <nav className="hidden sm:flex items-center gap-4 lg:gap-6 text-sm font-medium text-slate-600 dark:text-slate-400">
           <button
             type="button"
             onClick={() => {
               setShowBlindfold(false);
+              setShowClock(false);
+              setShowBoardEditor(false);
               setMode('play');
-              if (rightTab === 'puzzles' || rightTab === 'games') setRightTab('analysis');
+              if (rightTab === 'puzzles' || rightTab === 'games' || rightTab === 'practice') setRightTab('analysis');
             }}
             className={`whitespace-nowrap shrink-0 transition-colors ${
-              !showBlindfold && mode === 'play' && !isPuzzleView && rightTab !== 'games'
+              !showBlindfold && !showClock && !showBoardEditor && mode === 'play' && !isPuzzleView && !isPracticeView && rightTab !== 'games'
                 ? 'text-slate-900 dark:text-white underline decoration-emerald-500 decoration-2 underline-offset-8'
                 : 'hover:text-slate-900 dark:hover:text-white'
             }`}
@@ -1234,17 +1658,30 @@ export default function App() {
             type="button"
             onClick={() => {
               setShowBlindfold(false);
+              setShowClock(false);
+              setShowBoardEditor(false);
               setMode('analyze');
               setGameStarted(false);
-              if (rightTab === 'puzzles' || rightTab === 'games') setRightTab('analysis');
+              if (rightTab === 'puzzles' || rightTab === 'games' || rightTab === 'practice') setRightTab('analysis');
             }}
             className={`whitespace-nowrap shrink-0 transition-colors ${
-              !showBlindfold && mode === 'analyze' && !isPuzzleView && rightTab !== 'games'
+              !showBlindfold && !showClock && !showBoardEditor && mode === 'analyze' && !isPuzzleView && !isPracticeView && rightTab !== 'games'
                 ? 'text-slate-900 dark:text-white underline decoration-emerald-500 decoration-2 underline-offset-8'
                 : 'hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Analyze
+          </button>
+          <button
+            type="button"
+            onClick={() => openPracticeView('openings')}
+            className={`whitespace-nowrap shrink-0 transition-colors ${
+              isPracticeView || showBoardEditor
+                ? 'text-slate-900 dark:text-white underline decoration-emerald-500 decoration-2 underline-offset-8'
+                : 'hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            Practice
           </button>
           <button
             type="button"
@@ -1261,10 +1698,12 @@ export default function App() {
             type="button"
             onClick={() => {
               setShowBlindfold(false);
+              setShowClock(false);
+              setShowBoardEditor(false);
               setRightTab('games');
             }}
             className={`whitespace-nowrap shrink-0 transition-colors ${
-              !showBlindfold && rightTab === 'games'
+              !showBlindfold && !showClock && !showBoardEditor && rightTab === 'games'
                 ? 'text-slate-900 dark:text-white underline decoration-emerald-500 decoration-2 underline-offset-8'
                 : 'hover:text-slate-900 dark:hover:text-white'
             }`}
@@ -1282,6 +1721,17 @@ export default function App() {
           >
             Blindfold
           </button>
+          <button
+            type="button"
+            onClick={openClockView}
+            className={`whitespace-nowrap shrink-0 transition-colors ${
+              showClock
+                ? 'text-slate-900 dark:text-white underline decoration-emerald-500 decoration-2 underline-offset-8'
+                : 'hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            Clock
+          </button>
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -1294,8 +1744,14 @@ export default function App() {
             className="sm:hidden inline-flex items-center gap-1 min-h-[38px] px-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors shrink-0"
           >
             <span>
-              {showBlindfold
+              {showBoardEditor
+                ? 'Board Setup'
+                : showClock
+                ? 'Clock'
+                : showBlindfold
                 ? 'Blindfold'
+                : isPracticeView
+                ? 'Practice'
                 : isPuzzleView
                 ? 'Puzzles'
                 : rightTab === 'games'
@@ -1326,14 +1782,16 @@ export default function App() {
 
       {/* Collapsible mobile navigation menu (hidden by default so the board sits right at the top) */}
       {navMenuOpen && (
-        <nav className="sm:hidden shrink-0 grid grid-cols-3 gap-1.5 px-3 py-2.5 border-b border-slate-200 dark:border-slate-800/90 bg-slate-50 dark:bg-[#111826]">
+        <nav className="sm:hidden shrink-0 grid grid-cols-4 gap-1.5 px-3 py-2.5 border-b border-slate-200 dark:border-slate-800/90 bg-slate-50 dark:bg-[#111826]">
           {(
             [
-              ['play', 'Play', !showBlindfold && mode === 'play' && !isPuzzleView && rightTab !== 'games'],
-              ['analyze', 'Analyze', !showBlindfold && mode === 'analyze' && !isPuzzleView && rightTab !== 'games'],
+              ['play', 'Play', !showBlindfold && !showClock && !showBoardEditor && mode === 'play' && !isPuzzleView && !isPracticeView && rightTab !== 'games'],
+              ['analyze', 'Analyze', !showBlindfold && !showClock && !showBoardEditor && mode === 'analyze' && !isPuzzleView && !isPracticeView && rightTab !== 'games'],
+              ['practice', 'Practice', isPracticeView || showBoardEditor],
               ['puzzles', 'Puzzles', isPuzzleView],
-              ['games', 'Games', !showBlindfold && rightTab === 'games'],
+              ['games', 'Games', !showBlindfold && !showClock && !showBoardEditor && rightTab === 'games'],
               ['blindfold', 'Blindfold', showBlindfold],
+              ['clock', 'Clock', showClock],
             ] as const
           ).map(([key, label, active]) => (
             <button
@@ -1343,23 +1801,33 @@ export default function App() {
                 setNavMenuOpen(false);
                 if (key === 'play') {
                   setShowBlindfold(false);
+                  setShowClock(false);
+                  setShowBoardEditor(false);
                   setMode('play');
-                  if (rightTab === 'puzzles' || rightTab === 'games') setRightTab('analysis');
+                  if (rightTab === 'puzzles' || rightTab === 'games' || rightTab === 'practice') setRightTab('analysis');
                 } else if (key === 'analyze') {
                   setShowBlindfold(false);
+                  setShowClock(false);
+                  setShowBoardEditor(false);
                   setMode('analyze');
                   setGameStarted(false);
-                  if (rightTab === 'puzzles' || rightTab === 'games') setRightTab('analysis');
+                  if (rightTab === 'puzzles' || rightTab === 'games' || rightTab === 'practice') setRightTab('analysis');
+                } else if (key === 'practice') {
+                  openPracticeView('openings');
                 } else if (key === 'puzzles') {
                   openPuzzlesTab();
                 } else if (key === 'games') {
                   setShowBlindfold(false);
+                  setShowClock(false);
+                  setShowBoardEditor(false);
                   setRightTab('games');
-                } else {
+                } else if (key === 'blindfold') {
                   openBlindfoldView();
+                } else {
+                  openClockView();
                 }
               }}
-              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors border ${
+              className={`min-h-[38px] px-2 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors border ${
                 active
                   ? 'bg-emerald-600 border-emerald-600 text-white'
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -1371,8 +1839,48 @@ export default function App() {
         </nav>
       )}
 
-      {/* Blindfold & Visualization Studio OR Main Responsive Chess Layout */}
-      {showBlindfold ? (
+      {/* Custom Board Editor OR Offline Chess Clock OR Blindfold Studio OR Main Chess Layout */}
+      {showBoardEditor ? (
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          <BoardEditorView
+            initialFen={currentFen}
+            defaultOpponentElo={effectiveEngineElo}
+            onBack={() => setShowBoardEditor(false)}
+            onPlayPosition={(fen, side, eloOverride) =>
+              startPlayFromPosition({
+                customFen: fen,
+                side,
+                engineEloOverride: eloOverride,
+                isRated: false,
+              })
+            }
+            onAnalyzePosition={(fen, orient) => {
+              setShowBoardEditor(false);
+              setStartFen(fen);
+              setMoves([]);
+              setCurrentPly(0);
+              setPremoves([]);
+              setSummary(undefined);
+              setSelectedOpening(null);
+              setSelectedEndgame(null);
+              setIsRatedLocalGame(false);
+              setLastRatingChange(null);
+              setActiveTimeControl(null);
+              setClocksMs(null);
+              setOrientation(orient);
+              setPlayerColor(orient);
+              setGameMeta({white: 'White', black: 'Black', result: '*', reason: ''});
+              setGameStarted(false);
+              setMode('analyze');
+              setRightTab('analysis');
+            }}
+          />
+        </div>
+      ) : showClock ? (
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          <ChessClockView soundEnabled={settings.soundEnabled} />
+        </div>
+      ) : showBlindfold ? (
         <div className="flex-1 min-h-0 overflow-y-auto">
           <BlindfoldView
             settings={settings}
@@ -1399,6 +1907,19 @@ export default function App() {
               {!isPuzzleView && !isLivePlay && activeOpening && (
                 <span className="truncate max-w-[180px] hidden sm:inline">{activeOpening.name}</span>
               )}
+              {!isPuzzleView && clocksMs && activeTimeControl && (
+                <div
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md font-mono text-xs sm:text-sm font-bold tabular-nums border ${
+                    isLivePlay && currentTurn === topColor
+                      ? clocksMs[topColor] < 15_000
+                        ? 'bg-rose-600 border-rose-500 text-white'
+                        : 'bg-emerald-600 border-emerald-500 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800/90 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {formatClockMs(clocksMs[topColor])}
+                </div>
+              )}
             </div>
           </div>
 
@@ -1414,6 +1935,9 @@ export default function App() {
                 themeId="slate"
                 interactive={boardInteractive}
                 movableColor={boardMovableColor}
+                allowPremove={isLivePlay && currentPly === moves.length}
+                premoves={premoves}
+                onPremovesChange={setPremoves}
                 lastMove={boardLastMove}
                 lastMoveClassification={isPuzzleView || isLivePlay ? undefined : currentMove?.classification}
                 showBadges={settings.showBadges && !isPuzzleView && !isLivePlay}
@@ -1475,8 +1999,23 @@ export default function App() {
               )}
               {!isPuzzleView && renderCapturedStrip(bottomColor)}
             </div>
-            <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
-              {gameMeta.reason ? gameMeta.reason : currentPly > 0 ? `Move ${Math.ceil(currentPly / 2)}` : 'Ready'}
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                {gameMeta.reason ? gameMeta.reason : currentPly > 0 ? `Move ${Math.ceil(currentPly / 2)}` : 'Ready'}
+              </div>
+              {!isPuzzleView && clocksMs && activeTimeControl && (
+                <div
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md font-mono text-xs sm:text-sm font-bold tabular-nums border ${
+                    isLivePlay && currentTurn === bottomColor
+                      ? clocksMs[bottomColor] < 15_000
+                        ? 'bg-rose-600 border-rose-500 text-white'
+                        : 'bg-emerald-600 border-emerald-500 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800/90 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {formatClockMs(clocksMs[bottomColor])}
+                </div>
+              )}
             </div>
           </div>
 
@@ -1484,7 +2023,7 @@ export default function App() {
           <div className={`w-full grid gap-1.5 ${isLivePlay ? 'grid-cols-6' : 'grid-cols-7'}`}>
             <button
               type="button"
-              onClick={() => setCurrentPly(0)}
+              onClick={() => navigateToPly(0)}
               disabled={isPuzzleView || currentPly === 0}
               title="First move (Home)"
               aria-label="First move"
@@ -1494,7 +2033,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setCurrentPly((p) => Math.max(0, p - 1))}
+              onClick={() => navigateToPly((p) => p - 1)}
               disabled={isPuzzleView || currentPly === 0}
               title="Previous move (Left arrow)"
               aria-label="Previous move"
@@ -1504,7 +2043,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setCurrentPly((p) => Math.min(moves.length, p + 1))}
+              onClick={() => navigateToPly((p) => p + 1)}
               disabled={isPuzzleView || currentPly >= moves.length}
               title="Next move (Right arrow)"
               aria-label="Next move"
@@ -1514,7 +2053,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setCurrentPly(moves.length)}
+              onClick={() => navigateToPly(moves.length)}
               disabled={isPuzzleView || currentPly >= moves.length}
               title="Last move (End)"
               aria-label="Last move"
@@ -1564,8 +2103,8 @@ export default function App() {
 
         {/* RIGHT COLUMN: Fixed-height Tabbed Studio Panel */}
         <aside className="flex-1 min-h-[420px] lg:min-h-0 lg:w-[440px] lg:max-w-[480px] xl:max-w-[520px] flex flex-col rounded-2xl bg-white dark:bg-[#111722] border border-slate-200 dark:border-slate-800/90 overflow-hidden shadow-sm">
-          {/* Context-aware sub-tabs — never duplicate top-bar Games / Puzzles */}
-          {!isPuzzleView && rightTab !== 'games' && !(mode === 'play' && !gameStarted && moves.length === 0) && (
+          {/* Context-aware sub-tabs — never duplicate top-bar Games / Puzzles / Practice */}
+          {!isPuzzleView && rightTab !== 'games' && rightTab !== 'practice' && !(mode === 'play' && !gameStarted && moves.length === 0) && (
             <div
               className={`shrink-0 grid gap-1 p-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 ${
                 isLivePlay ? 'grid-cols-2' : 'grid-cols-3'
@@ -1638,15 +2177,24 @@ export default function App() {
                     </div>
 
                     {lastRatingChange && gameMeta.result !== '*' && (
-                      <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs">
-                        <span className="text-slate-600 dark:text-slate-300">Updated Lichess rating</span>
-                        <span className="font-mono font-semibold tabular-nums">
-                          {lastRatingChange.newRating}{' '}
-                          <span className={lastRatingChange.delta >= 0 ? 'text-emerald-500' : 'text-rose-500'}>
-                            ({lastRatingChange.delta >= 0 ? '+' : ''}
-                            {lastRatingChange.delta})
-                          </span>
-                        </span>
+                      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs">
+                        <span className="text-slate-600 dark:text-slate-300">Rating change</span>
+                        <div className="font-mono font-semibold tabular-nums text-right leading-tight">
+                          <div>
+                            {lastRatingChange.newRating}{' '}
+                            <span className={lastRatingChange.delta >= 0 ? 'text-emerald-500' : 'text-rose-500'}>
+                              ({lastRatingChange.delta >= 0 ? '+' : ''}
+                              {lastRatingChange.delta})
+                            </span>
+                          </div>
+                          <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                            SF {lastRatingChange.oppNewElo}{' '}
+                            <span className={lastRatingChange.oppDelta >= 0 ? 'text-emerald-500' : 'text-rose-500'}>
+                              ({lastRatingChange.oppDelta >= 0 ? '+' : ''}
+                              {lastRatingChange.oppDelta})
+                            </span>
+                          </div>
+                        </div>
                       </div>
                     )}
 
@@ -1671,6 +2219,129 @@ export default function App() {
                           {lbl}
                         </button>
                       ))}
+                    </div>
+
+                    {/* Time Control Selector (Untimed / Bullet / Blitz / Rapid / Custom + increment) */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="inline-flex items-center gap-1 font-medium">
+                          <Clock className="w-3 h-3" />
+                          Time control
+                        </span>
+                        <span className="font-mono text-slate-700 dark:text-slate-200 font-semibold">
+                          {setupTimeControl.baseSeconds === 0
+                            ? 'Untimed'
+                            : `${setupTimeControl.category.charAt(0).toUpperCase() + setupTimeControl.category.slice(1)} · ${setupTimeControl.label}`}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1">
+                        {[
+                          TIME_CONTROL_PRESETS[0], // Untimed
+                          TIME_CONTROL_PRESETS[1], // 1+0 Bullet
+                          TIME_CONTROL_PRESETS[4], // 3+0 Blitz
+                          TIME_CONTROL_PRESETS[5], // 3+2 Blitz
+                          TIME_CONTROL_PRESETS[6], // 5+0 Blitz
+                          TIME_CONTROL_PRESETS[8], // 10+0 Rapid
+                          TIME_CONTROL_PRESETS[9], // 10+5 Rapid
+                        ].map((tc) => {
+                          const active = !showCustomTime && setupTimeControl.id === tc.id;
+                          return (
+                            <button
+                              key={tc.id}
+                              type="button"
+                              onClick={() => {
+                                setShowCustomTime(false);
+                                setSetupTimeControl(tc);
+                                setSettings((prev) => ({...prev, timeControl: tc}));
+                              }}
+                              className={`py-1.5 px-1 rounded-md text-[11px] font-medium border transition-colors ${
+                                active
+                                  ? 'bg-emerald-600 border-emerald-600 text-white font-semibold'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              {tc.label}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextOpen = !showCustomTime;
+                            setShowCustomTime(nextOpen);
+                            if (nextOpen) {
+                              const tc: TimeControlConfig = {
+                                id: `${customMinutes}+${customIncrement}`,
+                                label: `${customMinutes}+${customIncrement}`,
+                                category: customMinutes < 3 ? 'bullet' : customMinutes < 10 ? 'blitz' : 'rapid',
+                                baseSeconds: customMinutes * 60,
+                                incrementSeconds: customIncrement,
+                              };
+                              setSetupTimeControl(tc);
+                              setSettings((prev) => ({...prev, timeControl: tc}));
+                            }
+                          }}
+                          className={`py-1.5 px-1 rounded-md text-[11px] font-medium border transition-colors ${
+                            showCustomTime || !['untimed', '1+0', '3+0', '3+2', '5+0', '10+0', '10+5'].includes(setupTimeControl.id)
+                              ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-transparent font-semibold'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          Custom
+                        </button>
+                      </div>
+
+                      {showCustomTime && (
+                        <div className="flex items-center gap-2 pt-1">
+                          <label className="flex-1 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>Min</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={60}
+                              value={customMinutes}
+                              onChange={(e) => {
+                                const mins = Math.max(1, Math.min(60, Number(e.target.value) || 1));
+                                setCustomMinutes(mins);
+                                const tc: TimeControlConfig = {
+                                  id: `${mins}+${customIncrement}`,
+                                  label: `${mins}+${customIncrement}`,
+                                  category: mins < 3 ? 'bullet' : mins < 10 ? 'blitz' : 'rapid',
+                                  baseSeconds: mins * 60,
+                                  incrementSeconds: customIncrement,
+                                };
+                                setSetupTimeControl(tc);
+                                setSettings((prev) => ({...prev, timeControl: tc}));
+                              }}
+                              className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs text-slate-900 dark:text-slate-100"
+                            />
+                          </label>
+                          <label className="flex-1 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>+Sec</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={30}
+                              value={customIncrement}
+                              onChange={(e) => {
+                                const inc = Math.max(0, Math.min(30, Number(e.target.value) || 0));
+                                setCustomIncrement(inc);
+                                const tc: TimeControlConfig = {
+                                  id: `${customMinutes}+${inc}`,
+                                  label: `${customMinutes}+${inc}`,
+                                  category: customMinutes < 3 ? 'bullet' : customMinutes < 10 ? 'blitz' : 'rapid',
+                                  baseSeconds: customMinutes * 60,
+                                  incrementSeconds: inc,
+                                };
+                                setSetupTimeControl(tc);
+                                setSettings((prev) => ({...prev, timeControl: tc}));
+                              }}
+                              className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs text-slate-900 dark:text-slate-100"
+                            />
+                          </label>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex gap-2">
@@ -1708,6 +2379,34 @@ export default function App() {
                         </button>
                       )}
                     </div>
+
+                    {/* Quick Practice Shortcuts: Openings, Endgames & Custom Position Setup */}
+                    <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-slate-200/80 dark:border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => openPracticeView('openings')}
+                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        <BookOpen className="w-3 h-3 text-emerald-500" />
+                        Openings
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openPracticeView('endgames')}
+                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        <Crown className="w-3 h-3 text-amber-500" />
+                        Endgames
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openBoardEditor}
+                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        <Grid className="w-3 h-3 text-sky-500" />
+                        Custom Board
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -1715,11 +2414,27 @@ export default function App() {
                 {isLivePlay && (
                   <div className="space-y-4">
                     <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-2">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold">Live match in progress</span>
-                        <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                          {currentTurn === playerColor ? 'Your turn' : 'Thinking…'}
-                        </span>
+                        {premoves.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setPremoves([])}
+                            title={premoves.map((pm, idx) => `${idx + 1}. ${pm.from}→${pm.to}`).join('  ')}
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30 text-[11px] font-mono font-semibold hover:bg-sky-500/25 transition-colors"
+                          >
+                            <span>
+                              {premoves.length === 1
+                                ? `Premove ${premoves[0].from}→${premoves[0].to}${premoves[0].promotion ? `=${premoves[0].promotion.toUpperCase()}` : ''}`
+                                : `Premoves (${premoves.length}/${MAX_PREMOVES})`}
+                            </span>
+                            <span className="opacity-70">×</span>
+                          </button>
+                        ) : (
+                          <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                            {currentTurn === playerColor ? 'Your turn' : 'Thinking…'}
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                         Engine lines, hints, and evaluations are tucked away while you play so you build real calculation instincts. Analyze or review anytime once you finish.
@@ -1779,7 +2494,7 @@ export default function App() {
                             <button
                               key={m.ply}
                               type="button"
-                              onClick={() => setCurrentPly(m.ply)}
+                              onClick={() => navigateToPly(m.ply)}
                               className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-mono transition-colors ${
                                 currentPly === m.ply
                                   ? 'bg-emerald-600 text-white font-semibold'
@@ -2064,7 +2779,7 @@ export default function App() {
                               <button
                                 key={m.ply}
                                 type="button"
-                                onClick={() => setCurrentPly(m.ply)}
+                                onClick={() => navigateToPly(m.ply)}
                                 className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-mono transition-colors ${
                                   currentPly === m.ply
                                     ? 'bg-emerald-600 text-white font-semibold'
@@ -2109,7 +2824,7 @@ export default function App() {
                         )}
                       </button>
                       {evalChartOpen && (
-                        <EvalChart moves={moves} currentPly={currentPly} onSelectPly={setCurrentPly} />
+                        <EvalChart moves={moves} currentPly={currentPly} onSelectPly={navigateToPly} />
                       )}
                     </div>
 
@@ -2210,7 +2925,7 @@ export default function App() {
                           data-ply={m.ply}
                           type="button"
                           onClick={() => {
-                            setCurrentPly(m.ply);
+                            navigateToPly(m.ply);
                             if (!isLivePlay) setRightTab('analysis');
                           }}
                           className={`w-full text-left px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 transition-colors ${
@@ -2418,6 +3133,37 @@ export default function App() {
                 onShowSolution={() => setPuzzleStatus('solved')}
                 solutionSanPreview={puzzleSolutionSan}
                 turnColor={currentTurn}
+              />
+            )}
+            {/* TAB 6: PRACTICE (OPENINGS, ENDGAMES & BOARD SETUP) */}
+            {rightTab === 'practice' && (
+              <PracticeTab
+                subTab={practiceSubTab}
+                onSubTabChange={handlePracticeSubTabChange}
+                defaultOpponentElo={effectiveEngineElo}
+                isStartPosition={startFen === START_FEN}
+                moves={moves}
+                currentPly={currentPly}
+                selectedOpening={selectedOpening}
+                selectedEndgame={selectedEndgame}
+                onSelectOpening={handleSelectOpening}
+                onSelectEndgame={handleSelectEndgame}
+                onSelectPly={navigateToPly}
+                onPlayExplorerSan={playPracticeExplorerSan}
+                onResetPracticeBoard={resetPracticeBoard}
+                onPlayCurrentPosition={(side, eloOverride, isRated) =>
+                  startPlayFromPosition({
+                    side,
+                    engineEloOverride: eloOverride,
+                    isRated: Boolean(isRated),
+                  })
+                }
+                onAnalyzeCurrentPosition={() => {
+                  setMode('analyze');
+                  setGameStarted(false);
+                  setRightTab('analysis');
+                }}
+                onOpenBoardEditor={openBoardEditor}
               />
             )}
           </div>

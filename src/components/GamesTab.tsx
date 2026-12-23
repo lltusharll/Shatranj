@@ -325,13 +325,14 @@ export const GamesTab: React.FC<GamesTabProps> = ({
               </p>
             ) : (
               <div className="overflow-x-auto thin-scroll border border-slate-200 dark:border-slate-800 rounded-lg">
-                <table className="w-full min-w-[520px] text-left border-collapse">
+                <table className="w-full min-w-[570px] text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-900/90 border-b border-slate-200 dark:border-slate-800 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       <th className="py-2 pl-2.5 pr-2">Res</th>
                       <th className="py-2 px-2">Game / Opening</th>
+                      <th className="py-2 px-1.5 text-center" title="Post-game rating & change (You / Engine)">Rating</th>
                       <th className="py-2 px-1.5 text-center">Acc%</th>
-                      <th className="py-2 px-1.5 text-center">Elo</th>
+                      <th className="py-2 px-1.5 text-center" title="Performance Elo from review">Perf</th>
                       {cols.map((c) => (
                         <th key={c.cls} className={`py-2 px-1 text-center font-mono ${c.colorClass}`} title={c.title}>
                           {c.short}
@@ -346,6 +347,13 @@ export const GamesTab: React.FC<GamesTabProps> = ({
                       const st = outcomeStyle[out];
                       const countBoth = (cls: MoveClassification) =>
                         (g.summary?.whiteCounts[cls] ?? 0) + (g.summary?.blackCounts[cls] ?? 0);
+                      const formatSigned = (d: number) => (d > 0 ? `+${d}` : `${d}`);
+                      const deltaClass = (d: number) =>
+                        d > 0
+                          ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                          : d < 0
+                          ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                          : 'text-slate-400';
                       return (
                         <tr key={g.id} className={`${st.row} transition-colors`}>
                           <td className="py-2 pl-2 pr-1.5 align-top whitespace-nowrap">
@@ -357,7 +365,7 @@ export const GamesTab: React.FC<GamesTabProps> = ({
                             </div>
                           </td>
 
-                          <td className="py-2 px-2 align-top max-w-[180px]">
+                          <td className="py-2 px-2 align-top max-w-[170px]">
                             <button
                               type="button"
                               onClick={() => onLoadGame(g)}
@@ -375,6 +383,33 @@ export const GamesTab: React.FC<GamesTabProps> = ({
                                 {g.date} · {g.moveCount}m{g.resultReason ? ` · ${g.resultReason}` : ''}
                               </div>
                             </button>
+                          </td>
+
+                          <td className="py-2 px-1.5 text-center align-middle font-mono text-[10px] tabular-nums whitespace-nowrap">
+                            {g.playerRatingAfter !== undefined ? (
+                              <div className="leading-tight space-y-0.5">
+                                <div>
+                                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                    {g.playerRatingAfter}
+                                  </span>{' '}
+                                  <span className={deltaClass(g.playerRatingDelta ?? 0)}>
+                                    {formatSigned(g.playerRatingDelta ?? 0)}
+                                  </span>
+                                </div>
+                                {g.engineRatingAfter !== undefined && (
+                                  <div className="text-[9.5px] text-slate-500 dark:text-slate-400">
+                                    <span>SF {g.engineRatingAfter}</span>{' '}
+                                    <span className={deltaClass(g.engineRatingDelta ?? 0)}>
+                                      {formatSigned(g.engineRatingDelta ?? 0)}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            ) : g.engineElo ? (
+                              <span className="text-slate-400">SF {g.engineElo}</span>
+                            ) : (
+                              '—'
+                            )}
                           </td>
 
                           <td className="py-2 px-1.5 text-center align-middle font-mono text-[10px] tabular-nums whitespace-nowrap">

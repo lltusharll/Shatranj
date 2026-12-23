@@ -219,6 +219,55 @@ async function fetchLichessCloudEval(fen: string, multiPv: number, signal?: Abor
   }
 }
 
+export interface EngineClockContext {
+  wtimeMs: number;
+  btimeMs: number;
+  wincMs: number;
+  bincMs: number;
+  plyCount: number;
+}
+
+/**
+ * Compute a realistic human-like think budget in ms for the engine based on its clock,
+ * increment, move number, legal options, and skill level.
+ */
+function computeHumanEngineThinkMs(
+  chess: Chess,
+  skill: number,
+  clock?: EngineClockContext
+): number {
+  const legalCount = chess.moves().length;
+  if (legalCount <= 1) return 200;
+
+  if (!clock) {
+    return skill <= 4 ? 260 : skill <= 10 ? 480 : skill <= 15 ? 760 : 1000;
+  }
+
+  const turn = chess.turn();
+  const remMs = Math.max(80, turn === 'w' ? clock.wtimeMs : clock.btimeMs);
+  const incMs = turn === 'w' ? clock.wincMs : clock.bincMs;
+  const ply = clock.plyCount;
+
+  // Time trouble scramble under 15 seconds
+  if (remMs < 5000) return Math.max(70, Math.min(260, Math.round(remMs * 0.08)));
+  if (remMs < 15000) return Math.max(110, Math.min(550, Math.round(remMs * 0.06 + incMs * 0.25)));
+
+  const estMovesLeft = ply < 16 ? 34 : ply < 50 ? 26 : 18;
+  let budget = remMs / estMovesLeft + incMs * 0.55;
+
+  const jitter = 0.72 + Math.random() * 0.56; // ±28% human cadence variance
+  if (ply < 10) budget *= 0.45;
+  else if (chess.inCheck()) budget *= 0.65;
+  else if (legalCount > 32) budget *= 1.15;
+  budget *= jitter;
+
+  const maxCap = remMs < 90000 ? 2000 : remMs < 350000 ? 3400 : 4500;
+  const minFloor = remMs < 60000 ? 180 : 380;
+  const skillScale = 0.65 + (skill / 20) * 0.35;
+
+  return Math.round(Math.max(minFloor, Math.min(maxCap, remMs * 0.18, budget * skillScale)));
+}
+
 export class ChessEngineManager {
   private worker: Worker | null = null;
   private workerReady = false;
@@ -646,32 +695,55 @@ export class ChessEngineManager {
   }
 
   /**
-   * Compute a single computer move respecting Skill Level / Elo strength settings.
+   * Compute a single computer move respecting Skill Level / Elo strength and clock budget.
    */
-  async getBestMove(fen: string, settings: EngineSettings): Promise<string | null> {
+  async getBestMove(
+    fen: string,
+    settings: EngineSettings,
+    clock?: EngineClockContext
+  ): Promise<string | null> {
     this.stop();
+    const token = this.searchToken;
     const chess = new Chess(fen);
     if (chess.isGameOver()) return null;
 
-    const hasWorker = await this.ensureReady(settings);
-    if (!hasWorker || settings.backend === 'builtin' || !this.worker) {
-      const lines = builtinSearchMultiPv(fen, 3);
-      if (lines.length === 0) return null;
-      // Add slight natural imperfection at lower Elo settings
-      if (settings.limitByElo && settings.engineElo < 1200 && lines.length > 1 && Math.random() < 0.35) {
-        return lines[1].pvUci[0];
-      }
-      return lines[0].pvUci[0];
-    }
-
-    const w = this.worker;
+    const startedAt = Date.now();
     const skill = settings.limitByElo
       ? Math.max(0, Math.min(20, Math.round(((settings.engineElo - 700) / 2100) * 20)))
       : settings.engineSkill;
-    const moveTime = skill <= 4 ? 220 : skill <= 10 ? 450 : skill <= 15 ? 700 : 1000;
-    const searchDepth = skill <= 3 ? 3 : skill <= 7 ? 5 : skill <= 12 ? 8 : skill <= 16 ? 12 : Math.min(16, settings.analysisDepth);
+    const targetThinkMs = computeHumanEngineThinkMs(chess, skill, clock);
 
-    return new Promise((resolve) => {
+    const paceAndResolve = async (uci: string | null): Promise<string | null> => {
+      if (token !== this.searchToken || !uci) return null;
+      if (clock) {
+        const elapsed = Date.now() - startedAt;
+        const remainingPace = targetThinkMs - elapsed;
+        if (remainingPace > 40) {
+          await new Promise((r) => setTimeout(r, remainingPace));
+          if (token !== this.searchToken) return null;
+        }
+      }
+      return uci;
+    };
+
+    const hasWorker = await this.ensureReady(settings);
+    if (token !== this.searchToken) return null;
+
+    if (!hasWorker || settings.backend === 'builtin' || !this.worker) {
+      const lines = builtinSearchMultiPv(fen, 3);
+      if (lines.length === 0) return null;
+      const picked =
+        settings.limitByElo && settings.engineElo < 1200 && lines.length > 1 && Math.random() < 0.35
+          ? lines[1].pvUci[0]
+          : lines[0].pvUci[0];
+      return paceAndResolve(picked);
+    }
+
+    const w = this.worker;
+    const searchDepth =
+      skill <= 3 ? 3 : skill <= 7 ? 5 : skill <= 12 ? 8 : skill <= 16 ? 12 : Math.min(16, settings.analysisDepth);
+
+    const rawUci = await new Promise<string | null>((resolve) => {
       const timer = setTimeout(() => {
         if (this.bestMoveResolver) {
           try {
@@ -680,7 +752,7 @@ export class ChessEngineManager {
             // ignore
           }
         }
-      }, moveTime + 2500);
+      }, targetThinkMs + 2500);
 
       this.bestMoveResolver = (uci) => {
         clearTimeout(timer);
@@ -693,10 +765,10 @@ export class ChessEngineManager {
       };
 
       try {
-        w.postMessage(`setoption name MultiPV value 1`);
+        w.postMessage('setoption name MultiPV value 1');
         w.postMessage(`setoption name Skill Level value ${skill}`);
         w.postMessage(`position fen ${fen}`);
-        w.postMessage(`go movetime ${moveTime} depth ${searchDepth}`);
+        w.postMessage(`go movetime ${targetThinkMs} depth ${searchDepth}`);
       } catch {
         clearTimeout(timer);
         this.bestMoveResolver = null;
@@ -704,6 +776,8 @@ export class ChessEngineManager {
         resolve(fallback[0]?.pvUci[0] ?? null);
       }
     });
+
+    return paceAndResolve(rawUci);
   }
 
   destroy() {

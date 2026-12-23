@@ -1,11 +1,565 @@
+export type OpeningFamily =
+  | 'Open Games (1.e4 e5)'
+  | 'Sicilian Defense'
+  | 'French & Caro-Kann'
+  | 'Semi-Open (1.e4)'
+  | "Queen's Pawn & Gambit"
+  | 'Indian Defenses'
+  | 'Flank & Réti';
+
 export interface OpeningInfo {
   eco: string;
   name: string;
   moves: string; // space-separated SAN
 }
 
+export interface PopularOpening extends OpeningInfo {
+  id: string;
+  family: OpeningFamily;
+  side: 'w' | 'b' | 'both';
+  summary: string;
+}
+
+export const POPULAR_OPENINGS: PopularOpening[] = [
+  // ─── Open Games (1.e4 e5) ──────────────────────────────────────────────────
+  {
+    id: 'italian-game',
+    eco: 'C50',
+    name: 'Italian Game',
+    family: 'Open Games (1.e4 e5)',
+    side: 'w',
+    moves: 'e4 e5 Nf3 Nc6 Bc4',
+    summary: 'Classical development targeting f7 and rapid kingside castling.',
+  },
+  {
+    id: 'giuoco-piano',
+    eco: 'C53',
+    name: 'Giuoco Piano',
+    family: 'Open Games (1.e4 e5)',
+    side: 'both',
+    moves: 'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d4',
+    summary: 'Dynamic central tension with c3 and d4 against Black’s active bishop.',
+  },
+  {
+    id: 'giuoco-pianissimo',
+    eco: 'C54',
+    name: 'Giuoco Pianissimo',
+    family: 'Open Games (1.e4 e5)',
+    side: 'both',
+    moves: 'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6 O-O',
+    summary: 'Slow strategic maneuvering popularized at modern grandmaster level.',
+  },
+  {
+    id: 'evans-gambit',
+    eco: 'C51',
+    name: 'Evans Gambit',
+    family: 'Open Games (1.e4 e5)',
+    side: 'w',
+    moves: 'e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Ba5 d4',
+    summary: 'Sharp wing-pawn sacrifice for rapid central domination and open lines.',
+  },
+  {
+    id: 'two-knights',
+    eco: 'C55',
+    name: 'Two Knights Defense',
+    family: 'Open Games (1.e4 e5)',
+    side: 'b',
+    moves: 'e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Be7',
+    summary: 'Counterattacking setup fighting for quick piece activity.',
+  },
+  {
+    id: 'fried-liver',
+    eco: 'C57',
+    name: 'Fried Liver Attack',
+    family: 'Open Games (1.e4 e5)',
+    side: 'w',
+    moves: 'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nxd5 Nxf7',
+    summary: 'Wild tactical knight sacrifice pulling Black’s king into the center.',
+  },
+  {
+    id: 'ruy-lopez-morphy',
+    eco: 'C70',
+    name: 'Ruy Lopez: Morphy Defense',
+    family: 'Open Games (1.e4 e5)',
+    side: 'w',
+    moves: 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7',
+    summary: 'Chess’s deepest classical test challenging Black’s e5 stronghold.',
+  },
+  {
+    id: 'ruy-lopez-berlin',
+    eco: 'C65',
+    name: 'Ruy Lopez: Berlin Defense',
+    family: 'Open Games (1.e4 e5)',
+    side: 'b',
+    moves: 'e4 e5 Nf3 Nc6 Bb5 Nf6 O-O Nxe4 d4 Nd6 Bxc6 dxc6 dxe5 Nf5 Qxd8+ Kxd8',
+    summary: 'Rock-solid endgame wall famed at World Championship matches.',
+  },
+  {
+    id: 'ruy-lopez-exchange',
+    eco: 'C68',
+    name: 'Ruy Lopez: Exchange Variation',
+    family: 'Open Games (1.e4 e5)',
+    side: 'w',
+    moves: 'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6',
+    summary: 'Asymmetric structure trading the bishop pair for doubled black pawns.',
+  },
+  {
+    id: 'ruy-lopez-marshall',
+    eco: 'C89',
+    name: 'Ruy Lopez: Marshall Attack',
+    family: 'Open Games (1.e4 e5)',
+    side: 'b',
+    moves: 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 O-O c3 d5',
+    summary: 'Black sacrifices the e5 pawn for a fierce kingside initiative.',
+  },
+  {
+    id: 'scotch-game',
+    eco: 'C45',
+    name: 'Scotch Game: Classical',
+    family: 'Open Games (1.e4 e5)',
+    side: 'w',
+    moves: 'e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Bc5',
+    summary: 'Immediate central confrontation opening lines cleanly on move 3.',
+  },
+  {
+    id: 'petrov-defense',
+    eco: 'C42',
+    name: 'Petrov Defense',
+    family: 'Open Games (1.e4 e5)',
+    side: 'b',
+    moves: 'e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4 d4 d5',
+    summary: 'Symmetrical, ultra-sound counterattack favored by elite defenders.',
+  },
+  {
+    id: 'philidor-defense',
+    eco: 'C41',
+    name: 'Philidor Defense',
+    family: 'Open Games (1.e4 e5)',
+    side: 'b',
+    moves: 'e4 e5 Nf3 d6 d4 exd4 Nxd4 Nf6 Nc3',
+    summary: 'Compact center with flexible kingside setup and counterplay.',
+  },
+  {
+    id: 'four-knights',
+    eco: 'C47',
+    name: 'Four Knights Game',
+    family: 'Open Games (1.e4 e5)',
+    side: 'both',
+    moves: 'e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5',
+    summary: 'Balanced classical development of all four knights.',
+  },
+  {
+    id: 'kings-gambit',
+    eco: 'C30',
+    name: "King's Gambit Accepted",
+    family: 'Open Games (1.e4 e5)',
+    side: 'w',
+    moves: 'e4 e5 f4 exf4 Nf3 g5',
+    summary: 'Romantic attacking gambit ripping open the f-file at all costs.',
+  },
+  {
+    id: 'vienna-gambit',
+    eco: 'C25',
+    name: 'Vienna Game & Gambit',
+    family: 'Open Games (1.e4 e5)',
+    side: 'w',
+    moves: 'e4 e5 Nc3 Nf6 f4 d5',
+    summary: 'Delayed f4 push pairing solid knight development with kingside aggression.',
+  },
+
+  // ─── Sicilian Defense ──────────────────────────────────────────────────────
+  {
+    id: 'sicilian-najdorf',
+    eco: 'B96',
+    name: 'Sicilian: Najdorf (Bg5)',
+    family: 'Sicilian Defense',
+    side: 'b',
+    moves: 'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Bg5 e6 f4',
+    summary: 'Chess’s sharpest battleground with opposite-wing pawn storms.',
+  },
+  {
+    id: 'sicilian-najdorf-english',
+    eco: 'B90',
+    name: 'Sicilian: Najdorf English Attack',
+    family: 'Sicilian Defense',
+    side: 'both',
+    moves: 'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be3 e5 Nb3 Be6 f3',
+    summary: 'Modern grandmaster plan with f3, Qd2, and g4 pawn storm.',
+  },
+  {
+    id: 'sicilian-dragon',
+    eco: 'B76',
+    name: 'Sicilian: Dragon Yugoslav Attack',
+    family: 'Sicilian Defense',
+    side: 'both',
+    moves: 'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3 O-O Qd2 Nc6',
+    summary: 'Fianchetto bishop slicing the long diagonal vs White’s h4-h5 attack.',
+  },
+  {
+    id: 'sicilian-sveshnikov',
+    eco: 'B33',
+    name: 'Sicilian: Sveshnikov',
+    family: 'Sicilian Defense',
+    side: 'b',
+    moves: 'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 e5 Ndb5 d6 Bg5 a6 Na3 b5',
+    summary: 'Accepts a backward d6 pawn for dynamic piece play and bishop pair.',
+  },
+  {
+    id: 'sicilian-taimanov',
+    eco: 'B48',
+    name: 'Sicilian: Taimanov Variation',
+    family: 'Sicilian Defense',
+    side: 'b',
+    moves: 'e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nc6 Nc3 Qc7',
+    summary: 'Flexible dark-square control keeping pawn breaks e5 and d5 open.',
+  },
+  {
+    id: 'sicilian-alapin',
+    eco: 'B22',
+    name: 'Sicilian: Alapin Variation',
+    family: 'Sicilian Defense',
+    side: 'w',
+    moves: 'e4 c5 c3 Nf6 e5 Nd5 d4 cxd4',
+    summary: 'Anti-Sicilian aiming for an uncontested pawn duo on d4 and e4.',
+  },
+  {
+    id: 'sicilian-smith-morra',
+    eco: 'B21',
+    name: 'Sicilian: Smith-Morra Gambit',
+    family: 'Sicilian Defense',
+    side: 'w',
+    moves: 'e4 c5 d4 cxd4 c3 dxc3 Nxc3 Nc6 Nf3 d6 Bc4',
+    summary: 'Sacrifices a pawn for rapid development and open c/d files.',
+  },
+  {
+    id: 'sicilian-rossolimo',
+    eco: 'B30',
+    name: 'Sicilian: Rossolimo Variation',
+    family: 'Sicilian Defense',
+    side: 'w',
+    moves: 'e4 c5 Nf3 Nc6 Bb5 g6 O-O Bg7 c3',
+    summary: 'Positional squeeze sidestepping open Sicilian theory.',
+  },
+  {
+    id: 'sicilian-closed',
+    eco: 'B23',
+    name: 'Sicilian: Closed Grand Prix Setup',
+    family: 'Sicilian Defense',
+    side: 'w',
+    moves: 'e4 c5 Nc3 Nc6 g3 g6 Bg2 Bg7 d3 d6',
+    summary: 'Slow buildup preparing f4 or Be3-Qd2 kingside pressure.',
+  },
+
+  // ─── French & Caro-Kann ────────────────────────────────────────────────────
+  {
+    id: 'french-winawer',
+    eco: 'C18',
+    name: 'French: Winawer Variation',
+    family: 'French & Caro-Kann',
+    side: 'both',
+    moves: 'e4 e6 d4 d5 Nc3 Bb4 e5 c5 a3 Bxc3+ bxc3 Ne7',
+    summary: 'Complex strategic fight over White’s bishop pair vs dark squares.',
+  },
+  {
+    id: 'french-classical',
+    eco: 'C11',
+    name: 'French: Classical Variation',
+    family: 'French & Caro-Kann',
+    side: 'both',
+    moves: 'e4 e6 d4 d5 Nc3 Nf6 Bg5 Be7 e5 Nfd7 Bxe7 Qxe7',
+    summary: 'Traditional clash between White’s kingside space and Black’s c5 break.',
+  },
+  {
+    id: 'french-advance',
+    eco: 'C02',
+    name: 'French: Advance Variation',
+    family: 'French & Caro-Kann',
+    side: 'both',
+    moves: 'e4 e6 d4 d5 e5 c5 c3 Nc6 Nf3 Qb6',
+    summary: 'Black piles immediate pressure onto White’s d4 pawn base.',
+  },
+  {
+    id: 'french-tarrasch',
+    eco: 'C03',
+    name: 'French: Tarrasch Variation',
+    family: 'French & Caro-Kann',
+    side: 'w',
+    moves: 'e4 e6 d4 d5 Nd2 c5 exd5 exd5 Ngf3',
+    summary: 'Keeps c3 free to support the d4 pawn cleanly.',
+  },
+  {
+    id: 'caro-classical',
+    eco: 'B18',
+    name: 'Caro-Kann: Classical Main Line',
+    family: 'French & Caro-Kann',
+    side: 'b',
+    moves: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Bf5 Ng3 Bg6',
+    summary: 'Solid structure developing the light-squared bishop outside the chain.',
+  },
+  {
+    id: 'caro-advance',
+    eco: 'B12',
+    name: 'Caro-Kann: Advance (Tal / Short)',
+    family: 'French & Caro-Kann',
+    side: 'both',
+    moves: 'e4 c6 d4 d5 e5 Bf5 Nf3 e6 Be2 c5',
+    summary: 'Space advantage for White vs smooth c5 counterplay for Black.',
+  },
+  {
+    id: 'caro-panov',
+    eco: 'B14',
+    name: 'Caro-Kann: Panov Attack',
+    family: 'French & Caro-Kann',
+    side: 'w',
+    moves: 'e4 c6 d4 d5 exd5 cxd5 c4 Nf6 Nc3 e6',
+    summary: 'Isolated queen pawn battle full of central piece energy.',
+  },
+
+  // ─── Semi-Open (1.e4) ──────────────────────────────────────────────────────
+  {
+    id: 'scandinavian-qa5',
+    eco: 'B01',
+    name: 'Scandinavian Defense (3...Qa5)',
+    family: 'Semi-Open (1.e4)',
+    side: 'b',
+    moves: 'e4 d5 exd5 Qxd5 Nc3 Qa5 d4 Nf6',
+    summary: 'Clear pawn structure with active queen and harmonious c6-Bf5 plan.',
+  },
+  {
+    id: 'pirc-austrian',
+    eco: 'B09',
+    name: 'Pirc Defense: Austrian Attack',
+    family: 'Semi-Open (1.e4)',
+    side: 'both',
+    moves: 'e4 d6 d4 Nf6 Nc3 g6 f4 Bg7 Nf3 O-O',
+    summary: 'White builds an imposing three-pawn center against Black’s fianchetto.',
+  },
+  {
+    id: 'alekhine-four-pawns',
+    eco: 'B03',
+    name: 'Alekhine Defense',
+    family: 'Semi-Open (1.e4)',
+    side: 'b',
+    moves: 'e4 Nf6 e5 Nd5 d4 d6 Nf3',
+    summary: 'Hypermodern provocation enticing White’s center forward to target it.',
+  },
+  {
+    id: 'modern-defense',
+    eco: 'B06',
+    name: 'Modern Defense',
+    family: 'Semi-Open (1.e4)',
+    side: 'b',
+    moves: 'e4 g6 d4 Bg7 Nc3 d6',
+    summary: 'Flexible kingside fianchetto delaying central commitment.',
+  },
+
+  // ─── Queen's Pawn & Gambit ─────────────────────────────────────────────────
+  {
+    id: 'qgd-classical',
+    eco: 'D37',
+    name: "Queen's Gambit Declined: Classical",
+    family: "Queen's Pawn & Gambit",
+    side: 'both',
+    moves: 'd4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3',
+    summary: 'Timeless positional duel over the central squares and c-file.',
+  },
+  {
+    id: 'qgd-exchange',
+    eco: 'D35',
+    name: "Queen's Gambit Declined: Exchange",
+    family: "Queen's Pawn & Gambit",
+    side: 'w',
+    moves: 'd4 d5 c4 e6 Nc3 Nf6 cxd5 exd5 Bg5 c6 e3',
+    summary: 'Carlsbad structure with classic minority attack plans on the queenside.',
+  },
+  {
+    id: 'qga-main',
+    eco: 'D27',
+    name: "Queen's Gambit Accepted",
+    family: "Queen's Pawn & Gambit",
+    side: 'b',
+    moves: 'd4 d5 c4 dxc4 Nf3 Nf6 e3 e6 Bxc4 c5',
+    summary: 'Black surrenders the center briefly to strike back with ...c5.',
+  },
+  {
+    id: 'slav-defense',
+    eco: 'D15',
+    name: 'Slav Defense: Main Line',
+    family: "Queen's Pawn & Gambit",
+    side: 'b',
+    moves: 'd4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 a4 Bf5',
+    summary: 'Keeps the c8-bishop unblocked while guarding d5 solidly.',
+  },
+  {
+    id: 'semi-slav',
+    eco: 'D45',
+    name: 'Semi-Slav Defense',
+    family: "Queen's Pawn & Gambit",
+    side: 'both',
+    moves: 'd4 d5 c4 c6 Nf3 Nf6 Nc3 e6 e3 Nbd7 Qc2 Bd6',
+    summary: 'Razor-sharp triangle structure mixing Slav solidity and QGD breaks.',
+  },
+  {
+    id: 'catalan-open',
+    eco: 'E04',
+    name: 'Catalan Opening',
+    family: "Queen's Pawn & Gambit",
+    side: 'w',
+    moves: 'd4 Nf6 c4 e6 g3 d5 Bg2 dxc4 Nf3',
+    summary: 'Long-term positional pressure along the h1-a8 diagonal.',
+  },
+  {
+    id: 'london-system',
+    eco: 'D02',
+    name: 'London System',
+    family: "Queen's Pawn & Gambit",
+    side: 'w',
+    moves: 'd4 d5 Nf3 Nf6 Bf4 e6 e3 c5 c3 Nc6 Nbd2',
+    summary: 'Dependable pyramid setup with quick kingside outpost on e5.',
+  },
+  {
+    id: 'colle-system',
+    eco: 'D05',
+    name: 'Colle System',
+    family: "Queen's Pawn & Gambit",
+    side: 'w',
+    moves: 'd4 d5 Nf3 Nf6 e3 e6 Bd3 c5 c3 Nc6 Nbd2 Bd6',
+    summary: 'Solid triangle setup preparing the classic e4 breakthrough.',
+  },
+  {
+    id: 'trompowsky',
+    eco: 'A45',
+    name: 'Trompowsky Attack',
+    family: "Queen's Pawn & Gambit",
+    side: 'w',
+    moves: 'd4 Nf6 Bg5 Ne4 Bf4 d5',
+    summary: 'Sidesteps Indian theory immediately on move 2.',
+  },
+
+  // ─── Indian Defenses ───────────────────────────────────────────────────────
+  {
+    id: 'nimzo-indian',
+    eco: 'E46',
+    name: 'Nimzo-Indian Defense (Rubinstein)',
+    family: 'Indian Defenses',
+    side: 'b',
+    moves: 'd4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5',
+    summary: 'Pins Nc3 right away to contest e4 and double White’s c-pawns.',
+  },
+  {
+    id: 'queens-indian',
+    eco: 'E15',
+    name: "Queen's Indian Defense",
+    family: 'Indian Defenses',
+    side: 'b',
+    moves: 'd4 Nf6 c4 e6 Nf3 b6 g3 Ba6',
+    summary: 'Fianchettoes c8-bishop to target c4 and dominate e4.',
+  },
+  {
+    id: 'kings-indian-mar-del-plata',
+    eco: 'E97',
+    name: "King's Indian: Mar del Plata",
+    family: 'Indian Defenses',
+    side: 'b',
+    moves: 'd4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6 d5 Ne7',
+    summary: 'Mutual flank wars: White’s c4-c5 break vs Black’s ...f5-f4 kingside storm.',
+  },
+  {
+    id: 'grunfeld-exchange',
+    eco: 'D85',
+    name: 'Grünfeld Defense: Exchange',
+    family: 'Indian Defenses',
+    side: 'b',
+    moves: 'd4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7',
+    summary: 'Allows White a big center and immediately undermines d4 with ...c5.',
+  },
+  {
+    id: 'benoni-modern',
+    eco: 'A70',
+    name: 'Modern Benoni Defense',
+    family: 'Indian Defenses',
+    side: 'b',
+    moves: 'd4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6 e4 g6',
+    summary: 'Unbalanced queenside pawn majority vs White’s central space.',
+  },
+  {
+    id: 'benko-gambit',
+    eco: 'A57',
+    name: 'Benko Gambit',
+    family: 'Indian Defenses',
+    side: 'b',
+    moves: 'd4 Nf6 c4 c5 d5 b5 cxb5 a6 bxa6 Bxa6',
+    summary: 'Long-term positional gambit targeting the half-open a and b files.',
+  },
+  {
+    id: 'dutch-leningrad',
+    eco: 'A87',
+    name: 'Dutch Defense: Leningrad',
+    family: 'Indian Defenses',
+    side: 'b',
+    moves: 'd4 f5 g3 Nf6 Bg2 g6 Nf3 Bg7 O-O O-O',
+    summary: 'Aggressive King’s Indian-style flank push with ...f5 and ...e5.',
+  },
+
+  // ─── Flank & Réti ──────────────────────────────────────────────────────────
+  {
+    id: 'english-symmetrical',
+    eco: 'A30',
+    name: 'English: Symmetrical Hedgehog/Four Knights',
+    family: 'Flank & Réti',
+    side: 'both',
+    moves: 'c4 c5 Nc3 Nc6 g3 g6 Bg2 Bg7 Nf3',
+    summary: 'Fianchetto control of the d5 square in a rich strategic battle.',
+  },
+  {
+    id: 'english-reversed-sicilian',
+    eco: 'A20',
+    name: 'English: Reversed Sicilian',
+    family: 'Flank & Réti',
+    side: 'w',
+    moves: 'c4 e5 Nc3 Nf6 g3 d5 cxd5 Nxd5 Bg2',
+    summary: 'Plays a Dragon Sicilian setup with an extra tempo as White.',
+  },
+  {
+    id: 'reti-opening',
+    eco: 'A09',
+    name: 'Réti Opening',
+    family: 'Flank & Réti',
+    side: 'w',
+    moves: 'Nf3 d5 c4 d4 b4',
+    summary: 'Hypermodern flank attack undermining Black’s d5 pawn from the side.',
+  },
+  {
+    id: 'kings-indian-attack',
+    eco: 'A07',
+    name: "King's Indian Attack",
+    family: 'Flank & Réti',
+    side: 'w',
+    moves: 'Nf3 d5 g3 Nf6 Bg2 c6 O-O Bg4 d3',
+    summary: 'Universal flexible setup building toward the e4-e5 push.',
+  },
+  {
+    id: 'birds-opening',
+    eco: 'A02',
+    name: "Bird's Opening",
+    family: 'Flank & Réti',
+    side: 'w',
+    moves: 'f4 d5 Nf3 Nf6 e3 g6',
+    summary: 'Clamps onto e5 right away in a Reversed Dutch structure.',
+  },
+  {
+    id: 'nimzo-larsen',
+    eco: 'A01',
+    name: 'Nimzo-Larsen Attack',
+    family: 'Flank & Réti',
+    side: 'w',
+    moves: 'b3 e5 Bb2 Nc6 e3 d5 Bb5',
+    summary: 'Fianchettoes the dark-squared bishop to pressure e5 and the center.',
+  },
+];
+
 // Curated opening book covering major classical & modern lines for instant offline Book classification & opening names.
-const OPENINGS: OpeningInfo[] = [
+const EXTRA_BOOK_LINES: OpeningInfo[] = [
   {eco: 'C50', name: 'Italian Game', moves: 'e4 e5 Nf3 Nc6 Bc4'},
   {eco: 'C53', name: 'Giuoco Piano', moves: 'e4 e5 Nf3 Nc6 Bc4 Bc5 c3'},
   {eco: 'C54', name: 'Giuoco Pianissimo', moves: 'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3'},
@@ -90,6 +644,11 @@ const OPENINGS: OpeningInfo[] = [
   {eco: 'D04', name: 'Colle System', moves: 'd4 d5 Nf3 Nf6 e3'},
 ];
 
+const OPENINGS: OpeningInfo[] = [
+  ...EXTRA_BOOK_LINES,
+  ...POPULAR_OPENINGS.map(({eco, name, moves}) => ({eco, name, moves})),
+];
+
 const SORTED_OPENINGS = [...OPENINGS].sort(
   (a, b) => b.moves.split(' ').length - a.moves.split(' ').length
 );
@@ -114,6 +673,6 @@ export function detectOpening(sanHistory: string[]): OpeningInfo | null {
 }
 
 export function isBookPosition(sanHistory: string[]): boolean {
-  if (sanHistory.length === 0 || sanHistory.length > 12) return false;
+  if (sanHistory.length === 0 || sanHistory.length > 14) return false;
   return BOOK_PREFIXES.has(sanHistory.join(' '));
 }

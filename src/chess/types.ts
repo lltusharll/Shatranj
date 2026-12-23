@@ -123,8 +123,35 @@ export interface AnalyzedMove {
 }
 
 export type AppMode = 'play' | 'analyze';
-export type RightPanelTab = 'analysis' | 'moves' | 'lines' | 'games' | 'puzzles';
+export type RightPanelTab = 'analysis' | 'moves' | 'lines' | 'games' | 'puzzles' | 'practice';
 export type EngineBackend = 'auto' | 'local-stockfish' | 'full-stockfish' | 'custom-uci' | 'builtin';
+
+export type TimeControlCategory = 'untimed' | 'bullet' | 'blitz' | 'rapid' | 'classical' | 'custom';
+
+export interface TimeControlConfig {
+  id: string;
+  label: string;
+  category: TimeControlCategory;
+  /** Starting clock per side in seconds (0 = untimed) */
+  baseSeconds: number;
+  /** Fischer increment added per move in seconds */
+  incrementSeconds: number;
+}
+
+export const TIME_CONTROL_PRESETS: TimeControlConfig[] = [
+  {id: 'untimed', label: 'Untimed', category: 'untimed', baseSeconds: 0, incrementSeconds: 0},
+  {id: '1+0', label: '1+0', category: 'bullet', baseSeconds: 60, incrementSeconds: 0},
+  {id: '1+1', label: '1+1', category: 'bullet', baseSeconds: 60, incrementSeconds: 1},
+  {id: '2+1', label: '2+1', category: 'bullet', baseSeconds: 120, incrementSeconds: 1},
+  {id: '3+0', label: '3+0', category: 'blitz', baseSeconds: 180, incrementSeconds: 0},
+  {id: '3+2', label: '3+2', category: 'blitz', baseSeconds: 180, incrementSeconds: 2},
+  {id: '5+0', label: '5+0', category: 'blitz', baseSeconds: 300, incrementSeconds: 0},
+  {id: '5+3', label: '5+3', category: 'blitz', baseSeconds: 300, incrementSeconds: 3},
+  {id: '10+0', label: '10+0', category: 'rapid', baseSeconds: 600, incrementSeconds: 0},
+  {id: '10+5', label: '10+5', category: 'rapid', baseSeconds: 600, incrementSeconds: 5},
+  {id: '15+10', label: '15+10', category: 'rapid', baseSeconds: 900, incrementSeconds: 10},
+  {id: '30+0', label: '30+0', category: 'classical', baseSeconds: 1800, incrementSeconds: 0},
+];
 
 export interface EngineSettings {
   playerName: string;
@@ -144,6 +171,7 @@ export interface EngineSettings {
   soundEnabled: boolean;
   boardTheme: BoardThemeId;
   darkMode: boolean;
+  timeControl?: TimeControlConfig;
 }
 
 export const DEFAULT_SETTINGS: EngineSettings = {
@@ -164,6 +192,7 @@ export const DEFAULT_SETTINGS: EngineSettings = {
   soundEnabled: true,
   boardTheme: 'slate',
   darkMode: true,
+  timeControl: TIME_CONTROL_PRESETS[0],
 };
 
 export interface GameSummaryStats {
@@ -189,6 +218,10 @@ export interface SavedGame {
   source: 'local' | 'lichess' | 'chess.com' | 'pgn';
   playerColor?: Color;
   engineElo?: number;
+  playerRatingAfter?: number;
+  playerRatingDelta?: number;
+  engineRatingAfter?: number;
+  engineRatingDelta?: number;
   openingName?: string;
   eco?: string;
   summary?: GameSummaryStats;
