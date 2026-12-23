@@ -1,0 +1,6 @@
+{
+  "name": "Apex Chess",
+  "description": "Modern minimalist chess analysis and play PWA with Stockfish engine, brilliant move detection, plain-English tactical explanations, Lichess and Chess.com game import, and puzzle streak.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
