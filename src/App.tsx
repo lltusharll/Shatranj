@@ -1784,9 +1784,9 @@ export default function App() {
   const showEvalBar = !isPuzzleView && !isPracticeView && !showBlindfold && !showClock && !showBoardEditor && mode === 'analyze';
 
   return (
-    <div className="min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden flex flex-col bg-slate-50 text-slate-900 dark:bg-[#0b0f17] dark:text-slate-100">
+    <div className="min-h-[100dvh] flex flex-col bg-slate-50 text-slate-900 dark:bg-[#0b0f17] dark:text-slate-100">
       {/* Clean 3-Zone Top Bar — Shatranj + icon-only Settings */}
-      <header className="shrink-0 h-14 px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-8 border-b border-slate-200 dark:border-slate-800/90 bg-white/85 dark:bg-[#0f141e]/90 backdrop-blur-md">
+      <header className="sticky top-0 z-40 h-14 px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-8 border-b border-slate-200 dark:border-slate-800/90 bg-white/90 dark:bg-[#0f141e]/95 backdrop-blur-md">
         <button
           type="button"
           onClick={() => {
@@ -2213,6 +2213,44 @@ export default function App() {
           <div className={`w-full grid gap-1.5 ${isLivePlay ? 'grid-cols-6' : 'grid-cols-7'}`}>
             <button
               type="button"
+              onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
+              title="Flip board (F)"
+              aria-label="Flip board"
+              className="min-h-[44px] flex items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <FlipVertical2 className="w-4 h-4" />
+            </button>
+
+            {/* Hide Hint button completely while actively playing */}
+            {!isLivePlay && (
+              <button
+                type="button"
+                onClick={handleHint}
+                title="Hint (H)"
+                aria-label="Hint"
+                className="min-h-[44px] flex items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-amber-500/15 hover:text-amber-600 dark:hover:text-amber-400 transition-colors"
+              >
+                <Lightbulb className="w-4 h-4" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={runFullGameReview}
+              disabled={moves.length === 0 && !reviewing}
+              title={reviewing ? 'Stop review' : isLivePlay ? 'Finish & analyze game' : 'Analyze full game'}
+              aria-label={reviewing ? 'Stop review' : 'Analyze full game'}
+              className={`min-h-[44px] flex items-center justify-center rounded-lg border text-xs font-semibold transition-colors ${
+                reviewing
+                  ? 'bg-rose-500/15 border-rose-500/40 text-rose-600 dark:text-rose-400'
+                  : 'bg-emerald-600 hover:bg-emerald-500 border-emerald-600 text-white disabled:opacity-40'
+              }`}
+            >
+              {reviewing ? <StopIcon className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
               onClick={() => navigateToPly(0)}
               disabled={isPuzzleView || currentPly === 0}
               title="First move (Home)"
@@ -2250,43 +2288,6 @@ export default function App() {
               className="min-h-[44px] flex items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 transition-colors"
             >
               <ChevronLast className="w-5 h-5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
-              title="Flip board (F)"
-              aria-label="Flip board"
-              className="min-h-[44px] flex items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-            >
-              <FlipVertical2 className="w-4 h-4" />
-            </button>
-
-            {/* Hide Hint button completely while actively playing */}
-            {!isLivePlay && (
-              <button
-                type="button"
-                onClick={handleHint}
-                title="Hint (H)"
-                aria-label="Hint"
-                className="min-h-[44px] flex items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-amber-500/15 hover:text-amber-600 dark:hover:text-amber-400 transition-colors"
-              >
-                <Lightbulb className="w-4 h-4" />
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={runFullGameReview}
-              disabled={moves.length === 0 && !reviewing}
-              title={reviewing ? 'Stop review' : isLivePlay ? 'Finish & analyze game' : 'Analyze full game'}
-              aria-label={reviewing ? 'Stop review' : 'Analyze full game'}
-              className={`min-h-[44px] flex items-center justify-center rounded-lg border text-xs font-semibold transition-colors ${
-                reviewing
-                  ? 'bg-rose-500/15 border-rose-500/40 text-rose-600 dark:text-rose-400'
-                  : 'bg-emerald-600 hover:bg-emerald-500 border-emerald-600 text-white disabled:opacity-40'
-              }`}
-            >
-              {reviewing ? <StopIcon className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
             </button>
           </div>
         </section>
