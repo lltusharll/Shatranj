@@ -7,9 +7,11 @@ import {
   Eye,
   EyeOff,
   Grid,
+  HelpCircle,
   Loader2,
   RotateCcw,
   Send,
+  Undo2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -35,6 +37,9 @@ const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 
 type SubMode = 'play' | 'games' | 'drills';
+type BoardVis = 'hidden' | 'grid' | 'peek';
+
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 function speakMove(text: string, enabled: boolean) {
   if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -49,19 +54,37 @@ function speakMove(text: string, enabled: boolean) {
   }
 }
 
-function renderMinimalBoard(
-  fen: string,
-  orientation: Color,
-  showPieces: boolean,
-  lastMove?: {from: string; to: string}
-) {
+function MentalBoard({
+  fen,
+  orientation,
+  vis,
+  lastMove,
+}: {
+  fen: string;
+  orientation: Color;
+  vis: BoardVis;
+  lastMove?: {from: string; to: string};
+}) {
+  if (vis === 'hidden') {
+    return (
+      <div className="w-full max-w-[400px] aspect-[4/3] sm:aspect-square mx-auto rounded-2xl border border-dashed border-slate-300 dark:border-slate-700/80 bg-white/60 dark:bg-[#131924]/70 flex flex-col items-center justify-center p-6 text-center gap-2">
+        <EyeOff className="w-7 h-7 text-slate-400" />
+        <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">Pure blindfold</div>
+        <p className="text-xs text-slate-500 dark:text-slate-400 max-w-[210px]">
+          Hold the board in your mind. Switch to <strong>Grid</strong> or <strong>Peek</strong> anytime.
+        </p>
+      </div>
+    );
+  }
+
+  const showPieces = vis === 'peek';
   const theme = BOARD_THEMES.slate;
   const chess = new Chess(fen);
   const files = orientation === 'w' ? FILES : [...FILES].reverse();
   const ranks = orientation === 'w' ? RANKS : [...RANKS].reverse();
 
   return (
-    <div className="w-full max-w-[440px] aspect-square mx-auto rounded-xl overflow-hidden shadow-lg ring-1 ring-slate-900/15 dark:ring-white/10 select-none">
+    <div className="w-full max-w-[400px] aspect-square mx-auto rounded-2xl overflow-hidden shadow-md ring-1 ring-slate-900/10 dark:ring-white/10 select-none">
       <div className="grid grid-cols-8 grid-rows-8 w-full h-full">
         {ranks.map((rank, rIdx) =>
           files.map((file, fIdx) => {
@@ -117,29 +140,43 @@ function renderMinimalBoard(
 
 export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo, playerName}) => {
   const [subMode, setSubMode] = useState<SubMode>('play');
-  const [showEmptyBoard, setShowEmptyBoard] = useState<boolean>(true);
-  const [peekPieces, setPeekPieces] = useState<boolean>(false);
+  const [vis, setVis] = useState<BoardVis>('grid');
   const [speechEnabled, setSpeechEnabled] = useState<boolean>(false);
 
   // Notation Play state
   const [playVsEngine, setPlayVsEngine] = useState<boolean>(true);
-  const [playFen, setPlayFen] = useState<string>('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
-  const [playMoves, setPlayMoves] = useState<Array<{san: string; from: string; to: string; color: Color; fenBefore: string}>>([]);
+  const [playerSide, setPlayerSide] = useState<Color>('w');
+  const [playFen, setPlayFen] = useState<string>(START_FEN);
+  const [playMoves, setPlayMoves] = useState<
+    Array<{san: string; from: string; to: string; color: Color; fenBefore: string}>
+  >([]);
   const [sanInput, setSanInput] = useState<string>('');
   const [inputError, setInputError] = useState<string | null>(null);
   const [thinking, setThinking] = useState<boolean>(false);
-  const [lastPlayExplain, setLastPlayExplain] = useState<string>('');
-  const [statusMsg, setStatusMsg] = useState<string>('White to move. Enter your move in notation (e.g. e4).');
+  const [statusMsg, setStatusMsg] = useState<string>('Enter your first move (e.g. e4, Nf3, d4).');
+  const [hintNote, setHintNote] = useState<string>('');
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  // Classic Blindfold Games state
+  // Classic Games state
   const [selectedGame, setSelectedGame] = useState<ClassicGame>(CLASSIC_BLINDFOLD_GAMES[0]);
   const [studyPly, setStudyPly] = useState<number>(0);
-  const [studyQuizResult, setStudyQuizResult] = useState<{question: string; answer: string; options: string[]; chosen?: string} | null>(null);
+  const [studyQuizResult, setStudyQuizResult] = useState<{
+    question: string;
+    answer: string;
+    options: string[];
+    chosen?: string;
+  } | null>(null);
 
   const studyReplay = useMemo(() => {
     const c = new Chess();
-    const history: Array<{san: string; from: string; to: string; fenBefore: string; fenAfter: string; explain: string}> = [];
+    const history: Array<{
+      san: string;
+      from: string;
+      to: string;
+      fenBefore: string;
+      fenAfter: string;
+      explain: string;
+    }> = [];
     for (const san of selectedGame.movesSan) {
       const fenBefore = c.fen();
       const mv = c.move(san);
@@ -151,36 +188,101 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
         to: mv.to,
         fenBefore,
         fenAfter: c.fen(),
-        explain: tac ? `${mv.color === 'w' ? 'White' : 'Black'} plays ${mv.san} (${tac.detailLine}).` : `${mv.color === 'w' ? 'White' : 'Black'} plays ${mv.san}.`,
+        explain: tac
+          ? `${mv.color === 'w' ? 'White' : 'Black'}: ${mv.san} — ${tac.detailLine}`
+          : `${mv.color === 'w' ? 'White' : 'Black'} played ${mv.san}`,
       });
     }
     return history;
   }, [selectedGame]);
 
-  const currentStudyFen = studyPly === 0
-    ? 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
-    : studyReplay[studyPly - 1]?.fenAfter ?? 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  const currentStudyFen =
+    studyPly === 0 ? START_FEN : studyReplay[studyPly - 1]?.fenAfter ?? START_FEN;
+  const currentStudyLast =
+    studyPly > 0
+      ? {from: studyReplay[studyPly - 1].from, to: studyReplay[studyPly - 1].to}
+      : undefined;
+  const playLast =
+    playMoves.length > 0
+      ? {from: playMoves[playMoves.length - 1].from, to: playMoves[playMoves.length - 1].to}
+      : undefined;
 
-  const currentStudyLast = studyPly > 0 ? {from: studyReplay[studyPly - 1].from, to: studyReplay[studyPly - 1].to} : undefined;
-  const playLast = playMoves.length > 0 ? {from: playMoves[playMoves.length - 1].from, to: playMoves[playMoves.length - 1].to} : undefined;
-
-  // Reset peek automatically when switching games or starting new game
   useEffect(() => {
-    setPeekPieces(false);
+    if (vis === 'peek') setVis('grid');
     setStudyQuizResult(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGame, subMode]);
 
-  const resetNotationGame = () => {
+  const runEngineReply = async (currentFen: string, oppSide: Color) => {
+    setThinking(true);
+    setStatusMsg(`Stockfish (${engineElo}) thinking…`);
+    const engineUci = await sharedEngine.getBestMove(currentFen, {
+      ...settings,
+      limitByElo: true,
+      engineElo,
+      engineSkill: Math.max(0, Math.min(20, Math.round(((engineElo - 700) / 2100) * 20))),
+    });
+    setThinking(false);
+    if (!engineUci || engineUci.length < 4) {
+      setStatusMsg('Your turn.');
+      return;
+    }
+    const chess = new Chess(currentFen);
+    const fenBeforeEngine = chess.fen();
+    const emv = chess.move({
+      from: engineUci.slice(0, 2) as Square,
+      to: engineUci.slice(2, 4) as Square,
+      promotion: engineUci.length > 4 ? (engineUci[4] as PieceSymbol) : undefined,
+    });
+    if (!emv) return;
+    const eTac = detectMoveTactics(fenBeforeEngine, engineUci);
+    setPlayMoves((prev) => [
+      ...prev,
+      {san: emv.san, from: emv.from, to: emv.to, color: emv.color, fenBefore: fenBeforeEngine},
+    ]);
+    setPlayFen(chess.fen());
+    setHintNote(eTac ? eTac.detailLine : '');
+    playChessSound(
+      emv.captured ? 'capture' : chess.inCheck() ? 'check' : 'move',
+      settings.soundEnabled
+    );
+    speakMove(`${oppSide === 'w' ? 'White' : 'Black'} ${emv.san}`, speechEnabled);
+
+    if (chess.isGameOver()) {
+      setStatusMsg(
+        chess.isCheckmate()
+          ? `Checkmate — ${emv.color === 'w' ? 'White' : 'Black'} wins.`
+          : 'Draw.'
+      );
+    } else {
+      setStatusMsg(`Engine played ${emv.san}. Your turn.`);
+    }
+    inputRef.current?.focus();
+  };
+
+  const resetNotationGame = (sideOverride?: Color | 'random') => {
     sharedEngine.stop();
-    setPlayFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+    const nextSide: Color =
+      sideOverride === 'random'
+        ? Math.random() < 0.5
+          ? 'w'
+          : 'b'
+        : sideOverride ?? playerSide;
+    setPlayerSide(nextSide);
+    setPlayFen(START_FEN);
     setPlayMoves([]);
     setSanInput('');
     setInputError(null);
-    setLastPlayExplain('');
-    setPeekPieces(false);
+    setHintNote('');
+    if (vis === 'peek') setVis('grid');
     setThinking(false);
-    setStatusMsg('New blindfold game started. White to move.');
-    inputRef.current?.focus();
+    if (playVsEngine && nextSide === 'b') {
+      setStatusMsg('Playing as Black — engine moves first…');
+      void runEngineReply(START_FEN, 'w');
+    } else {
+      setStatusMsg(`Playing as ${nextSide === 'w' ? 'White' : 'Black'}. Enter your move.`);
+      inputRef.current?.focus();
+    }
   };
 
   const handleNotationSubmit = async (e: React.FormEvent) => {
@@ -190,11 +292,14 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
 
     const chess = new Chess(playFen);
     if (chess.isGameOver()) {
-      setStatusMsg('Game is already finished — click New to start again.');
+      setStatusMsg('Game finished — start a new game.');
       return;
     }
 
-    const cleaned = sanInput.trim().replace(/0-0-0/g, 'O-O-O').replace(/0-0/g, 'O-O');
+    const cleaned = sanInput
+      .trim()
+      .replace(/0-0-0/g, 'O-O-O')
+      .replace(/0-0/g, 'O-O');
     if (!cleaned) {
       setInputError(explainInvalidBlindfoldMove(playFen, ''));
       return;
@@ -215,16 +320,25 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
     }
 
     const tac = detectMoveTactics(fenBefore, mv.from + mv.to + (mv.promotion ?? ''));
-    const nextMoves = [...playMoves, {san: mv.san, from: mv.from, to: mv.to, color: mv.color, fenBefore}];
-    setPlayMoves(nextMoves);
+    setPlayMoves((prev) => [
+      ...prev,
+      {san: mv.san, from: mv.from, to: mv.to, color: mv.color, fenBefore},
+    ]);
     setPlayFen(chess.fen());
     setSanInput('');
-    setLastPlayExplain(tac ? `${mv.color === 'w' ? playerName : 'Black'} played ${mv.san} (${tac.detailLine}).` : '');
-    playChessSound(mv.captured ? 'capture' : chess.inCheck() ? 'check' : 'move', settings.soundEnabled);
+    setHintNote(tac ? `${playerName}: ${tac.detailLine}` : '');
+    playChessSound(
+      mv.captured ? 'capture' : chess.inCheck() ? 'check' : 'move',
+      settings.soundEnabled
+    );
     speakMove(`${mv.color === 'w' ? 'White' : 'Black'} ${mv.san}`, speechEnabled);
 
     if (chess.isGameOver()) {
-      setStatusMsg(chess.isCheckmate() ? `Checkmate! ${mv.color === 'w' ? 'White' : 'Black'} wins.` : 'Game drawn!');
+      setStatusMsg(
+        chess.isCheckmate()
+          ? `Checkmate — ${mv.color === 'w' ? 'White' : 'Black'} wins.`
+          : 'Draw.'
+      );
       return;
     }
 
@@ -233,54 +347,20 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
       return;
     }
 
-    // Engine replies in pure notation
-    setThinking(true);
-    setStatusMsg(`Stockfish (${engineElo}) is thinking…`);
-    const engineUci = await sharedEngine.getBestMove(chess.fen(), {
-      ...settings,
-      limitByElo: true,
-      engineElo,
-      engineSkill: Math.max(0, Math.min(20, Math.round(((engineElo - 700) / 2100) * 20))),
-    });
-    setThinking(false);
-
-    if (!engineUci || engineUci.length < 4) {
-      setStatusMsg('Your turn.');
-      return;
-    }
-
-    const fenBeforeEngine = chess.fen();
-    const emv = chess.move({
-      from: engineUci.slice(0, 2) as Square,
-      to: engineUci.slice(2, 4) as Square,
-      promotion: engineUci.length > 4 ? (engineUci[4] as PieceSymbol) : undefined,
-    });
-    if (!emv) return;
-
-    const eTac = detectMoveTactics(fenBeforeEngine, engineUci);
-    setPlayMoves((prev) => [...prev, {san: emv.san, from: emv.from, to: emv.to, color: emv.color, fenBefore: fenBeforeEngine}]);
-    setPlayFen(chess.fen());
-    setLastPlayExplain(eTac ? `Stockfish replied ${emv.san} (${eTac.detailLine}).` : `Stockfish replied ${emv.san}.`);
-    playChessSound(emv.captured ? 'capture' : chess.inCheck() ? 'check' : 'move', settings.soundEnabled);
-    speakMove(`Black replies ${emv.san}`, speechEnabled);
-
-    if (chess.isGameOver()) {
-      setStatusMsg(chess.isCheckmate() ? `Checkmate! ${emv.color === 'w' ? 'White' : 'Black'} wins.` : 'Game drawn!');
-    } else {
-      setStatusMsg(`Stockfish played ${emv.san}. Your turn (White)!`);
-    }
-    inputRef.current?.focus();
+    await runEngineReply(chess.fen(), chess.turn());
   };
 
-  const handleUndoBlindfold = () => {
+  const handleUndo = () => {
     if (playMoves.length === 0) return;
-    const drop = playVsEngine && playMoves.length >= 2 && new Chess(playFen).turn() === 'w' ? 2 : 1;
+    const drop =
+      playVsEngine && playMoves.length >= 2 && new Chess(playFen).turn() === playerSide ? 2 : 1;
     const kept = playMoves.slice(0, Math.max(0, playMoves.length - drop));
     const c = new Chess();
     for (const m of kept) c.move(m.san);
     setPlayMoves(kept);
     setPlayFen(c.fen());
     setInputError(null);
+    setHintNote('');
     setStatusMsg(`${c.turn() === 'w' ? 'White' : 'Black'} to move.`);
   };
 
@@ -294,37 +374,37 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
     }
     if (pieces.length === 0) return;
     const chosen = pieces[Math.floor(Math.random() * pieces.length)];
-    const names: Record<PieceSymbol, string> = {p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king'};
-    const wrongPool = new Set<string>([chosen.sq]);
-    while (wrongPool.size < 4) {
-      const f = FILES[Math.floor(Math.random() * 8)];
-      const r = Math.floor(Math.random() * 8) + 1;
-      wrongPool.add(f + r);
+    const names: Record<PieceSymbol, string> = {
+      p: 'pawn',
+      n: 'knight',
+      b: 'bishop',
+      r: 'rook',
+      q: 'queen',
+      k: 'king',
+    };
+    const pool = new Set<string>([chosen.sq]);
+    while (pool.size < 4) {
+      pool.add(FILES[Math.floor(Math.random() * 8)] + (Math.floor(Math.random() * 8) + 1));
     }
-    const opts = Array.from(wrongPool).sort(() => Math.random() - 0.5);
     setStudyQuizResult({
-      question: `Without peeking: where is ${chosen.color === 'w' ? 'White’s' : 'Black’s'} ${names[chosen.type]} right now?`,
+      question: `Where is ${chosen.color === 'w' ? 'White’s' : 'Black’s'} ${names[chosen.type]}?`,
       answer: chosen.sq,
-      options: opts,
+      options: Array.from(pool).sort(() => Math.random() - 0.5),
     });
   };
 
-  return (
-    <div className="flex-1 min-h-0 max-w-[1200px] w-full mx-auto px-3 sm:px-6 py-4 flex flex-col gap-5 overflow-y-auto thin-scroll">
-      {/* Top Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-xl font-bold tracking-tight">Visualization &amp; Blindfold</h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Train your mental board with pure notation play, iconic master games, and quick sightline drills.
-          </p>
-        </div>
+  const lastOpponentMove =
+    playMoves.length > 0 ? playMoves[playMoves.length - 1] : undefined;
 
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/80">
+  return (
+    <div className="w-full max-w-[1040px] mx-auto space-y-4">
+      {/* Compact Unified Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="inline-flex items-center p-1 rounded-xl bg-slate-200/75 dark:bg-[#131924] border border-slate-200/80 dark:border-slate-800/80">
           {(
             [
-              ['play', 'Notation Play'],
-              ['games', 'Classic Games'],
+              ['play', 'Play'],
+              ['games', 'Classics'],
               ['drills', 'Drills'],
             ] as Array<[SubMode, string]>
           ).map(([id, label]) => (
@@ -332,108 +412,115 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
               key={id}
               type="button"
               onClick={() => setSubMode(id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[34px] px-4 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                 subMode === id
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-white dark:bg-emerald-600/20 text-slate-900 dark:text-emerald-300 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               {label}
             </button>
           ))}
         </div>
+
+        {subMode !== 'drills' && (
+          <div className="flex items-center gap-1.5">
+            <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-200/75 dark:bg-[#131924] border border-slate-200/80 dark:border-slate-800/80">
+              {(
+                [
+                  {id: 'hidden', label: 'Off', icon: <EyeOff className="w-3.5 h-3.5" />},
+                  {id: 'grid', label: 'Grid', icon: <Grid className="w-3.5 h-3.5" />},
+                  {id: 'peek', label: 'Peek', icon: <Eye className="w-3.5 h-3.5" />},
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setVis(opt.id)}
+                  className={`min-h-[32px] px-2.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-semibold transition-colors ${
+                    vis === opt.id
+                      ? opt.id === 'peek'
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {opt.icon}
+                  <span>{opt.label}</span>
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSpeechEnabled((v) => !v)}
+              aria-label={speechEnabled ? 'Mute voice' : 'Speak moves'}
+              title={speechEnabled ? 'Voice narration ON' : 'Voice narration OFF'}
+              className={`min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl border transition-colors ${
+                speechEnabled
+                  ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-600 dark:text-emerald-400'
+                  : 'bg-white dark:bg-[#131924] border-slate-200/80 dark:border-slate-800/80 text-slate-500 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {speechEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Shared Visibility Toolbar for Notation Play & Classic Games */}
-      {subMode !== 'drills' && (
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setPeekPieces((v) => !v)}
-            className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg text-xs font-semibold border transition-colors ${
-              peekPieces
-                ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300'
-                : 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-transparent'
-            }`}
-          >
-            {peekPieces ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            {peekPieces ? 'Hide pieces' : 'Display position'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowEmptyBoard((v) => !v)}
-            className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg text-xs font-medium border transition-colors ${
-              showEmptyBoard
-                ? 'bg-white dark:bg-slate-900 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
-                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            <Grid className="w-3.5 h-3.5" />
-            {showEmptyBoard ? 'Empty board: On' : 'Empty board: Off'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSpeechEnabled((v) => !v)}
-            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-          >
-            {speechEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-500" /> : <VolumeX className="w-3.5 h-3.5" />}
-            {speechEnabled ? 'Voice on' : 'Voice off'}
-          </button>
-        </div>
-      )}
-
-      {/* SUB-MODE 1: NOTATION PLAY */}
+      {/* MODE 1: PLAY BLINDFOLD */}
       {subMode === 'play' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-          {/* Board area (empty grid by default, hidden if toggle off, pieces ONLY when manually peeking!) */}
-          {(showEmptyBoard || peekPieces) ? (
-            <div className="space-y-2">
-              {renderMinimalBoard(playFen, 'w', peekPieces, playLast)}
-              <p className="text-center text-[11px] text-slate-500 dark:text-slate-400">
-                {peekPieces
-                  ? 'Showing actual pieces — click "Hide pieces" to return to blindfold mode.'
-                  : 'Empty grid shown for spatial reference. Pieces stay hidden until you click "Display position".'}
-              </p>
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2 bg-white/50 dark:bg-slate-900/40">
-              <div className="text-sm font-semibold">Board hidden — pure blindfold mode</div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
-                Track every square in your mind. Click <strong>Display position</strong> anytime you want to check yourself.
-              </p>
-            </div>
-          )}
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,420px)_1fr] gap-4 lg:gap-6 items-start">
+          <MentalBoard fen={playFen} orientation={playerSide} vis={vis} lastMove={playLast} />
 
-          {/* Notation Controls Card */}
-          <div className="p-5 rounded-2xl bg-white dark:bg-[#111722] border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="rounded-2xl bg-white dark:bg-[#131924] border border-slate-200/80 dark:border-slate-800/80 p-4 sm:p-5 space-y-4">
+            {/* Compact header */}
             <div className="flex items-center justify-between gap-2">
-              <div className="text-sm font-semibold">{playVsEngine ? `vs Stockfish (${engineElo})` : 'Free Notation Mode'}</div>
-              <div className="flex items-center gap-1.5">
+              <div className="min-w-0">
+                <div className="text-sm font-bold truncate">
+                  {playVsEngine ? `vs Stockfish (${engineElo})` : 'Solo Notation Board'}
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mt-0.5">
+                  {thinking && <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500 shrink-0" />}
+                  <span className="truncate">{statusMsg}</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setPlayVsEngine((v) => !v)}
-                  className="px-2.5 py-1 rounded-md text-[11px] font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  onClick={handleUndo}
+                  disabled={playMoves.length === 0}
+                  aria-label="Undo"
+                  title="Undo move"
+                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 transition-colors"
                 >
-                  {playVsEngine ? 'Switch to Solo' : 'Play Engine'}
+                  <Undo2 className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
-                  onClick={resetNotationGame}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  onClick={() => resetNotationGame('random')}
+                  title="New game (random color)"
+                  className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
-                  <RotateCcw className="w-3 h-3" />
-                  New
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>New</span>
                 </button>
               </div>
             </div>
 
-            <div className="text-xs text-slate-600 dark:text-slate-300 flex items-center gap-2">
-              {thinking && <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500 shrink-0" />}
-              <span>{statusMsg}</span>
-            </div>
+            {/* Last move spotlight */}
+            {lastOpponentMove && (
+              <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-100 dark:border-slate-800/80">
+                <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+                  Last move ({Math.ceil(playMoves.length / 2)})
+                </div>
+                <div className="font-mono text-lg font-bold text-slate-900 dark:text-white">
+                  {lastOpponentMove.san}
+                </div>
+              </div>
+            )}
 
+            {/* Move input */}
             <form onSubmit={handleNotationSubmit} className="flex gap-2">
               <input
                 ref={inputRef}
@@ -443,58 +530,242 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
                   setSanInput(e.target.value);
                   if (inputError) setInputError(null);
                 }}
-                placeholder="Type move (e4, Nf3, O-O, Qxd5…)"
+                placeholder="Type move (e4, Nf3, O-O…)"
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                className="flex-1 min-w-0 px-3.5 py-2.5 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                className="flex-1 min-w-0 min-h-[46px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-base focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
               />
               <button
                 type="submit"
                 disabled={thinking}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                className="min-h-[46px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-sm font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0"
               >
-                <Send className="w-3.5 h-3.5" />
-                Play
+                <Send className="w-4 h-4" />
+                <span>Play</span>
               </button>
             </form>
 
-            {/* Smart Plain-English Error Explanation */}
             {inputError && (
-              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs leading-relaxed text-rose-800 dark:text-rose-200">
-                <strong className="font-semibold">Why that move didn’t work:</strong> {inputError}
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-700 dark:text-rose-200 leading-relaxed">
+                {inputError}
               </div>
             )}
 
-            {lastPlayExplain && !inputError && (
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300">
-                {lastPlayExplain}
-              </div>
+            {hintNote && !inputError && (
+              <div className="text-xs text-slate-500 dark:text-slate-400 px-1">{hintNote}</div>
             )}
 
-            {/* Move Log */}
-            <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
-              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                <span>Move log ({Math.ceil(playMoves.length / 2)})</span>
+            {/* Quick mode / side switcher */}
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-xs">
+              <div className="flex items-center gap-1">
+                {(['w', 'random', 'b'] as const).map((s) => {
+                  const active = s !== 'random' && playerSide === s;
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => resetNotationGame(s)}
+                      className={`min-h-[30px] px-2.5 rounded-lg font-semibold transition-colors ${
+                        active
+                          ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                          : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {s === 'w' ? 'White' : s === 'b' ? 'Black' : 'Random'}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPlayVsEngine((v) => !v)}
+                className="font-semibold text-emerald-600 dark:text-emerald-400 hover:underline whitespace-nowrap"
+              >
+                {playVsEngine ? 'Solo mode' : 'vs Engine'}
+              </button>
+            </div>
+
+            {/* Clean horizontal move ribbon */}
+            {playMoves.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto thin-scroll pt-1">
+                {playMoves.map((m, i) => (
+                  <span
+                    key={i}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-mono text-xs ${
+                      i === playMoves.length - 1
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold'
+                        : 'bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {m.color === 'w' && (
+                      <span className="text-[10px] opacity-55">{Math.floor(i / 2) + 1}.</span>
+                    )}
+                    {m.san}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODE 2: CLASSIC GAMES */}
+      {subMode === 'games' && (
+        <div className="space-y-4">
+          {/* Horizontal game picker */}
+          <div className="flex gap-2 overflow-x-auto thin-scroll pb-1">
+            {CLASSIC_BLINDFOLD_GAMES.map((g) => {
+              const active = selectedGame.id === g.id;
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedGame(g);
+                    setStudyPly(0);
+                  }}
+                  className={`shrink-0 text-left px-3.5 py-2.5 rounded-xl border transition-colors ${
+                    active
+                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                      : 'bg-white dark:bg-[#131924] border-slate-200/80 dark:border-slate-800/80 hover:border-emerald-500/40'
+                  }`}
+                >
+                  <div className="text-xs font-bold whitespace-nowrap">{g.title}</div>
+                  <div className={`text-[10.5px] whitespace-nowrap ${active ? 'text-emerald-100' : 'text-slate-500'}`}>
+                    {g.year} · {Math.ceil(g.movesSan.length / 2)}m
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,420px)_1fr] gap-4 lg:gap-6 items-start">
+            <MentalBoard fen={currentStudyFen} orientation="w" vis={vis} lastMove={currentStudyLast} />
+
+            <div className="rounded-2xl bg-white dark:bg-[#131924] border border-slate-200/80 dark:border-slate-800/80 p-4 sm:p-5 space-y-4">
+              <div>
+                <h2 className="font-display text-base font-bold">{selectedGame.title}</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {selectedGame.players} ({selectedGame.year}) · {selectedGame.difficulty}
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-100 dark:border-slate-800/80 space-y-1">
+                <div className="text-[11px] font-mono text-slate-400 tabular-nums">
+                  Ply {studyPly} / {studyReplay.length}
+                </div>
+                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {studyPly === 0
+                    ? 'Tap › to step through the game move by move.'
+                    : studyReplay[studyPly - 1]?.explain}
+                </div>
+              </div>
+
+              {/* Big thumb-friendly steppers */}
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={handleUndoBlindfold}
-                  disabled={playMoves.length === 0}
-                  className="hover:text-slate-900 dark:hover:text-white disabled:opacity-40"
+                  onClick={() => setStudyPly(0)}
+                  disabled={studyPly === 0}
+                  aria-label="Start"
+                  className="min-h-[46px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 transition-colors"
                 >
-                  Undo
+                  <ChevronFirst className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStudyPly((p) => Math.max(0, p - 1))}
+                  disabled={studyPly === 0}
+                  aria-label="Previous move"
+                  className="min-h-[46px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 transition-colors"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = Math.min(studyReplay.length, studyPly + 1);
+                    setStudyPly(next);
+                    setStudyQuizResult(null);
+                    if (next > 0) speakMove(studyReplay[next - 1].san, speechEnabled);
+                  }}
+                  disabled={studyPly >= studyReplay.length}
+                  aria-label="Next move"
+                  className="min-h-[46px] flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-30 transition-colors"
+                >
+                  <ChevronRight className="w-5 h-5" />
                 </button>
               </div>
-              {playMoves.length === 0 ? (
-                <p className="text-xs text-slate-400 py-2">No moves yet — start with e4, d4, Nf3, or c4.</p>
-              ) : (
-                <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto thin-scroll">
-                  {playMoves.map((m, i) => (
-                    <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-xs font-mono">
-                      {m.color === 'w' && <span className="text-[10px] opacity-60">{Math.floor(i / 2) + 1}.</span>}
+
+              {studyPly > 0 && (
+                <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto thin-scroll">
+                  {studyReplay.slice(0, studyPly).map((m, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => setStudyPly(i + 1)}
+                      className={`px-2 py-1 rounded-lg font-mono text-xs transition-colors ${
+                        i === studyPly - 1
+                          ? 'bg-emerald-600 text-white font-bold'
+                          : 'bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {i % 2 === 0 && <span className="opacity-55 mr-1">{Math.floor(i / 2) + 1}.</span>}
                       {m.san}
-                    </span>
+                    </button>
                   ))}
+                </div>
+              )}
+
+              {studyPly >= 4 && (
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                  {!studyQuizResult ? (
+                    <button
+                      type="button"
+                      onClick={generateStudyQuiz}
+                      className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <HelpCircle className="w-3.5 h-3.5" />
+                      <span>Quiz my mental board</span>
+                    </button>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <p className="text-xs font-semibold">{studyQuizResult.question}</p>
+                      <div className="grid grid-cols-4 gap-2">
+                        {studyQuizResult.options.map((opt) => {
+                          const chosen = studyQuizResult.chosen;
+                          const isRight = opt === studyQuizResult.answer;
+                          const style = !chosen
+                            ? 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700'
+                            : isRight
+                            ? 'bg-emerald-600 text-white'
+                            : chosen === opt
+                            ? 'bg-rose-500 text-white'
+                            : 'bg-slate-100 dark:bg-slate-800 opacity-45';
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() =>
+                                setStudyQuizResult((prev) => (prev ? {...prev, chosen: opt} : null))
+                              }
+                              className={`min-h-[40px] rounded-xl font-mono text-xs font-bold transition-colors ${style}`}
+                            >
+                              {opt}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {studyQuizResult.chosen && (
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          {studyQuizResult.chosen === studyQuizResult.answer
+                            ? `Correct — ${studyQuizResult.answer}.`
+                            : `It’s on ${studyQuizResult.answer}. Switch to Peek to verify.`}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -502,173 +773,7 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
         </div>
       )}
 
-      {/* SUB-MODE 2: GREAT CLASSIC GAMES TO LEARN BLINDFOLD */}
-      {subMode === 'games' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-          <div className="space-y-4">
-            {/* Game Selector Cards */}
-            <div className="space-y-1.5">
-              {CLASSIC_BLINDFOLD_GAMES.map((g) => {
-                const active = selectedGame.id === g.id;
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedGame(g);
-                      setStudyPly(0);
-                    }}
-                    className={`w-full text-left px-3.5 py-2.5 rounded-xl border transition-colors ${
-                      active
-                        ? 'border-emerald-500 bg-emerald-500/10'
-                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111722] hover:bg-slate-50 dark:hover:bg-slate-800/70'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold">{g.title}</span>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {g.difficulty} · {Math.ceil(g.movesSan.length / 2)}m
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {g.players} ({g.year}) · {g.theme}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {(showEmptyBoard || peekPieces) && renderMinimalBoard(currentStudyFen, 'w', peekPieces, currentStudyLast)}
-          </div>
-
-          <div className="p-5 rounded-2xl bg-white dark:bg-[#111722] border border-slate-200 dark:border-slate-800 space-y-4">
-            <div>
-              <h2 className="font-display text-base font-semibold">{selectedGame.title}</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                {selectedGame.summary}
-              </p>
-            </div>
-
-            {/* Step Controls */}
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => setStudyPly(0)}
-                disabled={studyPly === 0}
-                className="min-h-[42px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 transition-colors"
-                aria-label="Start"
-              >
-                <ChevronFirst className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setStudyPly((p) => Math.max(0, p - 1))}
-                disabled={studyPly === 0}
-                className="min-h-[42px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 transition-colors"
-                aria-label="Previous move"
-              >
-                <ChevronLeft className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const next = Math.min(studyReplay.length, studyPly + 1);
-                  setStudyPly(next);
-                  setStudyQuizResult(null);
-                  if (next > 0) speakMove(studyReplay[next - 1].san, speechEnabled);
-                }}
-                disabled={studyPly >= studyReplay.length}
-                className="min-h-[42px] flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-35 transition-colors"
-                aria-label="Next move"
-              >
-                <ChevronRight className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Current Move Explanation */}
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-1">
-              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                Move {studyPly} of {studyReplay.length}
-              </div>
-              <p className="text-sm font-medium leading-relaxed">
-                {studyPly === 0
-                  ? 'Press > to hear the opening move and build the board in your mind.'
-                  : studyReplay[studyPly - 1]?.explain}
-              </p>
-            </div>
-
-            {/* Notation Trail */}
-            <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto thin-scroll">
-              {studyReplay.slice(0, studyPly).map((m, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => setStudyPly(i + 1)}
-                  className={`px-1.5 py-0.5 rounded text-xs font-mono ${
-                    i === studyPly - 1
-                      ? 'bg-emerald-600 text-white font-semibold'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  {i % 2 === 0 && <span className="opacity-60 mr-1">{Math.floor(i / 2) + 1}.</span>}
-                  {m.san}
-                </button>
-              ))}
-            </div>
-
-            {/* Visualization Self-Check Quiz */}
-            {studyPly >= 4 && (
-              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-                {!studyQuizResult ? (
-                  <button
-                    type="button"
-                    onClick={generateStudyQuiz}
-                    className="w-full py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                  >
-                    Quiz my mental board
-                  </button>
-                ) : (
-                  <div className="space-y-2">
-                    <p className="text-xs font-medium">{studyQuizResult.question}</p>
-                    <div className="grid grid-cols-4 gap-2">
-                      {studyQuizResult.options.map((opt) => {
-                        const chosen = studyQuizResult.chosen;
-                        const isRight = opt === studyQuizResult.answer;
-                        const style = !chosen
-                          ? 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700'
-                          : isRight
-                          ? 'bg-emerald-600 text-white'
-                          : chosen === opt
-                          ? 'bg-rose-500 text-white'
-                          : 'bg-slate-100 dark:bg-slate-800 opacity-50';
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            onClick={() => setStudyQuizResult((prev) => (prev ? {...prev, chosen: opt} : null))}
-                            className={`py-2 rounded-lg font-mono text-xs font-semibold transition-colors ${style}`}
-                          >
-                            {opt}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {studyQuizResult.chosen && (
-                      <p className="text-xs text-slate-600 dark:text-slate-300">
-                        {studyQuizResult.chosen === studyQuizResult.answer
-                          ? `Spot on! It’s sitting on ${studyQuizResult.answer}.`
-                          : `Good try — it’s actually on ${studyQuizResult.answer}. Toggle Display position to visualize it clearly.`}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* SUB-MODE 3: FULL VISUALIZATION & BLINDFOLD DRILLS SUITE */}
+      {/* MODE 3: DRILLS */}
       {subMode === 'drills' && <BlindfoldDrills soundEnabled={settings.soundEnabled} />}
     </div>
   );

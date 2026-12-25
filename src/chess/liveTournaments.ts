@@ -264,13 +264,93 @@ export async function fetchLiveBroadcasts(nb = 12): Promise<LiveBroadcastTournam
 }
 
 /**
+ * Fetch official FIDE Broadcast tournaments strictly (no generic Lichess tournaments).
+ * Prioritizes tournaments whose featured round is live (`ongoing`) or already has
+ * completed games (`finished`), followed by upcoming FIDE championships.
+ */
+export async function fetchFideTournaments(): Promise<LiveBroadcastTournament[]> {
+  const res = await fetch('https://lichess.org/api/broadcast/search?q=FIDE', {
+    headers: {Accept: 'application/json'},
+  });
+  if (!res.ok) throw new Error('Unable to load FIDE tournaments right now.');
+  const data = (await res.json()) as {
+    currentPageResults?: Array<{
+      tour?: {
+        id?: string;
+        name?: string;
+        url?: string;
+        tier?: number;
+        info?: {location?: string; tc?: string; players?: string};
+      };
+      round?: {
+        id?: string;
+        name?: string;
+        ongoing?: boolean;
+        finished?: boolean;
+        startsAt?: number;
+        url?: string;
+      };
+      group?: string;
+    }>;
+  };
+
+  const rows = data.currentPageResults ?? [];
+  const seen = new Set<string>();
+  const out: LiveBroadcastTournament[] = [];
+
+  for (const row of rows) {
+    const tour = row.tour;
+    const round = row.round;
+    if (!tour?.id || !tour?.name) continue;
+    if (seen.has(tour.id)) continue;
+    const isFide = /\bfide\b/i.test(tour.name) || /\bfide\b/i.test(row.group ?? '');
+    if (!isFide) continue;
+    seen.add(tour.id);
+
+    const rounds =
+      round?.id && round?.name
+        ? [
+            {
+              id: round.id,
+              name: round.name,
+              ongoing: round.ongoing,
+              finished: round.finished,
+              startsAt: round.startsAt,
+              url: round.url,
+            },
+          ]
+        : [];
+
+    out.push({
+      id: tour.id,
+      name: tour.name,
+      location: tour.info?.location,
+      tc: tour.info?.tc,
+      playersSummary: tour.info?.players,
+      url: tour.url,
+      tier: tour.tier,
+      defaultRoundId: round?.id,
+      rounds,
+    });
+  }
+
+  return out.sort((a, b) => {
+    const aLive = a.rounds.some((r) => r.ongoing) ? 2 : a.rounds.some((r) => r.finished) ? 1 : 0;
+    const bLive = b.rounds.some((r) => r.ongoing) ? 2 : b.rounds.some((r) => r.finished) ? 1 : 0;
+    if (bLive !== aLive) return bLive - aLive;
+    return (b.tier ?? 0) - (a.tier ?? 0);
+  });
+}
+
+/**
  * Fetch all boards/games in a Broadcast round PGN.
  */
 export async function fetchBroadcastRoundGames(roundId: string): Promise<LiveBoardGame[]> {
   const res = await fetch(`https://lichess.org/api/broadcast/round/${encodeURIComponent(roundId)}.pgn`);
   if (!res.ok) throw new Error('Unable to load round boards.');
-  const text = await res.text();
-  if (!text.trim()) return [];
+  const rawText = await res.text();
+  const text = rawText.replace(/^\uFEFF/, '').trim();
+  if (!text) return [];
 
   const chunks = text
     .split(/\r?\n\r?\n(?=\[Event )/)

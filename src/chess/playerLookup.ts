@@ -1,4 +1,4 @@
-import {fetchChessComGames} from './importer';
+import {fetchChessComGames, fetchLichessGames} from './importer';
 import {fetchBroadcastRoundGames, fetchLiveBroadcasts} from './liveTournaments';
 import {LiveBoardGame, LiveBroadcastTournament, SavedGame} from './types';
 
@@ -81,6 +81,10 @@ export interface LichessPlayerProfile {
   followers?: number;
   country?: string;
   perfs: Array<{label: string; rating: number; games: number; rd?: number}>;
+}
+
+export interface LichessPlayerBundle extends LichessPlayerProfile {
+  recentGames: SavedGame[];
 }
 
 function formatTournamentSlugName(urlOrApi: string): string {
@@ -336,10 +340,56 @@ export async function fetchChessComTournamentDetail(apiUrl: string): Promise<Che
 }
 
 /**
- * Fetch Chess.com recent games for a looked-up player.
+ * Fetch Chess.com recent games for a looked-up player (up to 10 most recent).
  */
-export async function fetchPlayerRecentChessComGames(username: string): Promise<SavedGame[]> {
-  return fetchChessComGames(username, 8);
+export async function fetchPlayerRecentChessComGames(username: string, maxGames = 10): Promise<SavedGame[]> {
+  return fetchChessComGames(username, maxGames);
+}
+
+/**
+ * Compute win/loss/draw record over a list of recent games from the perspective of playerColor.
+ */
+export function computeRecentGamesRecord(games: SavedGame[]): {
+  wins: number;
+  draws: number;
+  losses: number;
+  form: Array<'W' | 'D' | 'L' | '?'>;
+} {
+  let wins = 0;
+  let draws = 0;
+  let losses = 0;
+  const form: Array<'W' | 'D' | 'L' | '?'> = [];
+
+  for (const g of games) {
+    if (g.result === '1/2-1/2') {
+      draws++;
+      form.push('D');
+    } else if (g.playerColor === 'w') {
+      if (g.result === '1-0') {
+        wins++;
+        form.push('W');
+      } else if (g.result === '0-1') {
+        losses++;
+        form.push('L');
+      } else {
+        form.push('?');
+      }
+    } else if (g.playerColor === 'b') {
+      if (g.result === '0-1') {
+        wins++;
+        form.push('W');
+      } else if (g.result === '1-0') {
+        losses++;
+        form.push('L');
+      } else {
+        form.push('?');
+      }
+    } else {
+      form.push('?');
+    }
+  }
+
+  return {wins, draws, losses, form};
 }
 
 /**
@@ -383,6 +433,24 @@ export async function fetchLichessPlayerProfile(username: string): Promise<Liche
       url: d.url || `https://lichess.org/@/${d.username}`,
       country: d.profile?.country,
       perfs,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchLichessPlayerBundle(username: string): Promise<LichessPlayerBundle | null> {
+  const clean = username.trim();
+  if (!clean || /\s/.test(clean)) return null;
+  try {
+    const [profileRes, recentGames] = await Promise.all([
+      fetchLichessPlayerProfile(clean),
+      fetchLichessGames(clean, 10).catch(() => [] as SavedGame[]),
+    ]);
+    if (!profileRes) return null;
+    return {
+      ...profileRes,
+      recentGames,
     };
   } catch {
     return null;

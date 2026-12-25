@@ -11,6 +11,7 @@ const KEYS = {
   rating: 'shatranj_rating_v1',
   blindfoldStats: 'shatranj_blindfold_stats_v1',
   followedPlayers: 'shatranj_followed_players_v1',
+  userProfile: 'shatranj_user_profile_v1',
 };
 
 // Backward-compatible fallback keys from earlier Apex Chess naming
@@ -27,6 +28,25 @@ export interface PuzzleStats {
   solvedCount: number;
   solvedIds: string[];
 }
+
+export interface UserProfile {
+  username: string;
+  chessComUsername?: string;
+  lichessUsername?: string;
+  country?: string;
+  bio?: string;
+  avatarDataUrl?: string;
+  preferredMode?: 'online' | 'offline';
+  setupCompleted: boolean;
+  updatedAt: string;
+}
+
+export const DEFAULT_USER_PROFILE: UserProfile = {
+  username: '',
+  preferredMode: 'online',
+  setupCompleted: false,
+  updatedAt: '',
+};
 
 export interface BlindfoldSessionEntry {
   date: string;
@@ -112,6 +132,30 @@ export function savePlayerRating(rating: PlayerRating): void {
     localStorage.setItem(KEYS.rating, JSON.stringify(rating));
   } catch {
     // ignore quota errors
+  }
+}
+
+export function loadUserProfile(): UserProfile {
+  try {
+    const raw = localStorage.getItem(KEYS.userProfile);
+    if (!raw) return DEFAULT_USER_PROFILE;
+    return {...DEFAULT_USER_PROFILE, ...(JSON.parse(raw) as Partial<UserProfile>)};
+  } catch {
+    return DEFAULT_USER_PROFILE;
+  }
+}
+
+export function saveUserProfile(profile: UserProfile): void {
+  try {
+    localStorage.setItem(KEYS.userProfile, JSON.stringify(profile));
+  } catch {
+    // ignore quota errors (e.g. if avatar was unexpectedly large)
+    try {
+      const {avatarDataUrl: _drop, ...slim} = profile;
+      localStorage.setItem(KEYS.userProfile, JSON.stringify(slim));
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -304,6 +348,7 @@ export interface ProfileBackup {
   puzzleStats: PuzzleStats;
   blindfoldStats: BlindfoldStats;
   followedPlayers?: FollowedPlayer[];
+  userProfile?: UserProfile;
 }
 
 export function exportProfileBackup(): ProfileBackup {
@@ -317,6 +362,7 @@ export function exportProfileBackup(): ProfileBackup {
     puzzleStats: loadPuzzleStats(),
     blindfoldStats: loadBlindfoldStats(),
     followedPlayers: loadFollowedPlayers(),
+    userProfile: loadUserProfile(),
   };
 }
 
@@ -381,12 +427,20 @@ export function importProfileBackup(
     ? obj.followedPlayers.filter((p) => p && typeof p.id === 'string' && typeof p.displayName === 'string')
     : loadFollowedPlayers();
 
+  const nextUserProfile: UserProfile | undefined =
+    obj.userProfile && typeof obj.userProfile === 'object'
+      ? {...DEFAULT_USER_PROFILE, ...obj.userProfile}
+      : undefined;
+
   saveSettings(nextSettings);
   savePlayerRating(nextRating);
   saveGamesList(nextGames);
   savePuzzleStats(nextPuzzleStats);
   saveBlindfoldStats(nextBlindfoldStats);
   saveFollowedPlayers(nextFollowedPlayers);
+  if (nextUserProfile) {
+    saveUserProfile(nextUserProfile);
+  }
 
   return {
     ok: true,
@@ -400,6 +454,7 @@ export function importProfileBackup(
       puzzleStats: nextPuzzleStats,
       blindfoldStats: nextBlindfoldStats,
       followedPlayers: nextFollowedPlayers,
+      userProfile: nextUserProfile ?? loadUserProfile(),
     },
   };
 }

@@ -2,7 +2,6 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {
   CalendarClock,
   ExternalLink,
-  Link2,
   Loader2,
   Newspaper,
   Play,
@@ -23,6 +22,8 @@ import {
   starPresetToFollowedPlayer,
 } from '../chess/followingFeed';
 import {FollowedPlayer, SavedGame} from '../chess/types';
+import {PlayerQuickProfile} from './PlayerQuickProfile';
+import {PlayerAvatar} from './PlayerAvatar';
 
 type FeedSectionFilter = 'all' | 'playing' | 'upcoming' | 'news';
 
@@ -34,6 +35,7 @@ interface FollowingFeedPanelProps {
   onWatchLiveBoard: (game: SavedGame, liveGameId?: string) => void;
   onLoadGame: (game: SavedGame) => void;
   onOpenFindPlayer: () => void;
+  onOpenPlayerProfile?: (player: FollowedPlayer) => void;
 }
 
 function formatCountdown(startsAt?: number): string {
@@ -70,11 +72,13 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
   onWatchLiveBoard,
   onLoadGame,
   onOpenFindPlayer,
+  onOpenPlayerProfile,
 }) => {
   const [section, setSection] = useState<FeedSectionFilter>('playing');
   const [feed, setFeed] = useState<FollowingFeedBundle | null>(() => loadCachedFollowingFeed());
   const [loading, setLoading] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(followedPlayers.length === 0);
+  const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
   const [editCc, setEditCc] = useState('');
   const [editLichess, setEditLichess] = useState('');
@@ -119,7 +123,17 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
         fp.chessComUsername?.toLowerCase() === preset.chessComUsername.toLowerCase()
     );
 
+  const selectedPlayer = followedPlayers.find((p) => p.id === selectedPlayerId) ?? null;
   const editingPlayer = followedPlayers.find((p) => p.id === editingPlayerId) ?? null;
+
+  const openPlayerProfile = (p: FollowedPlayer) => {
+    if (onOpenPlayerProfile) {
+      onOpenPlayerProfile(p);
+      return;
+    }
+    setSelectedPlayerId((cur) => (cur === p.id ? null : p.id));
+    setEditingPlayerId(null);
+  };
 
   const showPlaying = section === 'playing';
   const showUpcoming = section === 'upcoming';
@@ -224,7 +238,7 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
         <div className="space-y-2">
           <div className="flex flex-wrap gap-1.5">
             {followedPlayers.map((p) => {
-              const isEditing = editingPlayerId === p.id;
+              const isSelected = selectedPlayerId === p.id;
               const bestRating =
                 p.ratingsSnapshot?.fideStandard ??
                 p.ratingsSnapshot?.chessComBlitz ??
@@ -233,17 +247,25 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                 <div
                   key={p.id}
                   className={`inline-flex items-center gap-1 pl-2 pr-1 py-1 rounded-lg border text-[11px] transition-colors ${
-                    isEditing
-                      ? 'bg-indigo-500/10 border-indigo-500/40 text-indigo-700 dark:text-indigo-300'
+                    isSelected
+                      ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-700 dark:text-indigo-300'
                       : 'bg-white dark:bg-slate-900/80 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200'
                   }`}
                 >
                   <button
                     type="button"
-                    onClick={() => startEditingHandles(p)}
-                    className="inline-flex items-center gap-1 hover:underline text-left"
-                    title="Click to link Chess.com / Lichess usernames"
+                    onClick={() => openPlayerProfile(p)}
+                    className="inline-flex items-center gap-1.5 hover:underline text-left"
+                    title="Click to view recent games & separate Chess.com / Lichess stats"
                   >
+                    <PlayerAvatar
+                      name={p.displayName}
+                      federation={p.federation}
+                      fideId={p.fideId}
+                      avatarUrl={p.avatarUrl}
+                      sizeClass="w-5 h-5"
+                      roundedClass="rounded-md"
+                    />
                     {p.title && (
                       <span className="font-mono text-[9.5px] font-bold text-amber-600 dark:text-amber-400">
                         {p.title}
@@ -253,7 +275,6 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                     {bestRating && (
                       <span className="font-mono text-[10px] text-slate-400">{bestRating}</span>
                     )}
-                    <Link2 className="w-2.5 h-2.5 text-slate-400 shrink-0" />
                   </button>
                   <button
                     type="button"
@@ -267,6 +288,18 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
               );
             })}
           </div>
+
+          {/* Clickable Player Quick Profile: Recent 10 games & separate Chess.com / Lichess stats */}
+          {selectedPlayer && !editingPlayer && (
+            <PlayerQuickProfile
+              player={selectedPlayer}
+              isOnline={isOnline}
+              onClose={() => setSelectedPlayerId(null)}
+              onLoadGame={onLoadGame}
+              onEditHandles={() => startEditingHandles(selectedPlayer)}
+              onOpenFindPlayer={onOpenFindPlayer}
+            />
+          )}
 
           {/* Inline Handle Link Editor */}
           {editingPlayer && (
@@ -395,9 +428,28 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                               : 'bg-slate-400'
                           }`}
                         />
-                        <span className="text-[11px] font-bold text-slate-900 dark:text-white">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const match = followedPlayers.find(
+                              (fp) =>
+                                fp.displayName.toLowerCase() === item.playerName.toLowerCase() ||
+                                fp.aliases.some((a) => a.toLowerCase() === item.playerName.toLowerCase())
+                            );
+                            if (match) {
+                              if (onOpenPlayerProfile) {
+                                onOpenPlayerProfile(match);
+                              } else {
+                                setSelectedPlayerId(match.id);
+                                setEditingPlayerId(null);
+                              }
+                            }
+                          }}
+                          className="text-[11px] font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline text-left"
+                          title="View player stats & recent games"
+                        >
                           {item.playerName}
-                        </span>
+                        </button>
                         <span className="px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-[9.5px] font-mono text-slate-600 dark:text-slate-300">
                           {item.platform}
                         </span>

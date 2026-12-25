@@ -282,6 +282,11 @@ export class ChessEngineManager {
   private bestMoveResolver: ((uci: string | null) => void) | null = null;
   private statusListener: ((status: EngineStatus) => void) | null = null;
   private lastLines: EngineLine[] = [];
+  private cloudAllowed = true;
+
+  setCloudAllowed(allowed: boolean) {
+    this.cloudAllowed = allowed;
+  }
 
   setStatusListener(fn: (status: EngineStatus) => void) {
     this.statusListener = fn;
@@ -503,7 +508,7 @@ export class ChessEngineManager {
 
     // 1. In auto mode, query Lichess Cloud Eval immediately for deep grandmaster cached evals
     let cloudResolved = false;
-    if (settings.backend === 'auto' && typeof navigator !== 'undefined' && navigator.onLine) {
+    if (this.cloudAllowed && settings.backend === 'auto' && typeof navigator !== 'undefined' && navigator.onLine) {
       fetchLichessCloudEval(fen, multiPv, abort.signal).then((cloudLines) => {
         if (token !== this.searchToken || !cloudLines || cloudLines.length === 0) return;
         const maxLocalDepth = this.lastLines[0]?.depth ?? 0;
@@ -628,7 +633,7 @@ export class ChessEngineManager {
     }
 
     // Try Lichess Cloud Eval first in auto mode for super fast & super accurate review
-    if (settings.backend === 'auto' && typeof navigator !== 'undefined' && navigator.onLine) {
+    if (this.cloudAllowed && settings.backend === 'auto' && typeof navigator !== 'undefined' && navigator.onLine) {
       const cloud = await fetchLichessCloudEval(fen, Math.max(2, multiPv));
       if (cloud && cloud.length > 0) return cloud;
     }

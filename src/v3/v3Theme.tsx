@@ -1,0 +1,623 @@
+import React, {createContext, useContext, useEffect, useMemo, useRef, useState} from 'react';
+import {Check, Layers, Moon, Palette, PanelBottom, PanelLeft, PanelRight, RotateCcw, Sun, X} from 'lucide-react';
+
+export type V3SurfaceMode = 'solid' | 'glass';
+export type V3DockPosition = 'bottom' | 'left' | 'right';
+
+export interface V3ThemePreset {
+  id: string;
+  label: string;
+  primary: string;
+  secondary: string;
+  note: string;
+}
+
+export const V3_THEME_PRESETS: V3ThemePreset[] = [
+  {
+    id: 'saga-sage',
+    label: 'Saga Sage',
+    primary: '#4f7a65',
+    secondary: '#9a8460',
+    note: 'Botanical sage & warm mineral sand',
+  },
+  {
+    id: 'eucalyptus',
+    label: 'Eucalyptus',
+    primary: '#3f7c78',
+    secondary: '#7691a8',
+    note: 'Cool coastal green & slate mist',
+  },
+  {
+    id: 'walnut',
+    label: 'Walnut Club',
+    primary: '#8a6240',
+    secondary: '#52705d',
+    note: 'Classic wood & tournament felt',
+  },
+  {
+    id: 'indigo-fog',
+    label: 'Indigo Fog',
+    primary: '#4d648d',
+    secondary: '#8295a8',
+    note: 'Quiet slate blue & silver fog',
+  },
+  {
+    id: 'moss-rose',
+    label: 'Botanical',
+    primary: '#5a7355',
+    secondary: '#9c6f6d',
+    note: 'Deep moss & muted clay',
+  },
+];
+
+export interface V3ThemeConfig {
+  presetId: string;
+  primary: string;
+  secondary: string;
+  includeBackground: boolean;
+  surfaceMode: V3SurfaceMode;
+  dockPosition: V3DockPosition;
+}
+
+export const DEFAULT_V3_THEME: V3ThemeConfig = {
+  presetId: 'saga-sage',
+  primary: '#4f7a65',
+  secondary: '#9a8460',
+  includeBackground: false,
+  surfaceMode: 'solid',
+  dockPosition: 'bottom',
+};
+
+const STORAGE_KEY = 'shatranj_v3_theme_v1';
+
+// ---- Color math helpers (WCAG-aware, zero dependencies) ----
+function normalizeHex(hex: string, fallback: string): string {
+  const clean = hex.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(clean)) return clean.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(clean)) {
+    const r = clean[1];
+    const g = clean[2];
+    const b = clean[3];
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return fallback;
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const h = normalizeHex(hex, '#4f7a65').slice(1);
+  return [
+    parseInt(h.slice(0, 2), 16),
+    parseInt(h.slice(2, 4), 16),
+    parseInt(h.slice(4, 6), 16),
+  ];
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  return `#${clamp(r).toString(16).padStart(2, '0')}${clamp(g).toString(16).padStart(2, '0')}${clamp(b).toString(16).padStart(2, '0')}`;
+}
+
+export function hexToRgba(hex: string, alpha: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+export function mixHex(hexA: string, hexB: string, weightB: number): string {
+  const [r1, g1, b1] = hexToRgb(hexA);
+  const [r2, g2, b2] = hexToRgb(hexB);
+  const w = Math.max(0, Math.min(1, weightB));
+  return rgbToHex(r1 + (r2 - r1) * w, g1 + (g2 - g1) * w, b1 + (b2 - b1) * w);
+}
+
+function relativeLuminance(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map((v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+export function getReadableInk(bgHex: string): string {
+  const lum = relativeLuminance(bgHex);
+  return lum > 0.42 ? '#111815' : '#f8faf8';
+}
+
+function readStoredTheme(): V3ThemeConfig {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_V3_THEME;
+    const parsed = JSON.parse(raw) as Partial<V3ThemeConfig>;
+    return {
+      presetId: typeof parsed.presetId === 'string' ? parsed.presetId : DEFAULT_V3_THEME.presetId,
+      primary: normalizeHex(parsed.primary ?? DEFAULT_V3_THEME.primary, DEFAULT_V3_THEME.primary),
+      secondary: normalizeHex(parsed.secondary ?? DEFAULT_V3_THEME.secondary, DEFAULT_V3_THEME.secondary),
+      includeBackground: Boolean(parsed.includeBackground),
+      surfaceMode: parsed.surfaceMode === 'glass' ? 'glass' : 'solid',
+      dockPosition:
+        parsed.dockPosition === 'left' || parsed.dockPosition === 'right'
+          ? parsed.dockPosition
+          : 'bottom',
+    };
+  } catch {
+    return DEFAULT_V3_THEME;
+  }
+}
+
+interface V3ThemeContextValue {
+  theme: V3ThemeConfig;
+  darkMode: boolean;
+  setTheme: (patch: Partial<V3ThemeConfig>) => void;
+  applyPreset: (preset: V3ThemePreset) => void;
+  resetTheme: () => void;
+  onToggleDark: () => void;
+  cssVars: React.CSSProperties;
+}
+
+const V3ThemeContext = createContext<V3ThemeContextValue | null>(null);
+
+export const useV3Theme = (): V3ThemeContextValue => {
+  const ctx = useContext(V3ThemeContext);
+  if (!ctx) {
+    throw new Error('useV3Theme must be used inside V3ThemeProvider');
+  }
+  return ctx;
+};
+
+interface V3ThemeProviderProps {
+  darkMode: boolean;
+  onToggleDark: () => void;
+  children: React.ReactNode;
+}
+
+export const V3ThemeProvider: React.FC<V3ThemeProviderProps> = ({
+  darkMode,
+  onToggleDark,
+  children,
+}) => {
+  const [theme, setThemeState] = useState<V3ThemeConfig>(readStoredTheme);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(theme));
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  const setTheme = (patch: Partial<V3ThemeConfig>) => {
+    setThemeState((prev) => ({
+      ...prev,
+      ...patch,
+      primary: patch.primary ? normalizeHex(patch.primary, prev.primary) : prev.primary,
+      secondary: patch.secondary ? normalizeHex(patch.secondary, prev.secondary) : prev.secondary,
+    }));
+  };
+
+  const applyPreset = (preset: V3ThemePreset) => {
+    setThemeState((prev) => ({
+      ...prev,
+      presetId: preset.id,
+      primary: preset.primary,
+      secondary: preset.secondary,
+    }));
+  };
+
+  const resetTheme = () => setThemeState(DEFAULT_V3_THEME);
+
+  const cssVars = useMemo<React.CSSProperties>(() => {
+    const isGlass = theme.surfaceMode === 'glass';
+    const primary = theme.primary;
+    const secondary = theme.secondary;
+
+    // Gentle optical boost for dark mode readability
+    const activePrimary = darkMode ? mixHex(primary, '#eef5f0', 0.12) : primary;
+    const activeSecondary = darkMode ? mixHex(secondary, '#f4efe6', 0.14) : secondary;
+
+    const baseBgDark = theme.includeBackground
+      ? mixHex('#0e1411', mixHex(primary, secondary, 0.28), 0.24)
+      : '#101512';
+    const baseBgLight = theme.includeBackground
+      ? mixHex('#f5f6f2', mixHex(primary, secondary, 0.3), 0.14)
+      : '#f3f5f1';
+
+    const bg = darkMode ? baseBgDark : baseBgLight;
+
+    const solidSurfaceDark = theme.includeBackground
+      ? mixHex(baseBgDark, '#ffffff', 0.055)
+      : '#171e1a';
+    const solidSurfaceLight = theme.includeBackground
+      ? mixHex('#ffffff', primary, 0.03)
+      : '#fbfcfa';
+
+    const surface = isGlass
+      ? darkMode
+        ? hexToRgba(mixHex('#141b17', primary, theme.includeBackground ? 0.2 : 0.08), 0.58)
+        : hexToRgba(mixHex('#ffffff', primary, theme.includeBackground ? 0.06 : 0.015), 0.62)
+      : darkMode
+      ? solidSurfaceDark
+      : solidSurfaceLight;
+
+    const surfaceSubtle = isGlass
+      ? darkMode
+        ? 'rgba(255, 255, 255, 0.055)'
+        : 'rgba(255, 255, 255, 0.52)'
+      : darkMode
+      ? mixHex(solidSurfaceDark, '#ffffff', 0.04)
+      : mixHex(baseBgLight, '#000000', 0.035);
+
+    const border = isGlass
+      ? darkMode
+        ? 'rgba(255, 255, 255, 0.13)'
+        : 'rgba(20, 32, 26, 0.11)'
+      : darkMode
+      ? 'rgba(232, 240, 234, 0.09)'
+      : 'rgba(22, 34, 28, 0.09)';
+
+    const borderSubtle = darkMode
+      ? 'rgba(232, 240, 234, 0.06)'
+      : 'rgba(22, 34, 28, 0.06)';
+
+    const text = darkMode ? '#edf2ee' : '#16201b';
+    const muted = darkMode ? 'rgba(214, 226, 218, 0.62)' : 'rgba(22, 32, 27, 0.58)';
+
+    const dockBg = isGlass
+      ? darkMode
+        ? hexToRgba(mixHex('#121815', primary, 0.14), 0.62)
+        : hexToRgba('#ffffff', 0.68)
+      : darkMode
+      ? hexToRgba(solidSurfaceDark, 0.96)
+      : hexToRgba(solidSurfaceLight, 0.96);
+
+    const dockBorder = isGlass
+      ? darkMode
+        ? 'rgba(255, 255, 255, 0.18)'
+        : 'rgba(20, 32, 26, 0.13)'
+      : darkMode
+      ? 'rgba(232, 240, 234, 0.12)'
+      : 'rgba(22, 34, 28, 0.1)';
+
+    const cardShadow = isGlass
+      ? darkMode
+        ? '0 12px 34px -18px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+        : '0 12px 32px -18px rgba(18, 30, 24, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.78)'
+      : darkMode
+      ? '0 6px 20px -14px rgba(0, 0, 0, 0.55)'
+      : '0 4px 16px -12px rgba(18, 30, 24, 0.1)';
+
+    const dockShadow = isGlass
+      ? darkMode
+        ? '0 18px 46px -14px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
+        : '0 18px 40px -16px rgba(18, 30, 24, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.88)'
+      : darkMode
+      ? '0 14px 36px -12px rgba(0, 0, 0, 0.7)'
+      : '0 14px 32px -14px rgba(18, 30, 24, 0.18)';
+
+    const inputBg = isGlass
+      ? darkMode
+        ? 'rgba(10, 14, 12, 0.42)'
+        : 'rgba(255, 255, 255, 0.65)'
+      : darkMode
+      ? 'rgba(10, 14, 12, 0.35)'
+      : '#ffffff';
+
+    return {
+      ['--v3-primary' as string]: activePrimary,
+      ['--v3-primary-ink' as string]: getReadableInk(activePrimary),
+      ['--v3-primary-soft' as string]: hexToRgba(activePrimary, darkMode ? 0.2 : 0.14),
+      ['--v3-primary-border' as string]: hexToRgba(activePrimary, darkMode ? 0.42 : 0.34),
+      ['--v3-secondary' as string]: activeSecondary,
+      ['--v3-secondary-ink' as string]: getReadableInk(activeSecondary),
+      ['--v3-secondary-soft' as string]: hexToRgba(activeSecondary, darkMode ? 0.18 : 0.13),
+      ['--v3-secondary-soft-hover' as string]: hexToRgba(activeSecondary, darkMode ? 0.26 : 0.2),
+      ['--v3-secondary-border' as string]: hexToRgba(activeSecondary, darkMode ? 0.36 : 0.28),
+      ['--v3-bg' as string]: bg,
+      ['--v3-surface' as string]: surface,
+      ['--v3-surface-subtle' as string]: surfaceSubtle,
+      ['--v3-border' as string]: border,
+      ['--v3-border-subtle' as string]: borderSubtle,
+      ['--v3-text' as string]: text,
+      ['--v3-muted' as string]: muted,
+      ['--v3-input-bg' as string]: inputBg,
+      ['--v3-dock-bg' as string]: dockBg,
+      ['--v3-dock-border' as string]: dockBorder,
+      ['--v3-dock-shadow' as string]: dockShadow,
+      ['--v3-card-shadow' as string]: cardShadow,
+      ['--v3-blur' as string]: isGlass ? '20px' : '0px',
+      ['--v3-dock-blur' as string]: isGlass ? '24px' : '10px',
+      ['--v3-saturate' as string]: isGlass ? '160%' : '100%',
+    };
+  }, [darkMode, theme]);
+
+  return (
+    <V3ThemeContext.Provider
+      value={{theme, darkMode, setTheme, applyPreset, resetTheme, onToggleDark, cssVars}}
+    >
+      {children}
+    </V3ThemeContext.Provider>
+  );
+};
+
+interface ThemeStudioPopoverProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+const QUICK_PRIMARY_SWATCHES = ['#4f7a65', '#3f7c78', '#5a7355', '#4d648d', '#8a6240', '#7a5c7e'];
+const QUICK_SECONDARY_SWATCHES = ['#9a8460', '#7691a8', '#9c6f6d', '#8c9c70', '#52705d', '#a38970'];
+
+/**
+ * Compact live Theme Studio allowing users to preview Saga Sage, custom primary &
+ * secondary colors, background tinting, and Solid vs Frosted Glass surfaces.
+ */
+export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({open, onClose}) => {
+  const {theme, darkMode, setTheme, applyPreset, resetTheme, onToggleDark} = useV3Theme();
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    const onDown = (e: MouseEvent) => {
+      if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onDown);
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      ref={panelRef}
+      role="dialog"
+      aria-label="Theme Studio"
+      className="fixed top-14 right-3 sm:right-5 z-[70] w-[min(92vw,340px)] rounded-3xl p-4 v3-surface space-y-4"
+      style={{boxShadow: 'var(--v3-dock-shadow)'}}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Palette className="w-4 h-4" style={{color: 'var(--v3-primary)'}} />
+          <h2 className="font-display text-sm font-bold">Theme Studio</h2>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={resetTheme}
+            title="Reset to Saga Sage default"
+            className="min-h-[30px] px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 hover:opacity-80"
+            style={{color: 'var(--v3-muted)'}}
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Reset</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Theme Studio"
+            className="min-h-[30px] min-w-[30px] rounded-lg inline-flex items-center justify-center hover:opacity-80"
+            style={{color: 'var(--v3-muted)'}}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Surface style: Solid vs Glass + Light/Dark */}
+      <div className="grid grid-cols-2 gap-2">
+        <div className="p-1 rounded-xl flex items-center gap-1 v3-surface-subtle">
+          {(['solid', 'glass'] as const).map((mode) => {
+            const active = theme.surfaceMode === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setTheme({surfaceMode: mode})}
+                className="flex-1 min-h-[32px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 transition-all"
+                style={
+                  active
+                    ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
+                    : {color: 'var(--v3-muted)'}
+                }
+              >
+                {mode === 'glass' && <Layers className="w-3 h-3" />}
+                <span>{mode === 'solid' ? 'Solid' : 'Glass'}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={onToggleDark}
+          className="min-h-[40px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 v3-surface-subtle hover:opacity-90 transition-opacity"
+        >
+          {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          <span>{darkMode ? 'Light mode' : 'Dark mode'}</span>
+        </button>
+      </div>
+
+      {/* Desktop Dock Position */}
+      <div className="hidden md:block space-y-1.5">
+        <div className="text-[11px] font-medium" style={{color: 'var(--v3-muted)'}}>
+          Desktop dock position
+        </div>
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl v3-surface-subtle">
+          {(
+            [
+              {id: 'bottom', label: 'Bottom', icon: <PanelBottom className="w-3.5 h-3.5" />},
+              {id: 'left', label: 'Left', icon: <PanelLeft className="w-3.5 h-3.5" />},
+              {id: 'right', label: 'Right', icon: <PanelRight className="w-3.5 h-3.5" />},
+            ] as const
+          ).map((opt) => {
+            const active = theme.dockPosition === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setTheme({dockPosition: opt.id})}
+                className="min-h-[32px] px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all"
+                style={
+                  active
+                    ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
+                    : {color: 'var(--v3-muted)'}
+                }
+              >
+                {opt.icon}
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Curated Presets */}
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-medium" style={{color: 'var(--v3-muted)'}}>
+          Curated palettes
+        </div>
+        <div className="grid grid-cols-1 gap-1">
+          {V3_THEME_PRESETS.map((preset) => {
+            const active = theme.presetId === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => applyPreset(preset)}
+                className="w-full min-h-[38px] px-2.5 rounded-xl flex items-center justify-between gap-2 text-left transition-colors"
+                style={
+                  active
+                    ? {
+                        backgroundColor: 'var(--v3-primary-soft)',
+                        border: '1px solid var(--v3-primary-border)',
+                      }
+                    : {border: '1px solid transparent'}
+                }
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="inline-flex items-center shrink-0">
+                    <span
+                      className="w-4 h-4 rounded-full border border-white/30"
+                      style={{backgroundColor: preset.primary}}
+                    />
+                    <span
+                      className="w-4 h-4 rounded-full -ml-1.5 border border-white/30"
+                      style={{backgroundColor: preset.secondary}}
+                    />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate">{preset.label}</div>
+                    <div className="text-[10.5px] truncate" style={{color: 'var(--v3-muted)'}}>
+                      {preset.note}
+                    </div>
+                  </div>
+                </div>
+                {active && <Check className="w-3.5 h-3.5 shrink-0" style={{color: 'var(--v3-primary)'}} />}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Dynamic Primary & Secondary pickers */}
+      <div className="grid grid-cols-2 gap-3 pt-1 border-t" style={{borderColor: 'var(--v3-border-subtle)'}}>
+        <div className="space-y-1.5">
+          <label className="text-[11px] font-medium block" style={{color: 'var(--v3-muted)'}}>
+            Primary color
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              type="color"
+              value={theme.primary}
+              onChange={(e) => setTheme({presetId: 'custom', primary: e.target.value})}
+              aria-label="Primary color picker"
+              className="w-9 h-9 rounded-lg border-0 bg-transparent cursor-pointer p-0 shrink-0"
+            />
+            <span className="font-mono text-[11px] tabular-nums">{theme.primary.toUpperCase()}</span>
+          </div>
+          <div className="flex items-center gap-1 flex-wrap">
+            {QUICK_PRIMARY_SWATCHES.map((hex) => (
+              <button
+                key={hex}
+                type="button"
+                aria-label={`Primary ${hex}`}
+                onClick={() => setTheme({presetId: 'custom', primary: hex})}
+                className="w-5 h-5 rounded-full border border-white/30 transition-transform hover:scale-110"
+                style={{
+                  backgroundColor: hex,
+                  outline: theme.primary === hex ? '2px solid var(--v3-text)' : 'none',
+                  outlineOffset: 1,
+                }}
+              />
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-[11px] font-medium block" style={{color: 'var(--v3-muted)'}}>
+            Secondary color
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              type="color"
+              value={theme.secondary}
+              onChange={(e) => setTheme({presetId: 'custom', secondary: e.target.value})}
+              aria-label="Secondary color picker"
+              className="w-9 h-9 rounded-lg border-0 bg-transparent cursor-pointer p-0 shrink-0"
+            />
+            <span className="font-mono text-[11px] tabular-nums">{theme.secondary.toUpperCase()}</span>
+          </div>
+          <div className="flex items-center gap-1 flex-wrap">
+            {QUICK_SECONDARY_SWATCHES.map((hex) => (
+              <button
+                key={hex}
+                type="button"
+                aria-label={`Secondary ${hex}`}
+                onClick={() => setTheme({presetId: 'custom', secondary: hex})}
+                className="w-5 h-5 rounded-full border border-white/30 transition-transform hover:scale-110"
+                style={{
+                  backgroundColor: hex,
+                  outline: theme.secondary === hex ? '2px solid var(--v3-text)' : 'none',
+                  outlineOffset: 1,
+                }}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Include Background Toggle */}
+      <button
+        type="button"
+        onClick={() => setTheme({includeBackground: !theme.includeBackground})}
+        className="w-full min-h-[42px] px-3 rounded-xl flex items-center justify-between gap-3 v3-surface-subtle text-left"
+      >
+        <div>
+          <div className="text-xs font-semibold">Tint app background</div>
+          <div className="text-[10.5px]" style={{color: 'var(--v3-muted)'}}>
+            Blend primary &amp; secondary into the canvas
+          </div>
+        </div>
+        <span
+          className="w-10 h-6 rounded-full relative transition-colors shrink-0"
+          style={{
+            backgroundColor: theme.includeBackground ? 'var(--v3-primary)' : 'rgba(128,136,132,0.32)',
+          }}
+        >
+          <span
+            className="absolute top-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform"
+            style={{
+              transform: theme.includeBackground ? 'translateX(18px)' : 'translateX(2px)',
+            }}
+          />
+        </span>
+      </button>
+    </div>
+  );
+};

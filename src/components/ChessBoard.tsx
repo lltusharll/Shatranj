@@ -1,4 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {createPortal} from 'react-dom';
 import {Chess, Color, PieceSymbol, Square} from 'chess.js';
 import {BOARD_THEMES, BoardThemeId, EngineLine, MoveClassification} from '../chess/types';
 import {ChessPiece} from './ChessPieces';
@@ -130,7 +131,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const [selectedSq, setSelectedSq] = useState<Square | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [hoverSq, setHoverSq] = useState<Square | null>(null);
-  const [pendingPromo, setPendingPromo] = useState<{from: Square; to: Square; color: Color; isPremove?: boolean} | null>(null);
+  const [pendingPromo, setPendingPromo] = useState<{
+    from: Square;
+    to: Square;
+    color: Color;
+    isPremove?: boolean;
+    openedAt: number;
+  } | null>(null);
 
   // User right-click arrows & square highlights
   const [userArrows, setUserArrows] = useState<UserArrow[]>([]);
@@ -327,7 +334,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
           piece.type === 'p' &&
           ((piece.color === 'w' && to[1] === '8') || (piece.color === 'b' && to[1] === '1'));
         if (isPromo) {
-          setPendingPromo({from, to, color: piece.color, isPremove: true});
+          setPendingPromo({from, to, color: piece.color, isPremove: true, openedAt: performance.now()});
           setSelectedSq(null);
           return true;
         }
@@ -344,7 +351,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       if (matching.some((m) => m.promotion)) {
         const piece = chess.get(from);
         if (piece) {
-          setPendingPromo({from, to, color: piece.color, isPremove: false});
+          setPendingPromo({from, to, color: piece.color, isPremove: false, openedAt: performance.now()});
           setSelectedSq(null);
           return true;
         }
@@ -398,13 +405,15 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     // If a piece is already selected and user clicks a target square
     // (on premove turn, clicking another own piece switches selection cleanly; dragging onto own piece still recaptures!)
     if (selectedSq && selectedSq !== sq && legalTargets.has(sq) && !(isPremoveTurn && isOwnPiece)) {
+      // Prevent trailing synthetic click on touch devices from hitting/dismissing a newly opened promotion picker
+      e.preventDefault();
       attemptMove(selectedSq, sq);
       return;
     }
 
     if (canMovePiece(sq)) {
       const piece = (isPremoveTurn ? projectedPieces.get(sq) : chess.get(sq))!;
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      boardRef.current?.setPointerCapture?.(e.pointerId);
       setSelectedSq(sq);
       setHoverSq(sq);
       setDrag({
@@ -718,30 +727,41 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         </svg>
       )}
 
-      {/* Floating dragged piece (follows pointer smoothly on desktop & mobile touch) */}
-      {drag?.started && (
-        <div
-          className="fixed pointer-events-none z-50"
-          style={{
-            left: drag.x,
-            top: drag.y,
-            width: boardRef.current ? boardRef.current.getBoundingClientRect().width / 7.2 : 64,
-            height: boardRef.current ? boardRef.current.getBoundingClientRect().width / 7.2 : 64,
-            transform: 'translate(-50%, -62%)',
-          }}
-        >
-          <ChessPiece type={drag.piece.type} color={drag.piece.color} />
-        </div>
-      )}
+      {/* Floating dragged piece (portaled to body so parent transforms/backdrop-filters never offset coordinates) */}
+      {drag?.started &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed pointer-events-none z-[120]"
+            style={{
+              left: drag.x,
+              top: drag.y,
+              width: boardRef.current ? boardRef.current.getBoundingClientRect().width / 7.4 : 64,
+              height: boardRef.current ? boardRef.current.getBoundingClientRect().width / 7.4 : 64,
+              transform: 'translate(-50%, -50%)',
+            }}
+          >
+            <ChessPiece type={drag.piece.type} color={drag.piece.color} />
+          </div>,
+          document.body
+        )}
 
       {/* Pawn Promotion Picker */}
       {pendingPromo && (
         <div
-          className="absolute inset-0 z-40 bg-slate-950/55 backdrop-blur-[2px] flex items-center justify-center p-4"
-          onClick={() => setPendingPromo(null)}
+          className="absolute inset-0 z-40 bg-slate-950/55 backdrop-blur-[2px] flex items-center justify-center p-4 touch-manipulation"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onClick={() => {
+            // Ignore the trailing click event from the same tap that opened the picker
+            if (performance.now() - pendingPromo.openedAt < 350) return;
+            setPendingPromo(null);
+          }}
         >
           <div
             className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 p-3 flex flex-col items-center gap-2"
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
             <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Promote pawn</span>
@@ -750,7 +770,10 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 <button
                   key={p}
                   type="button"
-                  onClick={() => {
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onPointerUp={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
                     if (pendingPromo.isPremove && isPremoveTurn) {
                       if (premoves.length < MAX_PREMOVES) {
                         onPremovesChange?.([...premoves, {from: pendingPromo.from, to: pendingPromo.to, promotion: p}]);
@@ -760,7 +783,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                     }
                     setPendingPromo(null);
                   }}
-                  className="w-14 h-14 p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-emerald-500/20 border border-slate-200 dark:border-slate-700 transition-colors flex items-center justify-center"
+                  className="w-14 h-14 p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-emerald-500/20 active:bg-emerald-500/30 border border-slate-200 dark:border-slate-700 transition-colors flex items-center justify-center touch-manipulation"
                   aria-label={`Promote to ${p}`}
                 >
                   <ChessPiece type={p} color={pendingPromo.color} />

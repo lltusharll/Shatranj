@@ -20,18 +20,19 @@ import {
   ChessComPlayerBundle,
   ChessComTournamentDetail,
   ChessComTournamentEntry,
+  computeRecentGamesRecord,
   fetchChessComPlayerBundle,
   fetchChessComTournamentDetail,
-  fetchLichessPlayerProfile,
+  fetchLichessPlayerBundle,
   fetchPlayerRecentChessComGames,
   FidePlayerProfile,
   findFidePlayerTournamentsAndBoards,
-  LichessPlayerProfile,
+  LichessPlayerBundle,
   searchFidePlayers,
 } from '../chess/playerLookup';
 import {FollowedPlayer, LiveBoardGame, LiveBroadcastTournament, SavedGame} from '../chess/types';
 
-type SearchScope = 'auto' | 'fide' | 'chess.com';
+type SearchScope = 'auto' | 'fide' | 'chess.com' | 'lichess';
 
 interface PlayerFinderPanelProps {
   isOnline: boolean;
@@ -45,7 +46,7 @@ const QUICK_PLAYERS: Array<{label: string; query: string; scope: SearchScope}> =
   {label: 'Magnus Carlsen', query: '1503014', scope: 'fide'},
   {label: 'Gukesh D', query: 'Gukesh D', scope: 'fide'},
   {label: 'Hikaru (Chess.com)', query: 'hikaru', scope: 'chess.com'},
-  {label: 'Arjun Erigaisi', query: 'Erigaisi Arjun', scope: 'fide'},
+  {label: 'Daniel Naroditsky', query: 'danya', scope: 'lichess'},
 ];
 
 function liveBoardToSavedGame(b: LiveBoardGame, prefix?: string): SavedGame {
@@ -97,8 +98,9 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
   const [ccTournDetail, setCcTournDetail] = useState<ChessComTournamentDetail | null>(null);
   const [loadingTournDetail, setLoadingTournDetail] = useState(false);
 
-  // Optional Lichess stats state
-  const [lichessUser, setLichessUser] = useState<LichessPlayerProfile | null>(null);
+  // Lichess results state
+  const [lichessPlayer, setLichessPlayer] = useState<LichessPlayerBundle | null>(null);
+  const [lichessTab, setLichessTab] = useState<'stats' | 'games'>('stats');
 
   const loadFideTournaments = useCallback(async (player: FidePlayerProfile) => {
     setSelectedFide(player);
@@ -129,20 +131,20 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
       setCcGames([]);
       setSelectedCcTournId(null);
       setCcTournDetail(null);
-      setLichessUser(null);
+      setLichessPlayer(null);
 
       const isNumeric = /^\d{4,12}$/.test(clean);
       const isSingleHandle = /^[a-zA-Z0-9_-]{2,32}$/.test(clean) && !isNumeric;
 
       try {
         const shouldSearchFide = targetScope === 'fide' || targetScope === 'auto';
-        const shouldSearchCc =
-          targetScope === 'chess.com' || (targetScope === 'auto' && isSingleHandle);
+        const shouldSearchCc = targetScope === 'chess.com' || (targetScope === 'auto' && isSingleHandle);
+        const shouldSearchLi = targetScope === 'lichess' || (targetScope === 'auto' && isSingleHandle);
 
         const [fideRes, ccRes, liRes] = await Promise.allSettled([
           shouldSearchFide ? searchFidePlayers(clean) : Promise.resolve([]),
           shouldSearchCc ? fetchChessComPlayerBundle(clean) : Promise.resolve(null),
-          targetScope === 'auto' && isSingleHandle ? fetchLichessPlayerProfile(clean) : Promise.resolve(null),
+          shouldSearchLi ? fetchLichessPlayerBundle(clean) : Promise.resolve(null),
         ]);
 
         let foundAny = false;
@@ -150,7 +152,6 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
         if (fideRes.status === 'fulfilled' && fideRes.value.length > 0) {
           foundAny = true;
           setFideMatches(fideRes.value.slice(0, 15));
-          // Auto-select exact FIDE ID match or top match when searching single person
           const exact = isNumeric ? fideRes.value.find((p) => String(p.id) === clean) : fideRes.value[0];
           if (exact) {
             void loadFideTournaments(exact);
@@ -161,11 +162,18 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
           foundAny = true;
           setCcPlayer(ccRes.value);
           setCcTab('stats');
+          // Auto-fetch recent 10 games for Chess.com so stats & history are ready immediately
+          setLoadingCcGames(true);
+          fetchPlayerRecentChessComGames(ccRes.value.username, 10)
+            .then((games) => setCcGames(games))
+            .catch(() => setCcGames([]))
+            .finally(() => setLoadingCcGames(false));
         }
 
         if (liRes.status === 'fulfilled' && liRes.value) {
           foundAny = true;
-          setLichessUser(liRes.value);
+          setLichessPlayer(liRes.value);
+          setLichessTab('stats');
         }
 
         if (!foundAny) {
@@ -269,7 +277,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
         ? ccPlayer
         : undefined;
     const ccHandle = matchingCc?.username ?? preset?.chessComUsername;
-    const liHandle = lichessUser?.username ?? preset?.lichessUsername;
+    const liHandle = lichessPlayer?.username ?? preset?.lichessUsername;
     return {
       id: `fide:${fideIdStr}`,
       displayName: p.name,
@@ -295,7 +303,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
   const buildFollowedFromCc = (cc: ChessComPlayerBundle): FollowedPlayer => {
     const preset = STAR_PLAYERS.find((s) => s.chessComUsername.toLowerCase() === cc.username.toLowerCase());
     const fideId = cc.fide ? String(cc.fide) : selectedFide ? String(selectedFide.id) : preset?.fideId;
-    const liHandle = lichessUser?.username ?? preset?.lichessUsername;
+    const liHandle = lichessPlayer?.username ?? preset?.lichessUsername;
     const displayName = cc.name || selectedFide?.name || cc.username;
     return {
       id: fideId ? `fide:${fideId}` : `cc:${cc.username.toLowerCase()}`,
@@ -335,12 +343,13 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
     <div className="space-y-3.5">
       {/* Scope Switcher + Search Form */}
       <div className="space-y-2">
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80">
+        <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80">
           {(
             [
-              ['auto', 'Auto (All)'],
-              ['fide', 'Name / FIDE ID'],
-              ['chess.com', 'Chess.com ID'],
+              ['auto', 'Auto'],
+              ['fide', 'FIDE'],
+              ['chess.com', 'Chess.com'],
+              ['lichess', 'Lichess'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -769,7 +778,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                Recent Games
+                Games ({ccGames.length})
               </button>
             </div>
 
@@ -940,103 +949,292 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
             )}
 
             {/* Chess.com Recent Games View */}
-            {ccTab === 'games' && (
-              <div className="space-y-1.5 max-h-72 overflow-y-auto thin-scroll">
-                {loadingCcGames ? (
-                  <div className="py-5 flex items-center justify-center gap-2 text-xs text-slate-500">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Loading recent games…
-                  </div>
-                ) : ccGames.length === 0 ? (
-                  <p className="text-xs text-slate-500 text-center py-4">No recent standard games found.</p>
-                ) : (
-                  ccGames.map((g) => (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() => onLoadGame(g)}
-                      className="w-full text-left p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 hover:bg-emerald-500/10 transition-colors flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold truncate">{g.title}</div>
-                        <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                          {g.date} · {g.moveCount} moves
-                        </div>
+            {ccTab === 'games' && (() => {
+              const ccRec = computeRecentGamesRecord(ccGames);
+              return (
+                <div className="space-y-2 max-h-80 overflow-y-auto thin-scroll">
+                  {loadingCcGames ? (
+                    <div className="py-5 flex items-center justify-center gap-2 text-xs text-slate-500">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Loading recent games…
+                    </div>
+                  ) : ccGames.length === 0 ? (
+                    <p className="text-xs text-slate-500 text-center py-4">No recent standard games found.</p>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between text-[10.5px] px-0.5">
+                        <span className="font-semibold text-slate-600 dark:text-slate-300">
+                          Last {ccGames.length} Chess.com Games
+                        </span>
+                        <span className="font-mono text-[10px]">
+                          <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{ccRec.wins}W</span>{' '}
+                          <span className="text-amber-600 dark:text-amber-400 font-semibold">{ccRec.draws}D</span>{' '}
+                          <span className="text-rose-600 dark:text-rose-400 font-semibold">{ccRec.losses}L</span>
+                        </span>
                       </div>
-                      <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
-                        <Play className="w-3 h-3" />
-                        {g.result}
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
+                      <div className="flex flex-wrap gap-1 px-0.5">
+                        {ccRec.form.map((f, i) => (
+                          <span
+                            key={i}
+                            className={`w-5 h-5 rounded inline-flex items-center justify-center font-mono text-[9.5px] font-bold ${
+                              f === 'W'
+                                ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                : f === 'D'
+                                ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                : f === 'L'
+                                ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                                : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                            }`}
+                          >
+                            {f}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="space-y-1.5">
+                        {ccGames.map((g, idx) => {
+                          const f = ccRec.form[idx] ?? '?';
+                          return (
+                            <button
+                              key={g.id}
+                              type="button"
+                              onClick={() => onLoadGame(g)}
+                              className="w-full text-left p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 hover:bg-emerald-500/10 transition-colors flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0 flex items-center gap-2">
+                                <span
+                                  className={`w-4 h-4 rounded shrink-0 inline-flex items-center justify-center font-mono text-[9px] font-bold ${
+                                    f === 'W'
+                                      ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                      : f === 'D'
+                                      ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                      : f === 'L'
+                                      ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                                      : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                                  }`}
+                                >
+                                  {f}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-xs font-semibold truncate">{g.title}</div>
+                                  <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                                    {g.date} · {g.moveCount} moves
+                                  </div>
+                                </div>
+                              </div>
+                              <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                                <Play className="w-3 h-3" />
+                                {g.result}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
 
-      {/* Optional Lichess User Card (when auto-matched on handle) */}
-      {lichessUser && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <Award className="w-4 h-4 text-emerald-500 shrink-0" />
-              <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                Lichess · {lichessUser.title ? `${lichessUser.title} ` : ''}
-                {lichessUser.username}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {(() => {
-                const existing = findFollowedForLichess(lichessUser.username);
-                const payload: FollowedPlayer = existing ?? {
-                  id: `li:${lichessUser.username.toLowerCase()}`,
-                  displayName: lichessUser.username,
-                  title: lichessUser.title,
-                  federation: lichessUser.country,
-                  lichessUsername: lichessUser.username,
-                  ratingsSnapshot: {
-                    lichessBlitz: lichessUser.perfs.find((p) => p.label === 'Blitz')?.rating,
-                  },
-                  aliases: buildPlayerAliases(lichessUser.username, undefined, lichessUser.username),
-                  followedAt: new Date().toISOString(),
-                };
-                return (
-                  <button
-                    type="button"
-                    onClick={() => onToggleFollow(payload)}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10.5px] font-semibold border transition-colors ${
-                      existing
-                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
-                        : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-                    }`}
-                  >
-                    {existing ? <UserCheck className="w-3 h-3" /> : <UserPlus className="w-3 h-3" />}
-                    <span>{existing ? 'Following' : 'Follow'}</span>
-                  </button>
-                );
-              })()}
-              <a
-                href={lichessUser.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
-              >
-                <Globe className="w-3.5 h-3.5" />
-              </a>
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-1.5">
-            {lichessUser.perfs.slice(0, 6).map((p) => (
-              <div
-                key={p.label}
-                className="p-2 rounded-lg bg-slate-50 dark:bg-slate-950/70 border border-slate-200/80 dark:border-slate-800 text-center"
-              >
-                <div className="text-[10px] text-slate-500 dark:text-slate-400">{p.label}</div>
-                <div className="font-mono text-xs font-bold text-slate-900 dark:text-white">{p.rating}</div>
+      {/* Optional Lichess User Card & Recent Games */}
+      {lichessPlayer && (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 overflow-hidden">
+          <div className="p-3.5 space-y-3">
+            <div className="flex items-start gap-3">
+              <div className="w-12 h-12 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center font-display font-bold text-sm text-indigo-600 dark:text-indigo-400 shrink-0">
+                {lichessPlayer.title || lichessPlayer.username.slice(0, 2).toUpperCase()}
               </div>
-            ))}
+
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {lichessPlayer.title && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[10px] font-bold">
+                      {lichessPlayer.title}
+                    </span>
+                  )}
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                    {lichessPlayer.username}
+                  </h4>
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  Lichess Profile {lichessPlayer.country ? `· ${lichessPlayer.country}` : ''}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {(() => {
+                  const existing = findFollowedForLichess(lichessPlayer.username);
+                  const payload: FollowedPlayer = existing ?? {
+                    id: `li:${lichessPlayer.username.toLowerCase()}`,
+                    displayName: lichessPlayer.username,
+                    title: lichessPlayer.title,
+                    federation: lichessPlayer.country,
+                    lichessUsername: lichessPlayer.username,
+                    ratingsSnapshot: {
+                      lichessBlitz: lichessPlayer.perfs.find((p) => p.label === 'Blitz')?.rating,
+                      lichessRapid: lichessPlayer.perfs.find((p) => p.label === 'Rapid')?.rating,
+                      lichessBullet: lichessPlayer.perfs.find((p) => p.label === 'Bullet')?.rating,
+                    },
+                    aliases: buildPlayerAliases(lichessPlayer.username, undefined, lichessPlayer.username),
+                    followedAt: new Date().toISOString(),
+                  };
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => onToggleFollow(payload)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+                        existing
+                          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-indigo-600 hover:bg-indigo-500 border-indigo-600 text-white'
+                      }`}
+                    >
+                      {existing ? <UserCheck className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
+                      <span>{existing ? 'Following' : 'Follow'}</span>
+                    </button>
+                  );
+                })()}
+                <a
+                  href={lichessPlayer.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            </div>
+
+            {/* Lichess Sub-tabs: Stats | Recent Games */}
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80">
+              <button
+                type="button"
+                onClick={() => setLichessTab('stats')}
+                className={`py-1 rounded-md text-[11px] font-medium transition-colors ${
+                  lichessTab === 'stats'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Stats ({lichessPlayer.perfs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setLichessTab('games')}
+                className={`py-1 rounded-md text-[11px] font-medium transition-colors ${
+                  lichessTab === 'games'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Recent Games ({lichessPlayer.recentGames.length})
+              </button>
+            </div>
+
+            {lichessTab === 'stats' && (
+              <div className="grid grid-cols-2 gap-2">
+                {lichessPlayer.perfs.length === 0 ? (
+                  <p className="text-xs text-slate-500 col-span-2 text-center py-3">No rated perfs found.</p>
+                ) : (
+                  lichessPlayer.perfs.map((p) => (
+                    <div
+                      key={p.label}
+                      className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/70 border border-slate-200/80 dark:border-slate-800 space-y-1"
+                    >
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-slate-700 dark:text-slate-200">{p.label}</span>
+                        <span className="text-[10px] font-mono text-slate-400">{p.games} games</span>
+                      </div>
+                      <div className="font-mono text-base font-bold text-slate-900 dark:text-white tabular-nums">
+                        {p.rating}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {lichessTab === 'games' && (() => {
+              const liRec = computeRecentGamesRecord(lichessPlayer.recentGames);
+              return (
+                <div className="space-y-2 max-h-80 overflow-y-auto thin-scroll">
+                  {lichessPlayer.recentGames.length === 0 ? (
+                    <p className="text-xs text-slate-500 text-center py-4">No recent Lichess games found.</p>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between text-[10.5px] px-0.5">
+                        <span className="font-semibold text-slate-600 dark:text-slate-300">
+                          Last {lichessPlayer.recentGames.length} Lichess Games
+                        </span>
+                        <span className="font-mono text-[10px]">
+                          <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{liRec.wins}W</span>{' '}
+                          <span className="text-amber-600 dark:text-amber-400 font-semibold">{liRec.draws}D</span>{' '}
+                          <span className="text-rose-600 dark:text-rose-400 font-semibold">{liRec.losses}L</span>
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1 px-0.5">
+                        {liRec.form.map((f, i) => (
+                          <span
+                            key={i}
+                            className={`w-5 h-5 rounded inline-flex items-center justify-center font-mono text-[9.5px] font-bold ${
+                              f === 'W'
+                                ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                : f === 'D'
+                                ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                : f === 'L'
+                                ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                                : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                            }`}
+                          >
+                            {f}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="space-y-1.5">
+                        {lichessPlayer.recentGames.map((g, idx) => {
+                          const f = liRec.form[idx] ?? '?';
+                          return (
+                            <button
+                              key={g.id}
+                              type="button"
+                              onClick={() => onLoadGame(g)}
+                              className="w-full text-left p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 hover:bg-indigo-500/10 transition-colors flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0 flex items-center gap-2">
+                                <span
+                                  className={`w-4 h-4 rounded shrink-0 inline-flex items-center justify-center font-mono text-[9px] font-bold ${
+                                    f === 'W'
+                                      ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                      : f === 'D'
+                                      ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                      : f === 'L'
+                                      ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                                      : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                                  }`}
+                                >
+                                  {f}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-xs font-semibold truncate">{g.title}</div>
+                                  <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                                    {g.date} · {g.moveCount} moves
+                                  </div>
+                                </div>
+                              </div>
+                              <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400 shrink-0">
+                                <Play className="w-3 h-3" />
+                                {g.result}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

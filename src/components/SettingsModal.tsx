@@ -590,8 +590,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             <ToggleRow
-              label="Tournaments & live boards (optional)"
-              desc="Show live GM TV boards, OTB broadcasts, and arenas in Games tab when online"
+              label="FIDE live broadcasts (optional)"
+              desc="Show official FIDE tournament broadcasts in the Feed tab when online"
               checked={settings.showLiveTournaments}
               onChange={(v) => update('showLiveTournaments', v)}
             />

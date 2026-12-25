@@ -120,6 +120,8 @@ export interface AnalyzedMove {
   isOnlyMove?: boolean;
   isForced?: boolean;
   tacticalTags?: string[];
+  /** Milliseconds the player spent thinking before playing this move */
+  thinkTimeMs?: number;
 }
 
 export type AppMode = 'play' | 'analyze';
@@ -344,6 +346,8 @@ export interface FollowedPlayer {
     chessComRapid?: number;
     chessComBullet?: number;
     lichessBlitz?: number;
+    lichessRapid?: number;
+    lichessBullet?: number;
   };
   aliases: string[];
   followedAt: string;

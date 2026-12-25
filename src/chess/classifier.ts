@@ -209,7 +209,7 @@ export function classifyMove(input: ClassifyInput): {
   const isForced = legalCount === 1;
 
   // Opening book check (early known theory)
-  if (sanHistoryUpToMove.length <= 10 && isBookPosition(sanHistoryUpToMove) && loss < 6) {
+  if (sanHistoryUpToMove.length <= 10 && isBookPosition(sanHistoryUpToMove) && loss < 5) {
     return {
       classification: 'book',
       winProbBefore: wpBefore,
@@ -284,65 +284,105 @@ export function classifyMove(input: ClassifyInput): {
     };
   }
 
-  // Miss `×`: Opponent just blundered / offered a tactic, and we missed winning it
-  if (prevMoveWasBlunderOrMistake && wpBefore >= 65 && loss >= 12) {
-    return {
-      classification: 'miss',
-      winProbBefore: wpBefore,
-      winProbAfter: wpAfter,
-      winProbLoss: loss,
-      isOnlyMove: false,
-      isForced,
-    };
+  // Lichess Advice.scala thresholds on winningChances [-1, +1] (povDiff 0.10 / 0.20 / 0.30 = 5% / 10% / 15% win% loss)
+  if (loss >= 15.0) {
+    return {classification: 'blunder', winProbBefore: wpBefore, winProbAfter: wpAfter, winProbLoss: loss, isOnlyMove: false, isForced};
   }
-
-  if (loss <= 2.6) {
-    return {classification: 'excellent', winProbBefore: wpBefore, winProbAfter: wpAfter, winProbLoss: loss, isOnlyMove: false, isForced};
-  }
-  if (loss <= 6.0) {
-    return {classification: 'good', winProbBefore: wpBefore, winProbAfter: wpAfter, winProbLoss: loss, isOnlyMove: false, isForced};
-  }
-  if (loss <= 12.0) {
-    return {classification: 'inaccuracy', winProbBefore: wpBefore, winProbAfter: wpAfter, winProbLoss: loss, isOnlyMove: false, isForced};
-  }
-  if (loss <= 22.0) {
+  if (loss >= 10.0) {
     return {classification: 'mistake', winProbBefore: wpBefore, winProbAfter: wpAfter, winProbLoss: loss, isOnlyMove: false, isForced};
   }
-  return {classification: 'blunder', winProbBefore: wpBefore, winProbAfter: wpAfter, winProbLoss: loss, isOnlyMove: false, isForced};
+  if (loss >= 5.0) {
+    return {classification: 'inaccuracy', winProbBefore: wpBefore, winProbAfter: wpAfter, winProbLoss: loss, isOnlyMove: false, isForced};
+  }
+  if (loss <= 2.5) {
+    return {classification: 'excellent', winProbBefore: wpBefore, winProbAfter: wpAfter, winProbLoss: loss, isOnlyMove: false, isForced};
+  }
+  return {classification: 'good', winProbBefore: wpBefore, winProbAfter: wpAfter, winProbLoss: loss, isOnlyMove: false, isForced};
 }
 
 /**
- * Lichess-style per-move accuracy % from win-prob loss.
+ * Exact Lichess per-move accuracy % from win-prob loss (AccuracyPercent.scala).
+ * Includes the +1 uncertainty offset Lichess applies before clamping to [0, 100].
  */
 function moveAccuracy(winProbLoss: number): number {
-  if (winProbLoss <= 0.3) return 100;
-  const acc = 103.1668 * Math.exp(-0.04354 * winProbLoss) - 3.1669;
+  const loss = Math.max(0, winProbLoss);
+  const acc = 103.1668 * Math.exp(-0.04354 * loss) - 3.1669 + 1;
   return Math.max(0, Math.min(100, acc));
+}
+
+function stdDev(values: number[]): number {
+  if (values.length <= 1) return 0;
+  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  const variance = values.reduce((sum, v) => sum + (v - mean) * (v - mean), 0) / values.length;
+  return Math.sqrt(variance);
+}
+
+/**
+ * Lichess game accuracy: average of volatility-weighted mean and harmonic mean.
+ */
+function lichessAggregateAccuracy(pairs: Array<{acc: number; weight: number}>): number {
+  if (pairs.length === 0) return 100;
+  let weightedSum = 0;
+  let totalWeight = 0;
+  let invSum = 0;
+  for (const {acc, weight} of pairs) {
+    weightedSum += acc * weight;
+    totalWeight += weight;
+    invSum += 1 / Math.max(acc, 0.01);
+  }
+  const weightedMean = totalWeight > 0 ? weightedSum / totalWeight : 0;
+  const harmonicMean = invSum > 0 ? pairs.length / invSum : 0;
+  return Math.round(((weightedMean + harmonicMean) / 2) * 10) / 10;
 }
 
 export function computeGameSummary(moves: AnalyzedMove[]): GameSummaryStats {
   const whiteCounts: Partial<Record<MoveClassification, number>> = {};
   const blackCounts: Partial<Record<MoveClassification, number>> = {};
-  const whiteAccs: number[] = [];
-  const blackAccs: number[] = [];
 
-  for (const m of moves) {
+  // Build position win% series (White perspective) across the game for sliding volatility windows
+  const winPercents: number[] = [];
+  if (moves.length > 0) {
+    winPercents.push(winProbWhite(moves[0].evalBefore));
+    for (const m of moves) {
+      winPercents.push(winProbWhite(m.evalAfter));
+    }
+  }
+
+  const windowSize = Math.max(2, Math.min(8, Math.floor(winPercents.length / 10)));
+  const rawWeights: number[] = [];
+  if (winPercents.length >= windowSize) {
+    for (let i = 0; i <= winPercents.length - windowSize; i++) {
+      const sd = stdDev(winPercents.slice(i, i + windowSize));
+      rawWeights.push(Math.max(0.5, Math.min(12, sd)));
+    }
+  } else if (winPercents.length > 0) {
+    const sd = stdDev(winPercents);
+    rawWeights.push(Math.max(0.5, Math.min(12, sd)));
+  }
+
+  const headWeight = rawWeights[0] ?? 1;
+  const padCount = Math.max(0, moves.length - rawWeights.length);
+  const moveWeights = [...Array(padCount).fill(headWeight), ...rawWeights];
+
+  const whitePairs: Array<{acc: number; weight: number}> = [];
+  const blackPairs: Array<{acc: number; weight: number}> = [];
+
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
     if (!m.classification) continue;
     const target = m.color === 'w' ? whiteCounts : blackCounts;
     target[m.classification] = (target[m.classification] ?? 0) + 1;
 
     if (m.winProbLoss !== undefined) {
       const acc = moveAccuracy(m.winProbLoss);
-      if (m.color === 'w') whiteAccs.push(acc);
-      else blackAccs.push(acc);
+      const weight = moveWeights[i] ?? 1;
+      if (m.color === 'w') whitePairs.push({acc, weight});
+      else blackPairs.push({acc, weight});
     }
   }
 
-  const avg = (arr: number[]) =>
-    arr.length === 0 ? 100 : Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10;
-
-  const whiteAccuracy = avg(whiteAccs);
-  const blackAccuracy = avg(blackAccs);
+  const whiteAccuracy = lichessAggregateAccuracy(whitePairs);
+  const blackAccuracy = lichessAggregateAccuracy(blackPairs);
 
   const estElo = (acc: number) => Math.round(Math.max(400, Math.min(3100, 350 + acc * 24)));
 
