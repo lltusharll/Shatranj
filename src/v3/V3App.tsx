@@ -1,4 +1,6 @@
 import React, {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {Capacitor} from '@capacitor/core';
+import {App as CapApp} from '@capacitor/app';
 import {Chess, PieceSymbol, Square} from 'chess.js';
 import {
   ArrowLeft,
@@ -244,6 +246,52 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [followedPlayers, setFollowedPlayers] = useState<FollowedPlayer[]>(loadFollowedPlayers);
   const [selectedProfilePlayer, setSelectedProfilePlayer] = useState<FollowedPlayer | null>(null);
+
+  // Android hardware back button support for Capacitor APK
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let removeListener: (() => Promise<void>) | null = null;
+    void CapApp.addListener('backButton', ({canGoBack}) => {
+      if (profileEditorOpen) {
+        setProfileEditorOpen(false);
+      } else if (myProfileOpen) {
+        setMyProfileOpen(false);
+      } else if (selectedProfilePlayer) {
+        setSelectedProfilePlayer(null);
+      } else if (settingsOpen) {
+        setSettingsOpen(false);
+      } else if (importOpen) {
+        setImportOpen(false);
+      } else if (themeStudioOpen) {
+        setThemeStudioOpen(false);
+      } else if (moreTool !== 'menu' && activeTab === 'more') {
+        setMoreTool('menu');
+      } else if (mobileSheetOpen) {
+        setMobileSheetOpen(false);
+      } else if (activeTab !== 'play') {
+        setActiveTab('play');
+      } else if (canGoBack) {
+        window.history.back();
+      } else {
+        void CapApp.exitApp();
+      }
+    }).then((handle) => {
+      removeListener = () => handle.remove();
+    });
+    return () => {
+      if (removeListener) void removeListener();
+    };
+  }, [
+    activeTab,
+    importOpen,
+    mobileSheetOpen,
+    moreTool,
+    myProfileOpen,
+    profileEditorOpen,
+    selectedProfilePlayer,
+    settingsOpen,
+    themeStudioOpen,
+  ]);
   const [navigatorOnline, setNavigatorOnline] = useState<boolean>(
     typeof navigator === 'undefined' ? true : navigator.onLine
   );
