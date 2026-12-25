@@ -195,7 +195,7 @@ export const DEFAULT_SETTINGS: EngineSettings = {
   soundEnabled: true,
   boardTheme: 'slate',
   darkMode: true,
-  showLiveTournaments: false,
+  showLiveTournaments: true,
   timeControl: TIME_CONTROL_PRESETS[0],
 };
 

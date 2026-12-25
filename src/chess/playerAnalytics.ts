@@ -335,8 +335,10 @@ function emptyClassCounts(): Record<MoveClassification, number> {
 
 export function computeComprehensiveAnalytics(
   games: SavedGame[],
-  playerRating: PlayerRating
+  playerRating: PlayerRating,
+  options?: {scope?: 'app' | 'online' | 'all'; onlineRatingFallback?: number | null}
 ): ComprehensiveAnalytics {
+  const scope = options?.scope ?? 'app';
   const orderedOldestFirst = [...games].reverse();
 
   let wins = 0;
@@ -503,34 +505,35 @@ export function computeComprehensiveAnalytics(
           }
         }
       }
-    } else if (g.summary) {
-      // Fallback to summary counts if individual analyzedMoves weren't stored
-      const counts = pColor === 'b' ? g.summary.blackCounts : g.summary.whiteCounts;
-      for (const [k, v] of Object.entries(counts)) {
-        classCounts[k as MoveClassification] = (classCounts[k as MoveClassification] ?? 0) + (v ?? 0);
-      }
-      cRaw.blunders += counts.blunder ?? 0;
-      // Still pull move times from PGN clocks even without move classifications!
-      for (let i = 0; i < pgnTimes.length; i++) {
-        const mvColor: Color = i % 2 === 0 ? 'w' : 'b';
-        if (mvColor !== pColor) continue;
-        totalMovesPlayed++;
-        const tMs = pgnTimes[i];
-        if (tMs !== undefined && tMs > 0 && tMs < 600_000) {
-          allMoveTimesMs.push(tMs);
-          cRaw.timesMs.push(tMs);
-        }
-      }
     } else {
-      for (let i = 0; i < pgnTimes.length; i++) {
-        const mvColor: Color = i % 2 === 0 ? 'w' : 'b';
-        if (mvColor !== pColor) continue;
-        totalMovesPlayed++;
-        const tMs = pgnTimes[i];
-        if (tMs !== undefined && tMs > 0 && tMs < 600_000) {
-          allMoveTimesMs.push(tMs);
-          cRaw.timesMs.push(tMs);
+      if (g.summary) {
+        const counts = pColor === 'b' ? g.summary.blackCounts : g.summary.whiteCounts;
+        for (const [k, v] of Object.entries(counts)) {
+          classCounts[k as MoveClassification] = (classCounts[k as MoveClassification] ?? 0) + (v ?? 0);
         }
+        cRaw.blunders += counts.blunder ?? 0;
+      }
+      if (pgnTimes.length > 0) {
+        for (let i = 0; i < pgnTimes.length; i++) {
+          const mvColor: Color = i % 2 === 0 ? 'w' : 'b';
+          if (mvColor !== pColor) continue;
+          totalMovesPlayed++;
+          const ply = i + 1;
+          const phaseId = ply <= 20 ? 'opening' : ply <= 50 ? 'middlegame' : 'endgame';
+          const pr = phaseRaw[phaseId];
+          pr.moves++;
+          const tMs = pgnTimes[i];
+          if (tMs !== undefined && tMs > 0 && tMs < 600_000) {
+            allMoveTimesMs.push(tMs);
+            cRaw.timesMs.push(tMs);
+            pr.timesMs.push(tMs);
+          }
+        }
+      } else if (g.moveCount > 0) {
+        totalMovesPlayed += g.moveCount;
+        phaseRaw.opening.moves += Math.min(10, g.moveCount);
+        phaseRaw.middlegame.moves += Math.max(0, Math.min(25, g.moveCount) - 10);
+        phaseRaw.endgame.moves += Math.max(0, g.moveCount - 25);
       }
     }
   }
@@ -561,9 +564,9 @@ export function computeComprehensiveAnalytics(
     }
   }
 
-  // Rating series from rating history (or local game rating snapshots)
+  // Rating series: online scope charts online game ratings (not local Stockfish rating)
   const ratingSeries: RatingPoint[] = [];
-  if (playerRating.history && playerRating.history.length > 0) {
+  if (scope !== 'online' && playerRating.history && playerRating.history.length > 0) {
     playerRating.history.forEach((pt, idx) => {
       ratingSeries.push({
         index: idx + 1,
@@ -575,7 +578,7 @@ export function computeComprehensiveAnalytics(
     });
   } else {
     orderedOldestFirst.forEach((g) => {
-      if (g.playerRatingAfter) {
+      if (typeof g.playerRatingAfter === 'number' && g.playerRatingAfter > 0) {
         ratingSeries.push({
           index: ratingSeries.length + 1,
           label: `#${ratingSeries.length + 1}`,
@@ -586,13 +589,24 @@ export function computeComprehensiveAnalytics(
       }
     });
   }
-  if (ratingSeries.length === 0) {
-    ratingSeries.push({index: 1, label: 'Now', rating: playerRating.rating});
+
+  const ratingCurrent =
+    scope === 'online'
+      ? ratingSeries.length > 0
+        ? ratingSeries[ratingSeries.length - 1].rating
+        : options?.onlineRatingFallback ?? 0
+      : playerRating.rating;
+
+  if (ratingSeries.length === 0 && ratingCurrent > 0) {
+    ratingSeries.push({index: 1, label: 'Now', rating: ratingCurrent});
   }
 
-  const allRatingVals = ratingSeries.map((r) => r.rating).concat(playerRating.rating);
-  const ratingPeak = Math.max(...allRatingVals);
-  const ratingLow = Math.min(...allRatingVals);
+  const allRatingVals =
+    scope === 'online'
+      ? ratingSeries.map((r) => r.rating)
+      : ratingSeries.map((r) => r.rating).concat(playerRating.rating);
+  const ratingPeak = allRatingVals.length > 0 ? Math.max(...allRatingVals) : ratingCurrent;
+  const ratingLow = allRatingVals.length > 0 ? Math.min(...allRatingVals) : ratingCurrent;
 
   // Average move time (ms) for blunder diagnosis
   const avgMoveMs = average(allMoveTimesMs);
@@ -805,7 +819,7 @@ export function computeComprehensiveAnalytics(
     currentStreak: {type: curStreakType, count: curStreakCount},
     longestWinStreak,
     recentForm,
-    ratingCurrent: playerRating.rating,
+    ratingCurrent,
     ratingPeak,
     ratingLow,
     ratingSeries,

@@ -57,7 +57,7 @@
 }
 
 /* ============================================================================
- * Shatranj v3 Scoped Design System Helpers (does not affect Classic or v2)
+ * Shatranj Design System Helpers
  * ============================================================================ */
 .v3-root {
   background-color: var(--v3-bg);

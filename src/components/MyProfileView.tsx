@@ -484,7 +484,11 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
       if (!onlineSeed || !isOnline) return;
       setLoadingOnline(true);
       try {
-        const res = await fetchAndCacheFullProfile(onlineSeed, true, {force});
+        const res = await fetchAndCacheFullProfile(onlineSeed, true, {
+          force,
+          personal: true,
+          maxGames: 25,
+        });
         setOnlineData(res);
       } finally {
         setLoadingOnline(false);
@@ -516,9 +520,9 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
       ...(onlineData?.lichess?.recentGames ?? []),
     ];
     // Tag playerColor for linked user games so color/win stats are accurate
-    const ccLow = profile.chessComUsername?.toLowerCase();
-    const liLow = profile.lichessUsername?.toLowerCase();
-    return raw.map((g) => {
+    const ccLow = profile.chessComUsername?.trim().replace(/^@+/, '').toLowerCase();
+    const liLow = profile.lichessUsername?.trim().replace(/^@+/, '').toLowerCase();
+    const tagged = raw.map((g) => {
       if (g.playerColor) return g;
       const wLow = g.white.toLowerCase();
       const bLow = g.black.toLowerCase();
@@ -527,17 +531,39 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
         (liLow && bLow.includes(liLow) && !wLow.includes(liLow));
       return {...g, playerColor: isBlack ? 'b' : 'w'} as SavedGame;
     });
+    return tagged.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   }, [onlineData, profile.chessComUsername, profile.lichessUsername]);
 
   const analyticsGames = useMemo(() => {
     if (statsScope === 'online') return onlineGames;
-    if (statsScope === 'all') return [...appGames, ...onlineGames];
+    if (statsScope === 'all') {
+      return [...appGames, ...onlineGames].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    }
     return appGames;
   }, [statsScope, appGames, onlineGames]);
 
+  const onlineRatingFallback = useMemo(() => {
+    const cc = onlineData?.chessCom?.ratings ?? [];
+    const li = onlineData?.lichess?.perfs ?? [];
+    const pickCc =
+      cc.find((r) => r.label === 'Rapid' && r.rating) ??
+      cc.find((r) => r.label === 'Blitz' && r.rating) ??
+      cc.find((r) => r.rating);
+    if (pickCc?.rating) return pickCc.rating;
+    const pickLi =
+      li.find((p) => p.label === 'Rapid' && p.rating) ??
+      li.find((p) => p.label === 'Blitz' && p.rating) ??
+      li.find((p) => p.rating);
+    return pickLi?.rating ?? null;
+  }, [onlineData]);
+
   const analytics = useMemo(
-    () => computeComprehensiveAnalytics(analyticsGames, playerRating),
-    [analyticsGames, playerRating]
+    () =>
+      computeComprehensiveAnalytics(analyticsGames, playerRating, {
+        scope: statsScope,
+        onlineRatingFallback,
+      }),
+    [analyticsGames, playerRating, statsScope, onlineRatingFallback]
   );
 
   const filteredAppGames = useMemo(() => {
@@ -585,17 +611,20 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
             <span>Back</span>
           </button>
           <div className="flex items-center gap-1.5">
-            {onlineSeed && (tab === 'online' || (tab === 'games' && gamesScope === 'online')) && (
-              <button
-                type="button"
-                onClick={() => void refreshOnline(true)}
-                disabled={!isOnline || loadingOnline}
-                className="min-h-[36px] min-w-[36px] rounded-lg inline-flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
-                title="Refresh online data"
-              >
-                {loadingOnline ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-              </button>
-            )}
+            {onlineSeed &&
+              (tab === 'online' ||
+                (tab === 'games' && gamesScope === 'online') ||
+                (tab === 'stats' && statsScope !== 'app')) && (
+                <button
+                  type="button"
+                  onClick={() => void refreshOnline(true)}
+                  disabled={!isOnline || loadingOnline}
+                  className="min-h-[36px] min-w-[36px] rounded-lg inline-flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                  title="Refresh online data"
+                >
+                  {loadingOnline ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                </button>
+              )}
             <button
               type="button"
               onClick={onEditProfile}
@@ -683,6 +712,11 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
               scope={statsScope}
               onScopeChange={setStatsScope}
               hasOnlineAccounts={Boolean(onlineSeed)}
+              isOnline={isOnline}
+              loadingOnline={loadingOnline}
+              onlineProfile={onlineData}
+              onRefreshOnline={() => void refreshOnline(true)}
+              onEditProfile={onEditProfile}
             />
           )}
 

@@ -158,11 +158,11 @@ export async function searchFidePlayers(query: string): Promise<FidePlayerProfil
  * Fetch full Chess.com player profile, rating stats, and tournament history.
  */
 export async function fetchChessComPlayerBundle(username: string): Promise<ChessComPlayerBundle> {
-  const cleanUser = username.trim().toLowerCase();
+  const cleanUser = username.trim().replace(/^@+/, '').toLowerCase();
   if (!cleanUser) throw new Error('Enter a Chess.com username.');
 
   const profileRes = await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(cleanUser)}`);
-  if (profileRes.status === 404) throw new Error(`Chess.com player "${username.trim()}" not found.`);
+  if (profileRes.status === 404) throw new Error(`Chess.com player "${cleanUser}" not found.`);
   if (!profileRes.ok) throw new Error('Unable to reach Chess.com right now.');
 
   const profile = (await profileRes.json()) as {
@@ -396,7 +396,7 @@ export function computeRecentGamesRecord(games: SavedGame[]): {
  * Optional Lichess user stats lookup (gracefully returns null if rate-limited or not found).
  */
 export async function fetchLichessPlayerProfile(username: string): Promise<LichessPlayerProfile | null> {
-  const clean = username.trim();
+  const clean = username.trim().replace(/^@+/, '');
   if (!clean || /\s/.test(clean)) return null;
   try {
     const res = await fetch(`https://lichess.org/api/user/${encodeURIComponent(clean)}`, {
@@ -439,13 +439,13 @@ export async function fetchLichessPlayerProfile(username: string): Promise<Liche
   }
 }
 
-export async function fetchLichessPlayerBundle(username: string): Promise<LichessPlayerBundle | null> {
-  const clean = username.trim();
+export async function fetchLichessPlayerBundle(username: string, maxGames = 10): Promise<LichessPlayerBundle | null> {
+  const clean = username.trim().replace(/^@+/, '');
   if (!clean || /\s/.test(clean)) return null;
   try {
     const [profileRes, recentGames] = await Promise.all([
       fetchLichessPlayerProfile(clean),
-      fetchLichessGames(clean, 10).catch(() => [] as SavedGame[]),
+      fetchLichessGames(clean, maxGames).catch(() => [] as SavedGame[]),
     ]);
     if (!profileRes) return null;
     return {

@@ -163,10 +163,10 @@ export const EvalChart: React.FC<EvalChartProps> = ({
       </div>
 
       <div
-        className="w-full rounded-xl bg-slate-200/75 dark:bg-slate-900/90 border border-slate-300/70 dark:border-slate-800 overflow-hidden"
+        className="w-full rounded-xl bg-slate-100/80 dark:bg-slate-900/90 border border-slate-300/70 dark:border-slate-800 overflow-hidden"
         style={{
-          backgroundColor: 'var(--v3-input-bg, undefined)',
-          borderColor: 'var(--v3-border-subtle, undefined)',
+          backgroundColor: 'var(--v3-input-bg, rgba(241, 245, 249, 0.85))',
+          borderColor: 'var(--v3-border-subtle, rgba(148, 163, 184, 0.28))',
         }}
       >
         <svg
@@ -188,18 +188,18 @@ export const EvalChart: React.FC<EvalChartProps> = ({
             </clipPath>
           </defs>
 
-          <line x1="0" y1={midY} x2={width} y2={midY} stroke="rgba(100,116,139,0.38)" strokeWidth="1" />
+          <line x1="0" y1={midY} x2={width} y2={midY} stroke="rgba(100,116,139,0.34)" strokeWidth="1" />
           <path
             d={areaPath}
-            className="fill-white/90 dark:fill-slate-100/90"
+            className="fill-white/95 dark:fill-slate-100/90"
             clipPath="url(#above-mid-live)"
           />
           <path
             d={areaPath}
-            className="fill-slate-700/65 dark:fill-slate-800/95"
+            className="fill-slate-400/25 dark:fill-slate-800/95"
             clipPath="url(#below-mid-live)"
           />
-          <path d={linePath} fill="none" stroke="rgba(100,116,139,0.72)" strokeWidth="1.25" />
+          <path d={linePath} fill="none" stroke="rgba(100,116,139,0.68)" strokeWidth="1.25" />
 
           {filteredDots.map((p) => (
             <circle

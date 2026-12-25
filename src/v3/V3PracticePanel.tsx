@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {Color} from 'chess.js';
 import {
   BookOpen,
@@ -88,6 +88,12 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
   const [selectedFamily, setSelectedFamily] = useState<OpeningFamily | 'ALL'>('ALL');
   const [explorerOpen, setExplorerOpen] = useState(false);
   const [endgameCat, setEndgameCat] = useState<EndgameCategory | 'All'>('All');
+
+  useEffect(() => {
+    if (!customStrength && !selectedEndgame) {
+      setChosenElo(defaultOpponentElo);
+    }
+  }, [customStrength, defaultOpponentElo, selectedEndgame]);
 
   const activeBoardSans = useMemo(
     () => (subTab === 'openings' && isStartPosition ? moves.slice(0, currentPly).map((m) => m.san) : []),

@@ -16,6 +16,8 @@ interface V3GamesPanelProps {
   onOpenFindPlayer: () => void;
   onOpenPlayerProfile: (player: FollowedPlayer) => void;
   onEnableOnlineMode?: () => void;
+  showLiveTournaments?: boolean;
+  onEnableLiveTournaments?: () => void;
   initialTab?: V3FeedTab;
 }
 
@@ -49,6 +51,8 @@ export const V3GamesPanel: React.FC<V3GamesPanelProps> = ({
   onOpenFindPlayer,
   onOpenPlayerProfile,
   onEnableOnlineMode,
+  showLiveTournaments = true,
+  onEnableLiveTournaments,
   initialTab = 'top25',
 }) => {
   const [subTab, setSubTab] = useState<V3FeedTab>(initialTab);
@@ -104,9 +108,9 @@ export const V3GamesPanel: React.FC<V3GamesPanelProps> = ({
   }, [isOnline, loadGamesForTour]);
 
   useEffect(() => {
-    if (subTab !== 'live' || !isOnline || broadcasts.length > 0) return;
+    if (subTab !== 'live' || !isOnline || !showLiveTournaments || broadcasts.length > 0) return;
     void loadFideList();
-  }, [subTab, isOnline, broadcasts.length, loadFideList]);
+  }, [subTab, isOnline, showLiveTournaments, broadcasts.length, loadFideList]);
 
   const handleSelectBroadcast = (t: LiveBroadcastTournament) => {
     setSelectedTourId(t.id);
@@ -172,7 +176,22 @@ export const V3GamesPanel: React.FC<V3GamesPanelProps> = ({
 
       {subTab === 'live' && (
         <div className="space-y-3">
-          {!isOnline ? (
+          {!showLiveTournaments ? (
+            <div className="py-10 px-4 text-center space-y-3 rounded-2xl v3-surface-subtle">
+              <p className="text-xs" style={{color: 'var(--v3-muted)'}}>
+                FIDE live broadcasts are turned off in Settings.
+              </p>
+              {onEnableLiveTournaments && (
+                <button
+                  type="button"
+                  onClick={onEnableLiveTournaments}
+                  className="min-h-[36px] px-4 rounded-xl text-xs font-semibold v3-primary-btn"
+                >
+                  Enable FIDE broadcasts
+                </button>
+              )}
+            </div>
+          ) : !isOnline ? (
             <div className="py-10 px-4 text-center space-y-3 rounded-2xl v3-surface-subtle">
               <p className="text-xs" style={{color: 'var(--v3-muted)'}}>
                 Offline mode is active. Switch to Online mode to load live FIDE tournament boards.

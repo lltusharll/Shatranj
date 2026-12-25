@@ -28,7 +28,7 @@ interface V3TopPlayersPanelProps {
 
 type SortKey = 'rank' | 'classical' | 'rapid' | 'blitz' | 'age';
 
-const CURRENT_YEAR = 2026;
+const CURRENT_YEAR = new Date().getFullYear();
 
 function getOnlineGamesCount(cached?: FullPlayerProfile | null): number | null {
   if (!cached) return null;
@@ -397,7 +397,7 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
                 <div className="flex items-start gap-2.5">
                   <button
                     type="button"
-                    onClick={() => onOpenPlayerProfile(topPlayerToFollowedPlayer(p, row.live?.id))}
+                    onClick={() => onOpenPlayerProfile(topPlayerToFollowedPlayer(p, row.live?.id ?? row.cached?.fide.id))}
                     className="flex items-start gap-2.5 flex-1 min-w-0 text-left group"
                   >
                     <div className="relative shrink-0">
@@ -469,7 +469,7 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onOpenPlayerProfile(topPlayerToFollowedPlayer(p, row.live?.id))}
+                      onClick={() => onOpenPlayerProfile(topPlayerToFollowedPlayer(p, row.live?.id ?? row.cached?.fide.id))}
                       aria-label={`Open ${p.name} profile`}
                       className="min-h-[32px] min-w-[28px] rounded-xl inline-flex items-center justify-center opacity-55 hover:opacity-100"
                     >

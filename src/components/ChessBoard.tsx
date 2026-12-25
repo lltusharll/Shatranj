@@ -51,6 +51,7 @@ interface DragState {
   started: boolean;
   startX: number;
   startY: number;
+  pieceSize: number;
 }
 
 interface UserArrow {
@@ -413,6 +414,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
 
     if (canMovePiece(sq)) {
       const piece = (isPremoveTurn ? projectedPieces.get(sq) : chess.get(sq))!;
+      const boardWidth = boardRef.current?.getBoundingClientRect().width ?? 0;
+      const pieceSize = boardWidth > 0 ? Math.round(boardWidth / 7.4) : 64;
       boardRef.current?.setPointerCapture?.(e.pointerId);
       setSelectedSq(sq);
       setHoverSq(sq);
@@ -424,6 +427,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         started: false,
         startX: e.clientX,
         startY: e.clientY,
+        pieceSize,
       });
     } else {
       setSelectedSq(null);
@@ -736,8 +740,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             style={{
               left: drag.x,
               top: drag.y,
-              width: boardRef.current ? boardRef.current.getBoundingClientRect().width / 7.4 : 64,
-              height: boardRef.current ? boardRef.current.getBoundingClientRect().width / 7.4 : 64,
+              width: drag.pieceSize,
+              height: drag.pieceSize,
               transform: 'translate(-50%, -50%)',
             }}
           >

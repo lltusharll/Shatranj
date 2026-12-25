@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Chess, PieceSymbol, Square} from 'chess.js';
 import {
   ArrowLeft,
@@ -44,17 +44,12 @@ import {ChessBoard, PremoveMove} from '../components/ChessBoard';
 import {EvalBar} from '../components/EvalBar';
 import {EvalChart} from '../components/EvalChart';
 import {PuzzlesTab} from '../components/PuzzlesTab';
-import {PlayerFinderPanel} from '../components/PlayerFinderPanel';
-import {PlayerProfileView} from '../components/PlayerProfileView';
 import {MyProfileView, ProfileEditorModal} from '../components/MyProfileView';
-import {BlindfoldView} from '../components/BlindfoldView';
-import {BoardEditorView} from '../components/BoardEditorView';
-import {ChessClockView} from '../components/ChessClockView';
-import {SettingsModal} from '../components/SettingsModal';
 import {ShatranjIcon} from '../components/ShatranjIcon';
 import {ClassificationBadge} from '../components/ClassificationBadge';
 import {sharedEngine} from '../chess/engine';
 import {CLASSIFICATION_META, classifyMove, computeGameSummary, formatEval} from '../chess/classifier';
+import {explainPvLine} from '../chess/explainer';
 import {detectOpening, PopularOpening} from '../chess/openings';
 import {EndgameItem} from '../chess/endgames';
 import {CURATED_PUZZLE_LIST, pullLatestOnlinePuzzles, uciMoveLegal} from '../chess/puzzles';
@@ -89,10 +84,37 @@ import {DEFAULT_PLAYER_RATING, PlayerRating, updateGlicko2} from '../chess/ratin
 import {hexToRgba, ThemeStudioPopover, useV3Theme, V3ThemeProvider} from './v3Theme';
 import {V3Dock, V3Tab} from './V3Dock';
 import {V3PracticePanel, V3PracticeSubTab} from './V3PracticePanel';
-import {V3GamesPanel} from './V3GamesPanel';
+
+const BlindfoldView = lazy(() =>
+  import('../components/BlindfoldView').then((m) => ({default: m.BlindfoldView}))
+);
+const BoardEditorView = lazy(() =>
+  import('../components/BoardEditorView').then((m) => ({default: m.BoardEditorView}))
+);
+const ChessClockView = lazy(() =>
+  import('../components/ChessClockView').then((m) => ({default: m.ChessClockView}))
+);
+const PlayerFinderPanel = lazy(() =>
+  import('../components/PlayerFinderPanel').then((m) => ({default: m.PlayerFinderPanel}))
+);
+const PlayerProfileView = lazy(() =>
+  import('../components/PlayerProfileView').then((m) => ({default: m.PlayerProfileView}))
+);
+const SettingsModal = lazy(() =>
+  import('../components/SettingsModal').then((m) => ({default: m.SettingsModal}))
+);
+const V3GamesPanel = lazy(() =>
+  import('./V3GamesPanel').then((m) => ({default: m.V3GamesPanel}))
+);
 
 type AnalyzeSub = 'lines' | 'moves' | 'review';
 type MoreTool = 'menu' | 'clock' | 'editor' | 'players';
+
+const PanelSuspenseFallback: React.FC = () => (
+  <div className="py-12 text-center text-xs" style={{color: 'var(--v3-muted)'}}>
+    Loading…
+  </div>
+);
 
 const START_FEN = new Chess().fen();
 const QUICK_TCS = [
@@ -126,6 +148,56 @@ function formatClock(ms: number): string {
     return `${m}:${String(s).padStart(2, '0')}.${tenths}`;
   }
   return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function resolveInitialPuzzleState(puzzle: PuzzleItem): {
+  fen: string;
+  lastMove?: {from: string; to: string};
+  turnColor: 'w' | 'b';
+  solutionSanPreview: string[];
+  autoExplanation?: string;
+} {
+  let fen = puzzle.fen;
+  let lastMove: {from: string; to: string} | undefined;
+  if (puzzle.setupMoveUci) {
+    const parsed = uciMoveLegal(puzzle.fen, puzzle.setupMoveUci);
+    if (parsed) {
+      const g = new Chess(puzzle.fen);
+      const mv = g.move(parsed);
+      if (mv) {
+        fen = g.fen();
+        lastMove = {from: mv.from, to: mv.to};
+      }
+    }
+  }
+  const turnColor: 'w' | 'b' = fen.split(' ')[1] === 'b' ? 'b' : 'w';
+  const solutionSanPreview: string[] = [];
+  try {
+    const sim = new Chess(fen);
+    for (const uci of puzzle.solutionUci) {
+      const parsed = uciMoveLegal(sim.fen(), uci);
+      if (!parsed) break;
+      const mv = sim.move(parsed);
+      if (!mv) break;
+      solutionSanPreview.push(mv.san);
+    }
+  } catch {
+    // ignore malformed fen
+  }
+  let autoExplanation = puzzle.explanation;
+  if (puzzle.solutionUci.length > 0) {
+    try {
+      const narrative = explainPvLine(fen, puzzle.solutionUci, undefined, 4);
+      if (narrative.paragraph) {
+        autoExplanation = puzzle.explanation
+          ? `${puzzle.explanation} ${narrative.paragraph}`
+          : narrative.paragraph;
+      }
+    } catch {
+      // keep existing explanation fallback
+    }
+  }
+  return {fen, lastMove, turnColor, solutionSanPreview, autoExplanation};
 }
 
 export const V3App: React.FC = () => {
@@ -238,11 +310,14 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
   );
   const [puzzleIndex, setPuzzleIndex] = useState(0);
   const activePuzzle = allPuzzles[puzzleIndex % allPuzzles.length] ?? CURATED_PUZZLE_LIST[0];
-  const [puzzleFen, setPuzzleFen] = useState<string>(activePuzzle.fen);
+  const initialPuzzleState = useMemo(() => resolveInitialPuzzleState(activePuzzle), [activePuzzle]);
+  const [puzzleFen, setPuzzleFen] = useState<string>(initialPuzzleState.fen);
   const [puzzleStep, setPuzzleStep] = useState(0);
   const [puzzleStatus, setPuzzleStatus] = useState<'playing' | 'solved' | 'wrong'>('playing');
   const [puzzleHintLevel, setPuzzleHintLevel] = useState<0 | 1 | 2>(0);
-  const [puzzleLastMove, setPuzzleLastMove] = useState<{from: string; to: string} | undefined>();
+  const [puzzleLastMove, setPuzzleLastMove] = useState<{from: string; to: string} | undefined>(
+    initialPuzzleState.lastMove
+  );
   const [loadingDailyPuzzle, setLoadingDailyPuzzle] = useState(false);
 
   const turnStartRef = useRef<number>(Date.now());
@@ -289,16 +364,14 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     saveCachedPuzzles(cachedPuzzles);
   }, [cachedPuzzles]);
 
-  // Reset puzzle board whenever puzzle changes
+  // Reset puzzle board whenever puzzle changes (applying setupMoveUci when present, e.g. Lichess Daily)
   useEffect(() => {
-    setPuzzleFen(activePuzzle.fen);
+    setPuzzleFen(initialPuzzleState.fen);
     setPuzzleStep(0);
     setPuzzleStatus('playing');
     setPuzzleHintLevel(0);
-    setPuzzleLastMove(undefined);
-    // Auto-play the setup move (index 0) if puzzle has >= 2 moves in UCI line? No, check existing convention:
-    // Curated puzzles start directly at solver's move!
-  }, [activePuzzle]);
+    setPuzzleLastMove(initialPuzzleState.lastMove);
+  }, [initialPuzzleState]);
 
   // ---- Derived board state ----
   const currentFen = useMemo(() => {
@@ -401,7 +474,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
             setMoves((prev) => {
               if (currentPly <= 0 || currentPly > prev.length) return prev;
               const target = prev[currentPly - 1];
-              if (!target || target.evalAfter) return prev;
+              if (!target || target.classification) return prev;
               const copy = [...prev];
               copy[currentPly - 1] = {...target, evalAfter: lines[0].score};
               return copy;
@@ -752,7 +825,19 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
           fenAfter: replay.fen(),
           evalBefore: existing?.evalBefore,
           evalAfter: existing?.evalAfter,
+          bestMoveUci: existing?.bestMoveUci,
+          bestMoveSan: existing?.bestMoveSan,
           classification: existing?.classification,
+          winProbBefore: existing?.winProbBefore,
+          winProbAfter: existing?.winProbAfter,
+          winProbLoss: existing?.winProbLoss,
+          isOnlyMove: existing?.isOnlyMove,
+          isForced: existing?.isForced,
+          bestLinePvSan: existing?.bestLinePvSan,
+          bestLinePvUci: existing?.bestLinePvUci,
+          bestLineScore: existing?.bestLineScore,
+          openingName: existing?.openingName,
+          eco: existing?.eco,
           thinkTimeMs: existing?.thinkTimeMs,
         };
       });
@@ -863,11 +948,28 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
               })
             : undefined;
 
+        const openingAtMove =
+          initialFen === START_FEN
+            ? detectOpening(updated.slice(0, i + 1).map((x) => x.san))
+            : null;
+
         updated[i] = {
           ...m,
           evalBefore,
           evalAfter,
+          bestMoveUci: beforeLines[0]?.pvUci[0],
+          bestMoveSan: beforeLines[0]?.pvSan[0],
           classification: classified?.classification,
+          winProbBefore: classified?.winProbBefore,
+          winProbAfter: classified?.winProbAfter,
+          winProbLoss: classified?.winProbLoss,
+          isOnlyMove: classified?.isOnlyMove,
+          isForced: classified?.isForced,
+          bestLinePvSan: beforeLines[0]?.pvSan,
+          bestLinePvUci: beforeLines[0]?.pvUci,
+          bestLineScore: beforeLines[0]?.score,
+          openingName: openingAtMove?.name,
+          eco: openingAtMove?.eco,
         };
         setMoves([...updated]);
         setReviewProgress({done: i + 1, total: updated.length});
@@ -985,6 +1087,9 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     setMoves(built);
     setCurrentPly(built.length);
     setIsPlayingVsCpu(false);
+    setGameOverText(null);
+    setHintUci(null);
+    setReviewSummary(null);
     setOrientation(op.side === 'b' ? 'b' : 'w');
     setGameTitle(`${op.eco} · ${op.name}`);
   };
@@ -996,6 +1101,9 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     setMoves([]);
     setCurrentPly(0);
     setIsPlayingVsCpu(false);
+    setGameOverText(null);
+    setHintUci(null);
+    setReviewSummary(null);
     setOrientation(eg.playerSide);
     setGameTitle(eg.name);
   };
@@ -1252,11 +1360,13 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
         {/* Inline Full-Width Tools */}
         {activeTab === 'blindfold' && (
           <div className="v3-surface rounded-3xl p-4 sm:p-5 max-w-4xl mx-auto">
-            <BlindfoldView
-              settings={settings}
-              engineElo={settings.engineElo}
-              playerName={userProfile.username || 'You'}
-            />
+            <Suspense fallback={<PanelSuspenseFallback />}>
+              <BlindfoldView
+                settings={settings}
+                engineElo={settings.engineElo}
+                playerName={userProfile.username || 'You'}
+              />
+            </Suspense>
           </div>
         )}
 
@@ -1271,20 +1381,24 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
               <ArrowLeft className="w-4 h-4" />
               <span>Back to More</span>
             </button>
-            <ChessClockView soundEnabled={settings.soundEnabled} />
+            <Suspense fallback={<PanelSuspenseFallback />}>
+              <ChessClockView soundEnabled={settings.soundEnabled} />
+            </Suspense>
           </div>
         )}
 
         {activeTab === 'more' && moreTool === 'editor' && (
           <div className="v3-surface rounded-3xl p-4 sm:p-5 max-w-5xl mx-auto">
-            <BoardEditorView
-              initialFen={currentFen}
-              defaultOpponentElo={settings.engineElo}
-              boardTheme={settings.boardTheme}
-              onBack={() => setMoreTool('menu')}
-              onPlayPosition={(fen, side, elo) => startNewGame({fen, side, elo, rated: false, title: 'Custom position'})}
-              onAnalyzePosition={(fen) => openFreeAnalysis(fen, 'Custom position')}
-            />
+            <Suspense fallback={<PanelSuspenseFallback />}>
+              <BoardEditorView
+                initialFen={currentFen}
+                defaultOpponentElo={settings.engineElo}
+                boardTheme={settings.boardTheme}
+                onBack={() => setMoreTool('menu')}
+                onPlayPosition={(fen, side, elo) => startNewGame({fen, side, elo, rated: false, title: 'Custom position'})}
+                onAnalyzePosition={(fen) => openFreeAnalysis(fen, 'Custom position')}
+              />
+            </Suspense>
           </div>
         )}
 
@@ -1302,43 +1416,51 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
               <ArrowLeft className="w-4 h-4" />
               <span>Back to Profile</span>
             </button>
-            <PlayerFinderPanel
-              followedPlayers={followedPlayers}
-              onToggleFollow={handleToggleFollow}
-              onLoadGame={loadSavedGame}
-              isOnline={isOnline}
-            />
+            <Suspense fallback={<PanelSuspenseFallback />}>
+              <PlayerFinderPanel
+                followedPlayers={followedPlayers}
+                onToggleFollow={handleToggleFollow}
+                onLoadGame={loadSavedGame}
+                isOnline={isOnline}
+              />
+            </Suspense>
           </div>
         )}
 
         {/* Unified Feed & Top 25 View */}
         {activeTab === 'feed' && (
           <div className="v3-surface rounded-3xl p-4 sm:p-6 max-w-4xl mx-auto">
-            <V3GamesPanel
-              isOnline={isOnline}
-              followedPlayers={followedPlayers}
-              onToggleFollow={handleToggleFollow}
-              onUpdatePlayerHandles={(id, cc, li) =>
-                setFollowedPlayers((prev) =>
-                  prev.map((p) =>
-                    p.id === id ? {...p, chessComUsername: cc, lichessUsername: li} : p
+            <Suspense fallback={<PanelSuspenseFallback />}>
+              <V3GamesPanel
+                isOnline={isOnline}
+                showLiveTournaments={settings.showLiveTournaments}
+                onEnableLiveTournaments={() =>
+                  setSettings((s) => ({...s, showLiveTournaments: true}))
+                }
+                followedPlayers={followedPlayers}
+                onToggleFollow={handleToggleFollow}
+                onUpdatePlayerHandles={(id, cc, li) =>
+                  setFollowedPlayers((prev) =>
+                    prev.map((p) =>
+                      p.id === id ? {...p, chessComUsername: cc, lichessUsername: li} : p
+                    )
                   )
-                )
-              }
-              onLoadGame={loadSavedGame}
-              onOpenFindPlayer={() => {
-                setActiveTab('more');
-                setMoreTool('players');
-              }}
-              onOpenPlayerProfile={setSelectedProfilePlayer}
-              onEnableOnlineMode={() =>
-                setUserProfile((prev) => ({
-                  ...prev,
-                  preferredMode: 'online',
-                  updatedAt: new Date().toISOString(),
-                }))
-              }
-            />
+                }
+                onLoadGame={loadSavedGame}
+                onOpenFindPlayer={() => {
+                  setActiveTab('more');
+                  setMoreTool('players');
+                }}
+                onOpenPlayerProfile={setSelectedProfilePlayer}
+                onEnableOnlineMode={() =>
+                  setUserProfile((prev) => ({
+                    ...prev,
+                    preferredMode: 'online',
+                    updatedAt: new Date().toISOString(),
+                  }))
+                }
+              />
+            </Suspense>
           </div>
         )}
 
@@ -1445,6 +1567,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
 
         {/* Primary Board + Workspace Split Layout (Fits 1 Viewport cleanly, zero vertical page scroll) */}
         {showBoardLayout && (() => {
+          const safeLineIdx = selectedLineIdx < engineLines.length ? selectedLineIdx : 0;
           const panelTitle =
             activeTab === 'play'
               ? !isPlayingVsCpu || gameOverText
@@ -1666,9 +1789,9 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                             className="p-2.5 rounded-2xl cursor-pointer transition-colors"
                             style={{
                               backgroundColor:
-                                idx === selectedLineIdx ? 'var(--v3-primary-soft)' : 'var(--v3-surface-subtle)',
+                                idx === safeLineIdx ? 'var(--v3-primary-soft)' : 'var(--v3-surface-subtle)',
                               border:
-                                idx === selectedLineIdx
+                                idx === safeLineIdx
                                   ? '1px solid var(--v3-primary-border)'
                                   : '1px solid transparent',
                             }}
@@ -1866,6 +1989,9 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                     setCurrentPly(0);
                     setSelectedOpening(null);
                     setSelectedEndgame(null);
+                    setGameOverText(null);
+                    setHintUci(null);
+                    setReviewSummary(null);
                   }}
                   onPlayCurrentPosition={(side, elo, rated) =>
                     startNewGame({fen: currentFen, side, elo, rated, title: gameTitle})
@@ -1883,6 +2009,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
 
               {activeTab === 'puzzles' && (
                 <PuzzlesTab
+                  embedded={true}
                   puzzle={activePuzzle}
                   status={puzzleStatus}
                   stats={puzzleStats}
@@ -1898,18 +2025,20 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                       ? `Play ${activePuzzle.solutionUci[puzzleStep] ?? ''}.`
                       : undefined
                   }
+                  autoExplanation={initialPuzzleState.autoExplanation}
+                  solutionSanPreview={initialPuzzleState.solutionSanPreview}
                   currentStepNumber={Math.floor(puzzleStep / 2) + 1}
                   totalSteps={Math.ceil(activePuzzle.solutionUci.length / 2)}
-                  turnColor={activePuzzle.fen.split(' ')[1] === 'b' ? 'b' : 'w'}
+                  turnColor={initialPuzzleState.turnColor}
                   onHint={() => setPuzzleHintLevel((l) => (l < 2 ? ((l + 1) as 0 | 1 | 2) : 2))}
                   onShowSolution={() => setPuzzleHintLevel(2)}
                   onNext={() => setPuzzleIndex((i) => i + 1)}
                   onRetry={() => {
-                    setPuzzleFen(activePuzzle.fen);
+                    setPuzzleFen(initialPuzzleState.fen);
                     setPuzzleStep(0);
                     setPuzzleStatus('playing');
                     setPuzzleHintLevel(0);
-                    setPuzzleLastMove(undefined);
+                    setPuzzleLastMove(initialPuzzleState.lastMove);
                   }}
                   onPullLatestPuzzles={handlePullPuzzles}
                 />
@@ -1964,7 +2093,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                     {activeTab === 'puzzles' ? (
                       <ChessBoard
                         fen={puzzleFen}
-                        orientation={activePuzzle.fen.split(' ')[1] === 'b' ? 'b' : 'w'}
+                        orientation={initialPuzzleState.turnColor}
                         themeId={settings.boardTheme}
                         interactive={puzzleStatus === 'playing'}
                         lastMove={puzzleLastMove}
@@ -1978,7 +2107,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                         fen={currentFen}
                         orientation={orientation}
                         themeId={settings.boardTheme}
-                        interactive={!gameOverText}
+                        interactive={activeTab === 'analyze' || activeTab === 'practice' || !gameOverText}
                         movableColor={isPlayingVsCpu ? playerSide : undefined}
                         allowPremove={isPlayingVsCpu}
                         premoves={premoves}
@@ -2007,7 +2136,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                           ? matDiffW > 0 ? `+${matDiffW}` : ''
                           : matDiffW < 0 ? `+${Math.abs(matDiffW)}` : ''}
                       </span>
-                      {gameOverText && (
+                      {activeTab === 'play' && gameOverText && (
                         <span className="font-semibold" style={{color: 'var(--v3-primary)'}}>
                           · {gameOverText}
                         </span>
@@ -2061,14 +2190,14 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                         <button
                           type="button"
                           onClick={() => {
-                            if (engineLines[selectedLineIdx]) {
-                              handleLoadEngineLine(engineLines[selectedLineIdx]);
+                            if (engineLines[safeLineIdx]) {
+                              handleLoadEngineLine(engineLines[safeLineIdx]);
                             }
                           }}
-                          disabled={!engineLines[selectedLineIdx]}
+                          disabled={!engineLines[safeLineIdx]}
                           className="min-h-[40px] px-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 v3-primary-btn disabled:opacity-40"
                         >
-                          {selectedLineIdx === 0 ? 'Best line' : `Line #${selectedLineIdx + 1}`}
+                          {safeLineIdx === 0 ? 'Best line' : `Line #${safeLineIdx + 1}`}
                         </button>
                         <button
                           type="button"
@@ -2153,11 +2282,11 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                           <button
                             type="button"
                             onClick={() => {
-                              setPuzzleFen(activePuzzle.fen);
+                              setPuzzleFen(initialPuzzleState.fen);
                               setPuzzleStep(0);
                               setPuzzleStatus('playing');
                               setPuzzleHintLevel(0);
-                              setPuzzleLastMove(undefined);
+                              setPuzzleLastMove(initialPuzzleState.lastMove);
                             }}
                             className="min-h-[40px] px-3 rounded-xl text-xs font-semibold bg-rose-500 text-white shrink-0"
                           >
@@ -2331,42 +2460,58 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       )}
 
       {/* Settings Modal */}
-      <SettingsModal
-        open={settingsOpen}
-        settings={settings}
-        playerRating={playerRating}
-        isOnline={isOnline}
-        syncingData={syncingData}
-        lastSyncAt={lastSyncAt}
-        cachedPuzzlesCount={cachedPuzzles.length}
-        onSyncLatestData={handleSyncData}
-        onChange={setSettings}
-        onResetRating={() => setPlayerRating(DEFAULT_PLAYER_RATING)}
-        onExportProfile={() => {
-          const data = exportProfileBackup();
-          const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `shatranj-backup-${new Date().toISOString().slice(0, 10)}.json`;
-          a.click();
-          URL.revokeObjectURL(url);
-        }}
-        onImportProfile={(file) => {
-          file.text().then((txt) => {
-            const res = importProfileBackup(txt);
-            if (res.ok) {
-              setSettings(loadSettings());
-              setSavedGames(loadSavedGames());
-              setPlayerRating(loadPlayerRating());
-              setPuzzleStats(loadPuzzleStats());
-              setUserProfile(loadUserProfile());
-              setFollowedPlayers(loadFollowedPlayers());
-            }
-          });
-        }}
-        onClose={() => setSettingsOpen(false)}
-      />
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            open={settingsOpen}
+            settings={settings}
+            playerRating={playerRating}
+            isOnline={isOnline}
+            syncingData={syncingData}
+            lastSyncAt={lastSyncAt}
+            cachedPuzzlesCount={cachedPuzzles.length}
+            onSyncLatestData={handleSyncData}
+            onChange={(next) => {
+              setSettings(next);
+              if (next.engineElo !== settings.engineElo) {
+                setSetupElo(next.engineElo);
+              }
+              if (next.playerName !== settings.playerName && next.playerName.trim()) {
+                setUserProfile((prev) => ({
+                  ...prev,
+                  username: next.playerName.trim(),
+                  updatedAt: new Date().toISOString(),
+                }));
+              }
+            }}
+            onResetRating={() => setPlayerRating(DEFAULT_PLAYER_RATING)}
+            onExportProfile={() => {
+              const data = exportProfileBackup();
+              const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `shatranj-backup-${new Date().toISOString().slice(0, 10)}.json`;
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+            onImportProfile={(file) => {
+              file.text().then((txt) => {
+                const res = importProfileBackup(txt);
+                if (res.ok) {
+                  setSettings(loadSettings());
+                  setSavedGames(loadSavedGames());
+                  setPlayerRating(loadPlayerRating());
+                  setPuzzleStats(loadPuzzleStats());
+                  setUserProfile(loadUserProfile());
+                  setFollowedPlayers(loadFollowedPlayers());
+                }
+              });
+            }}
+            onClose={() => setSettingsOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* My Profile Drawer (Full heavy stats, My Games, Online & Following) */}
       {myProfileOpen && (
@@ -2423,6 +2568,9 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
         profile={userProfile}
         onSave={(next) => {
           setUserProfile(next);
+          if (next.username.trim()) {
+            setSettings((prev) => ({...prev, playerName: next.username.trim()}));
+          }
           setProfileEditorOpen(false);
         }}
         onClose={() => setProfileEditorOpen(false)}
@@ -2430,14 +2578,16 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
 
       {/* Player Profile Drawer (layers cleanly on top of My Profile!) */}
       {selectedProfilePlayer && (
-        <PlayerProfileView
-          player={selectedProfilePlayer}
-          followedPlayers={followedPlayers}
-          isOnline={isOnline}
-          onClose={() => setSelectedProfilePlayer(null)}
-          onLoadGame={loadSavedGame}
-          onToggleFollow={handleToggleFollow}
-        />
+        <Suspense fallback={null}>
+          <PlayerProfileView
+            player={selectedProfilePlayer}
+            followedPlayers={followedPlayers}
+            isOnline={isOnline}
+            onClose={() => setSelectedProfilePlayer(null)}
+            onLoadGame={loadSavedGame}
+            onToggleFollow={handleToggleFollow}
+          />
+        </Suspense>
       )}
     </div>
   );

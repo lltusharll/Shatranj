@@ -305,7 +305,7 @@ export function buildBaseProfileFromSeed(seed: PlayerProfileSeed, existing?: Ful
 export async function fetchAndCacheFullProfile(
   seed: PlayerProfileSeed,
   isOnline: boolean,
-  options?: {force?: boolean; light?: boolean}
+  options?: {force?: boolean; light?: boolean; personal?: boolean; maxGames?: number}
 ): Promise<FullPlayerProfile> {
   const existing = getCachedPlayerProfile(seed.key);
   const base = buildBaseProfileFromSeed(seed, existing);
@@ -314,24 +314,42 @@ export async function fetchAndCacheFullProfile(
     return base;
   }
 
+  const targetGames = options?.maxGames ?? (options?.light ? 6 : 10);
+  const ccUser = (seed.chessComUsername ?? existing?.chessComUsername)?.trim().replace(/^@+/, '');
+  const liUser = (seed.lichessUsername ?? existing?.lichessUsername)?.trim().replace(/^@+/, '');
+
+  const missingRecentCc = Boolean(ccUser && (existing?.chessCom?.recentGames?.length ?? 0) === 0);
+  const missingRecentLi = Boolean(liUser && (existing?.lichess?.recentGames?.length ?? 0) === 0);
+  const needsMorePersonalGames = Boolean(
+    options?.personal &&
+      ((ccUser && (existing?.chessCom?.recentGames?.length ?? 0) < Math.min(12, targetGames)) ||
+        (liUser && (existing?.lichess?.recentGames?.length ?? 0) < Math.min(12, targetGames)))
+  );
+
   const maxAge = options?.light ? PRELOAD_TTL_MS : FULL_REFRESH_TTL_MS;
-  if (!options?.force && existing && existing.updatedAt > 0 && Date.now() - existing.updatedAt < maxAge) {
+  if (
+    !options?.force &&
+    !missingRecentCc &&
+    !missingRecentLi &&
+    !needsMorePersonalGames &&
+    existing &&
+    existing.updatedAt > 0 &&
+    Date.now() - existing.updatedAt < maxAge
+  ) {
     if (!options?.light && existing.source === 'live') return existing;
     if (options?.light) return existing;
   }
 
-  const ccUser = seed.chessComUsername ?? existing?.chessComUsername;
-  const liUser = seed.lichessUsername ?? existing?.lichessUsername;
-
   const followedShape: FollowedPlayer = profileToFollowedPlayer(base);
+  const skipSocialAndFide = Boolean(options?.personal || options?.light);
 
   const [fideRes, ccBundleRes, ccGamesRes, liBundleRes, feedRes, bcRes] = await Promise.allSettled([
-    fetchLiveFideProfileByName(base.displayName),
+    options?.personal ? Promise.resolve(null) : fetchLiveFideProfileByName(base.displayName),
     ccUser ? fetchChessComPlayerBundle(ccUser) : Promise.resolve(null),
-    ccUser ? fetchPlayerRecentChessComGames(ccUser, options?.light ? 6 : 10) : Promise.resolve([] as SavedGame[]),
-    liUser ? fetchLichessPlayerBundle(liUser) : Promise.resolve(null),
-    options?.light ? Promise.resolve(null) : fetchFollowingFeed([followedShape]),
-    options?.light ? Promise.resolve(null) : findFidePlayerTournamentsAndBoards(base.displayName),
+    ccUser ? fetchPlayerRecentChessComGames(ccUser, targetGames) : Promise.resolve([] as SavedGame[]),
+    liUser ? fetchLichessPlayerBundle(liUser, targetGames) : Promise.resolve(null),
+    skipSocialAndFide ? Promise.resolve(null) : fetchFollowingFeed([followedShape]),
+    skipSocialAndFide ? Promise.resolve(null) : findFidePlayerTournamentsAndBoards(base.displayName),
   ]);
 
   let updated: FullPlayerProfile = {
@@ -401,6 +419,8 @@ export async function fetchAndCacheFullProfile(
 
   if (liBundleRes.status === 'fulfilled' && liBundleRes.value) {
     const lb = liBundleRes.value;
+    const recentGames =
+      lb.recentGames.length > 0 ? lb.recentGames : updated.lichess?.recentGames ?? [];
     updated = {
       ...updated,
       lichessUsername: lb.username,
@@ -409,8 +429,8 @@ export async function fetchAndCacheFullProfile(
         url: lb.url,
         followers: lb.followers,
         perfs: lb.perfs,
-        recentGames: lb.recentGames,
-        record: computeRecentGamesRecord(lb.recentGames),
+        recentGames,
+        record: computeRecentGamesRecord(recentGames),
       },
     };
   }
