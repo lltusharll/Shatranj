@@ -1301,8 +1301,9 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     >
       {/* Minimal 3-Zone Top Bar */}
       <header
-        className="z-30 h-12 px-3 sm:px-5 flex items-center justify-between gap-4 border-b shrink-0"
+        className="z-30 px-3 sm:px-5 flex items-center justify-between gap-2 border-b shrink-0 pt-[env(safe-area-inset-top)]"
         style={{
+          minHeight: 'calc(48px + env(safe-area-inset-top))',
           backgroundColor: 'var(--v3-dock-bg)',
           borderColor: 'var(--v3-border)',
           backdropFilter: 'blur(var(--v3-dock-blur)) saturate(var(--v3-saturate))',
