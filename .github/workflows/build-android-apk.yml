@@ -46,6 +46,31 @@ jobs:
           restore-keys: |
             gradle-cap9-
 
+      - name: Cache debug keystore for stable SHA-1
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
+
+      - name: Prepare persistent debug keystore & print SHA-1
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+          elif [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkey -v -keystore ~/.android/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          SHA1=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "^\s*SHA1:" | awk '{print $2}')
+          echo "Debug Keystore SHA-1: $SHA1"
+          echo "### Android Debug Signing Fingerprint" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Package ID: \`com.shatranj.chess\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- SHA-1: \`$SHA1\`" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Install npm dependencies
         run: npm install --legacy-peer-deps
 
@@ -56,12 +81,15 @@ jobs:
         run: npm run build
 
       - name: Generate and sync Capacitor Android project
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           node scripts/prepare-android-icons.mjs
           npx cap sync android
+          node scripts/configure-android-firebase.mjs
           chmod +x android/gradlew
 
       - name: Build Android Debug APK

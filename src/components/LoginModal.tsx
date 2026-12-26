@@ -44,9 +44,18 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   };
 
   const formatAuthError = (err: any): string => {
-    const code = err?.code || '';
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '');
     if (code === 'auth/unauthorized-domain') {
       return `This domain (${window.location.hostname}) is not authorized in Firebase Auth. Add it under Firebase Console → Authentication → Settings → Authorized domains.`;
+    }
+    if (
+      code === 'CREDENTIAL_NOT_AVAILABLE' ||
+      msg.includes('Account reauth failed') ||
+      msg.includes('[16]') ||
+      msg.includes('No credentials available')
+    ) {
+      return 'Android Google Sign-In needs app com.shatranj.chess and its APK SHA-1 fingerprint registered in Firebase Console → Project Settings, plus a Google account signed in on this device.';
     }
     if (code === 'auth/network-request-failed') {
       return 'Network error while contacting Google Sign-In. Check your internet connection and try again.';
@@ -54,7 +63,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     if (code === 'auth/popup-blocked') {
       return 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
     }
-    return err?.message || 'Google Sign-In failed. Please try again.';
+    return msg || 'Google Sign-In failed. Please try again.';
   };
 
   const handleGoogleSignIn = async () => {

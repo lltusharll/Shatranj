@@ -1,7 +1,10 @@
+import {Capacitor} from '@capacitor/core';
+import {FirebaseAuthentication} from '@capacitor-firebase/authentication';
 import {initializeApp, getApps} from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  signInWithCredential,
   signInWithPopup,
   getRedirectResult,
   signOut,
@@ -246,8 +249,11 @@ function sanitizeSavedGameForCloud(game: SavedGame): Record<string, unknown> {
   return stripUndefined(docObj);
 }
 
-// ---- Authentication (Google Only — Web Popup First) ----
+// ---- Authentication (Google Only — Native Credential Manager on Android/iOS, Popup on Web) ----
 export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null> {
+  if (Capacitor.isNativePlatform()) {
+    return null;
+  }
   try {
     const res = await getRedirectResult(auth);
     if (res?.user) {
@@ -261,6 +267,35 @@ export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null
 }
 
 export async function signInWithGoogle(): Promise<FirebaseUser | null> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const nativeResult = await FirebaseAuthentication.signInWithGoogle();
+      const idToken = nativeResult.credential?.idToken;
+      if (!idToken) {
+        const tokenErr = new Error(
+          'Native Google Sign-In did not return an ID token. Make sure Android app com.shatranj.chess and its SHA-1 fingerprint are registered in Firebase Console.'
+        ) as Error & {code?: string};
+        tokenErr.code = 'auth/missing-id-token';
+        throw tokenErr;
+      }
+      const credential = GoogleAuthProvider.credential(idToken);
+      const userCred = await signInWithCredential(auth, credential);
+      return userCred.user ?? null;
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      const msg = String(err?.message || '');
+      if (
+        code === 'SIGN_IN_CANCELED' ||
+        msg.includes('SIGN_IN_CANCELED') ||
+        msg.toLowerCase().includes('canceled by user')
+      ) {
+        return null;
+      }
+      console.error('Native Google sign-in error:', err);
+      throw err;
+    }
+  }
+
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({prompt: 'select_account'});
   try {
@@ -292,6 +327,9 @@ export async function signOutFromGoogle(): Promise<void> {
     } catch {
       // ignore if presence doc does not exist yet
     }
+  }
+  if (Capacitor.isNativePlatform()) {
+    await FirebaseAuthentication.signOut().catch(() => undefined);
   }
   await signOut(auth);
 }
