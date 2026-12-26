@@ -4,10 +4,12 @@ import {App as CapApp} from '@capacitor/app';
 import {Chess, PieceSymbol, Square} from 'chess.js';
 import {
   ArrowLeft,
+  Check,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
   ChevronRight,
+  Cloud,
   Clock,
   Download,
   Flag,
@@ -21,10 +23,13 @@ import {
   Puzzle,
   RefreshCw,
   Settings,
+  Sliders,
   Sparkles,
+  Swords,
   Undo2,
   Upload,
   User,
+  Users,
   Wifi,
   WifiOff,
   X,
@@ -47,6 +52,25 @@ import {EvalBar} from '../components/EvalBar';
 import {EvalChart} from '../components/EvalChart';
 import {PuzzlesTab} from '../components/PuzzlesTab';
 import {MyProfileView, ProfileEditorModal} from '../components/MyProfileView';
+import {LoginModal} from '../components/LoginModal';
+import {OnlinePlayersLobbyModal} from '../components/OnlinePlayersLobbyModal';
+import {
+  saveUserDataToCloud,
+  fetchUserDataFromCloud,
+  subscribeToAuth,
+  recordUserPresence,
+  subscribeToActiveHumans,
+  subscribeToRoom,
+  makeMultiplayerMove,
+  resignMultiplayerRoom,
+  subscribeToIncomingChallenges,
+  acceptDirectChallenge,
+  declineDirectChallenge,
+  ActiveHumanPlayer,
+  MultiplayerRoom,
+  DirectChallenge,
+} from '../chess/firebaseSync';
+import {User as FirebaseUser} from 'firebase/auth';
 import {ShatranjIcon} from '../components/ShatranjIcon';
 import {ClassificationBadge} from '../components/ClassificationBadge';
 import {sharedEngine} from '../chess/engine';
@@ -299,6 +323,26 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
   const isOnline = navigatorOnline && preferredOnline;
   const [syncingData, setSyncingData] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(loadLastSyncTime);
+  const [isLoggedIn, setIsLoggedIn] = useState(
+    () => localStorage.getItem('shatranj_auth_logged_in') === 'true'
+  );
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [lobbyModalOpen, setLobbyModalOpen] = useState(false);
+  const [activeHumans, setActiveHumans] = useState<ActiveHumanPlayer[]>([]);
+  const [incomingChallenges, setIncomingChallenges] = useState<DirectChallenge[]>([]);
+
+  // ---- Multiplayer room state ----
+  const [multiplayerRoomId, setMultiplayerRoomId] = useState<string | null>(null);
+  const [multiplayerRoom, setMultiplayerRoom] = useState<MultiplayerRoom | null>(null);
+  const [myMultiplayerSide, setMyMultiplayerSide] = useState<Color>('w');
+  const [isMultiplayerGame, setIsMultiplayerGame] = useState<boolean>(false);
+
+  // ---- Opponent & time control modes ----
+  const [opponentType, setOpponentType] = useState<'engine' | 'human_online' | 'pass_and_play'>('engine');
+  const [customTcActive, setCustomTcActive] = useState<boolean>(false);
+  const [customBaseMinutes, setCustomBaseMinutes] = useState<number>(5);
+  const [customIncrementSeconds, setCustomIncrementSeconds] = useState<number>(3);
 
   // ---- Core chess state ----
   const [initialFen, setInitialFen] = useState<string>(START_FEN);
@@ -327,6 +371,19 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
   const [activeTc, setActiveTc] = useState<TimeControlConfig>(TIME_CONTROL_PRESETS[0]);
   const [whiteClockMs, setWhiteClockMs] = useState<number>(0);
   const [blackClockMs, setBlackClockMs] = useState<number>(0);
+
+  const effectiveSetupTc = useMemo<TimeControlConfig>(() => {
+    if (customTcActive) {
+      return {
+        id: `custom-${customBaseMinutes}-${customIncrementSeconds}`,
+        label: `${customBaseMinutes} | ${customIncrementSeconds}`,
+        category: 'custom' as const,
+        baseSeconds: customBaseMinutes * 60,
+        incrementSeconds: customIncrementSeconds,
+      };
+    }
+    return setupTc;
+  }, [customBaseMinutes, customIncrementSeconds, customTcActive, setupTc]);
 
   // ---- Practice state ----
   const [selectedOpening, setSelectedOpening] = useState<PopularOpening | null>(null);
@@ -412,6 +469,106 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     saveCachedPuzzles(cachedPuzzles);
   }, [cachedPuzzles]);
 
+  const cloudUserId = firebaseUser ? firebaseUser.uid : null;
+
+  // Subscribe to Firebase Google Auth state
+  useEffect(() => {
+    const unsub = subscribeToAuth((user) => {
+      setFirebaseUser(user);
+      if (user) {
+        setIsLoggedIn(true);
+        localStorage.setItem('shatranj_auth_logged_in', 'true');
+        setUserProfile((prev) => ({
+          ...prev,
+          username: user.displayName || prev.username || 'Player',
+          avatarDataUrl: user.photoURL || prev.avatarDataUrl,
+          setupCompleted: true,
+        }));
+        void recordUserPresence(user, isMultiplayerGame ? 'in-game' : 'online', {
+          playerRating,
+          profile: userProfile,
+        });
+      } else {
+        setIsLoggedIn(false);
+      }
+    });
+    return () => unsub();
+  }, [isMultiplayerGame, playerRating, userProfile]);
+
+  // Active humans online subscription
+  useEffect(() => {
+    if (!firebaseUser) {
+      setActiveHumans([]);
+      return;
+    }
+    const unsub = subscribeToActiveHumans(firebaseUser.uid, (list) => {
+      setActiveHumans(list);
+    });
+    return () => unsub();
+  }, [firebaseUser]);
+
+  // Incoming challenges subscription
+  useEffect(() => {
+    if (!firebaseUser) {
+      setIncomingChallenges([]);
+      return;
+    }
+    const unsub = subscribeToIncomingChallenges(firebaseUser.uid, (list) => {
+      setIncomingChallenges(list);
+    });
+    return () => unsub();
+  }, [firebaseUser]);
+
+  // Periodic presence heartbeat if logged in
+  useEffect(() => {
+    if (!firebaseUser || !isOnline) return;
+    const interval = window.setInterval(() => {
+      const status = isMultiplayerGame ? 'in-game' : 'online';
+      void recordUserPresence(firebaseUser, status, {playerRating, profile: userProfile});
+    }, 45000);
+    return () => window.clearInterval(interval);
+  }, [firebaseUser, isMultiplayerGame, isOnline, playerRating, userProfile]);
+
+  // Fetch user data from cloud when signed in
+  useEffect(() => {
+    if (!cloudUserId || !isOnline) return;
+    void fetchUserDataFromCloud(cloudUserId).then((cloudData) => {
+      if (cloudData) {
+        if (cloudData.savedGames && Array.isArray(cloudData.savedGames)) {
+          setSavedGames(cloudData.savedGames);
+          saveGamesList(cloudData.savedGames);
+        }
+        if (cloudData.playerRating) {
+          setPlayerRating(cloudData.playerRating);
+          savePlayerRating(cloudData.playerRating);
+        }
+        if (cloudData.puzzleStats) {
+          setPuzzleStats(cloudData.puzzleStats);
+          savePuzzleStats(cloudData.puzzleStats);
+        }
+        if (cloudData.profile) {
+          setUserProfile(cloudData.profile);
+          saveUserProfile(cloudData.profile);
+        }
+      }
+    });
+  }, [cloudUserId, isOnline]);
+
+  // Sync user data to cloud
+  useEffect(() => {
+    if (!cloudUserId || !isOnline) return;
+    const timer = window.setTimeout(() => {
+      void saveUserDataToCloud(cloudUserId, {
+        profile: userProfile,
+        playerRating,
+        puzzleStats,
+        savedGames,
+        followedPlayers,
+      });
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [cloudUserId, isOnline, userProfile, playerRating, puzzleStats, savedGames, followedPlayers]);
+
   // Reset puzzle board whenever puzzle changes (applying setupMoveUci when present, e.g. Lichess Daily)
   useEffect(() => {
     setPuzzleFen(initialPuzzleState.fen);
@@ -493,9 +650,63 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     whiteLabel,
   ]);
 
-  // ---- Clock tick during active timed CPU game ----
+  // ---- Multiplayer Room sync ----
   useEffect(() => {
-    if (!isPlayingVsCpu || gameOverText || activeTc.baseSeconds <= 0 || currentPly === 0) return;
+    if (!multiplayerRoomId || !isMultiplayerGame) return;
+    const unsub = subscribeToRoom(multiplayerRoomId, (room) => {
+      if (!room) return;
+      setMultiplayerRoom(room);
+      if (room.whiteTimeMs != null) setWhiteClockMs(room.whiteTimeMs);
+      if (room.blackTimeMs != null) setBlackClockMs(room.blackTimeMs);
+
+      // If room status changed to completed
+      if (room.status === 'completed' && room.winner) {
+        setGameOverText(`${room.reason || 'Game over'} · ${room.winner}`);
+        if (firebaseUser) {
+          void recordUserPresence(firebaseUser, 'online', {playerRating, profile: userProfile});
+        }
+      }
+
+      // Check if moves in room are ahead of local moves
+      if (room.moves && room.moves.length > moves.length) {
+        try {
+          const replay = new Chess();
+          const syncedMoves: AnalyzedMove[] = [];
+          for (let i = 0; i < room.moves.length; i++) {
+            const san = room.moves[i];
+            const fenB = replay.fen();
+            const mv = replay.move(san);
+            if (!mv) break;
+            syncedMoves.push({
+              ply: i + 1,
+              san: mv.san,
+              uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
+              from: mv.from,
+              to: mv.to,
+              color: mv.color,
+              fenBefore: fenB,
+              fenAfter: replay.fen(),
+            });
+          }
+          setMoves(syncedMoves);
+          setCurrentPly(syncedMoves.length);
+          if (settings.soundEnabled) {
+            if (replay.isCheckmate()) playChessSound('end');
+            else if (replay.inCheck()) playChessSound('check');
+            else playChessSound('move');
+          }
+        } catch (e) {
+          console.error('Error applying opponent move from room', e);
+        }
+      }
+    });
+    return () => unsub();
+  }, [multiplayerRoomId, isMultiplayerGame, moves.length, settings.soundEnabled, firebaseUser, playerRating, userProfile]);
+
+  // ---- Clock tick during active timed game (CPU, Online Multiplayer, or Pass & Play) ----
+  useEffect(() => {
+    if (gameOverText || activeTc.baseSeconds <= 0 || currentPly === 0) return;
+    if (!isPlayingVsCpu && !isMultiplayerGame && opponentType !== 'pass_and_play') return;
     const timer = window.setInterval(() => {
       const turn = currentChess.turn();
       if (turn === 'w') {
@@ -505,8 +716,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       }
     }, 100);
     return () => window.clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlayingVsCpu, gameOverText, activeTc.baseSeconds, currentPly, currentChess.fen()]);
+  }, [activeTc.baseSeconds, currentChess, currentPly, gameOverText, isMultiplayerGame, isPlayingVsCpu, opponentType]);
 
   // ---- Live Stockfish analysis in Analyze tab ----
   useEffect(() => {
@@ -625,18 +835,40 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
 
   // ---- Detect clock timeout outside state updaters ----
   useEffect(() => {
-    if (!isPlayingVsCpu || gameOverText || activeTc.baseSeconds <= 0 || currentPly === 0) return;
+    if (gameOverText || activeTc.baseSeconds <= 0 || currentPly === 0) return;
+    if (!isPlayingVsCpu && !isMultiplayerGame && opponentType !== 'pass_and_play') return;
     if (whiteClockMs === 0) {
+      if (isMultiplayerGame && multiplayerRoomId) {
+        void resignMultiplayerRoom(multiplayerRoomId, 'w', 'Time out');
+      }
       finalizeGame('0-1', 'Time out');
     } else if (blackClockMs === 0) {
+      if (isMultiplayerGame && multiplayerRoomId) {
+        void resignMultiplayerRoom(multiplayerRoomId, 'b', 'Time out');
+      }
       finalizeGame('1-0', 'Time out');
     }
-  }, [activeTc.baseSeconds, blackClockMs, currentPly, finalizeGame, gameOverText, isPlayingVsCpu, whiteClockMs]);
+  }, [
+    activeTc.baseSeconds,
+    blackClockMs,
+    currentPly,
+    finalizeGame,
+    gameOverText,
+    isMultiplayerGame,
+    isPlayingVsCpu,
+    multiplayerRoomId,
+    opponentType,
+    whiteClockMs,
+  ]);
 
   // ---- Apply a move onto the board ----
   const commitMove = useCallback(
     (from: Square, to: Square, promotion?: PieceSymbol, isCpuMove = false): boolean => {
       if (isPlayingVsCpu && !isCpuMove && currentPly !== moves.length) return false;
+      if (isMultiplayerGame) {
+        if (currentPly !== moves.length) return false;
+        if (currentChess.turn() !== myMultiplayerSide) return false;
+      }
       const baseChess = new Chess(currentFen);
       let mv;
       try {
@@ -679,19 +911,48 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
         else playChessSound('move');
       }
 
-      if (isPlayingVsCpu && activeTc.incrementSeconds > 0) {
-        if (mv.color === 'w') setWhiteClockMs((p) => p + activeTc.incrementSeconds * 1000);
-        else setBlackClockMs((p) => p + activeTc.incrementSeconds * 1000);
+      const hasClockInc = (isPlayingVsCpu || isMultiplayerGame || opponentType === 'pass_and_play') && activeTc.incrementSeconds > 0;
+      let nextWhiteTime = whiteClockMs;
+      let nextBlackTime = blackClockMs;
+      if (hasClockInc) {
+        if (mv.color === 'w') {
+          nextWhiteTime = whiteClockMs + activeTc.incrementSeconds * 1000;
+          setWhiteClockMs(nextWhiteTime);
+        } else {
+          nextBlackTime = blackClockMs + activeTc.incrementSeconds * 1000;
+          setBlackClockMs(nextBlackTime);
+        }
       }
 
-      if (baseChess.isGameOver() && isPlayingVsCpu) {
-        if (baseChess.isCheckmate()) {
-          const winner = mv.color === 'w' ? '1-0' : '0-1';
-          finalizeGame(winner, 'Checkmate', nextMoves);
-        } else if (baseChess.isStalemate()) {
-          finalizeGame('1/2-1/2', 'Stalemate', nextMoves);
-        } else {
-          finalizeGame('1/2-1/2', 'Draw', nextMoves);
+      // Sync move to multiplayer room if online
+      if (isMultiplayerGame && multiplayerRoomId) {
+        const nextTurn = baseChess.turn();
+        const isOver = baseChess.isGameOver();
+        const winner = isOver ? (baseChess.isCheckmate() ? (mv.color === 'w' ? '1-0' : '0-1') : '1/2-1/2') : undefined;
+        const reason = isOver ? (baseChess.isCheckmate() ? 'Checkmate' : baseChess.isStalemate() ? 'Stalemate' : 'Draw') : undefined;
+        void makeMultiplayerMove(multiplayerRoomId, {
+          ply: nextPly,
+          san: mv.san,
+          uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
+          from: mv.from,
+          to: mv.to,
+          promotion: mv.promotion,
+          color: mv.color,
+          nextFen: baseChess.fen(),
+          nextTurn,
+          whiteTimeMs: nextWhiteTime,
+          blackTimeMs: nextBlackTime,
+          isGameOver: isOver,
+          winner,
+          reason,
+        });
+      }
+
+      if (baseChess.isGameOver()) {
+        const winner = baseChess.isCheckmate() ? (mv.color === 'w' ? '1-0' : '0-1') : '1/2-1/2';
+        const reason = baseChess.isCheckmate() ? 'Checkmate' : baseChess.isStalemate() ? 'Stalemate' : 'Draw';
+        if (isPlayingVsCpu || isMultiplayerGame || opponentType === 'pass_and_play') {
+          finalizeGame(winner, reason, nextMoves);
         }
       }
       return true;
@@ -700,12 +961,19 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       activeTab,
       activeTc.incrementSeconds,
       autoAiAnalyze,
+      blackClockMs,
+      currentChess,
       currentFen,
       currentPly,
       finalizeGame,
+      isMultiplayerGame,
       isPlayingVsCpu,
       moves,
+      multiplayerRoomId,
+      myMultiplayerSide,
+      opponentType,
       settings.soundEnabled,
+      whiteClockMs,
     ]
   );
 
@@ -789,14 +1057,85 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, analysisWaitForAi, autoAiAnalyze, currentFen, currentPly, isPlayingVsCpu, moves.length, reviewing]);
 
+  // ---- Multiplayer room and challenge handlers ----
+  const enterMultiplayerRoomGame = useCallback(
+    (roomId: string, side: Color, tc: any) => {
+      setMultiplayerRoomId(roomId);
+      setIsMultiplayerGame(true);
+      setOpponentType('human_online');
+      setMyMultiplayerSide(side);
+      setOrientation(side);
+      setPlayerSide(side);
+      setIsPlayingVsCpu(false);
+      setMoves([]);
+      setCurrentPly(0);
+      setGameOverText(null);
+      setPremoves([]);
+      setHintUci(null);
+      setReviewSummary(null);
+      setInitialFen(START_FEN);
+      const baseSec = (tc?.baseMinutes ?? 5) * 60;
+      const incSec = tc?.incrementSeconds ?? 3;
+      const roomTc: TimeControlConfig = {
+        id: `room-${roomId}`,
+        label: `${tc?.baseMinutes ?? 5} | ${incSec}`,
+        category: 'custom' as const,
+        baseSeconds: baseSec,
+        incrementSeconds: incSec,
+      };
+      setActiveTc(roomTc);
+      setWhiteClockMs(baseSec * 1000);
+      setBlackClockMs(baseSec * 1000);
+      const myName = firebaseUser?.displayName || userProfile.username || 'You';
+      setWhiteLabel(side === 'w' ? myName : 'Opponent');
+      setBlackLabel(side === 'b' ? myName : 'Opponent');
+      setGameTitle(`Online match (${roomId})`);
+      turnStartRef.current = Date.now();
+      activeSavedGameIdRef.current = null;
+      setActiveTab('play');
+      setMoreTool('menu');
+      setAnalysisWaitForAi(false);
+      setMobileSheetOpen(false);
+      if (firebaseUser) {
+        void recordUserPresence(firebaseUser, 'in-game', {playerRating, profile: userProfile});
+      }
+    },
+    [firebaseUser, playerRating, userProfile]
+  );
+
+  const handleAcceptChallenge = async (ch: DirectChallenge) => {
+    if (!firebaseUser) return;
+    try {
+      const roomId = await acceptDirectChallenge(ch, firebaseUser);
+      if (roomId) {
+        enterMultiplayerRoomGame(roomId, 'b', ch.timeControl);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleDeclineChallenge = async (ch: DirectChallenge) => {
+    try {
+      await declineDirectChallenge(ch.id);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
   // ---- Actions ----
   const startNewGame = useCallback(
     (opts?: {fen?: string; side?: Color | 'random'; elo?: number; rated?: boolean; title?: string}) => {
+      if (opponentType === 'human_online') {
+        setLobbyModalOpen(true);
+        return;
+      }
       const targetFen = opts?.fen ?? START_FEN;
       const chosenSideRaw = opts?.side ?? setupSide;
       const resolvedSide: Color =
         chosenSideRaw === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : chosenSideRaw;
       const targetElo = opts?.elo ?? setupElo;
+      const chosenTc = effectiveSetupTc;
 
       setSettings((s) => ({...s, engineElo: targetElo}));
       setInitialFen(targetFen);
@@ -804,20 +1143,32 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       setCurrentPly(0);
       setOrientation(resolvedSide);
       setPlayerSide(resolvedSide);
-      setIsPlayingVsCpu(true);
+      setIsMultiplayerGame(false);
+      setMultiplayerRoomId(null);
       setGameOverText(null);
       setCpuThinking(false);
       setPremoves([]);
       setHintUci(null);
       setReviewSummary(null);
-      setActiveTc(setupTc);
-      setWhiteClockMs(setupTc.baseSeconds * 1000);
-      setBlackClockMs(setupTc.baseSeconds * 1000);
+      setActiveTc(chosenTc);
+      setWhiteClockMs(chosenTc.baseSeconds * 1000);
+      setBlackClockMs(chosenTc.baseSeconds * 1000);
       setGameRated(opts?.rated ?? true);
-      setGameTitle(opts?.title ?? `vs Stockfish ${targetElo}`);
-      const me = userProfile.username || 'You';
-      setWhiteLabel(resolvedSide === 'w' ? me : `Stockfish ${targetElo}`);
-      setBlackLabel(resolvedSide === 'b' ? me : `Stockfish ${targetElo}`);
+
+      const me = firebaseUser?.displayName || userProfile.username || 'You';
+      if (opponentType === 'pass_and_play') {
+        setIsPlayingVsCpu(false);
+        setGameTitle(opts?.title ?? 'Pass & Play');
+        setWhiteLabel('Player 1 (White)');
+        setBlackLabel('Player 2 (Black)');
+      } else {
+        // Stockfish engine
+        setIsPlayingVsCpu(true);
+        setGameTitle(opts?.title ?? `vs Stockfish ${targetElo}`);
+        setWhiteLabel(resolvedSide === 'w' ? me : `Stockfish ${targetElo}`);
+        setBlackLabel(resolvedSide === 'b' ? me : `Stockfish ${targetElo}`);
+      }
+
       turnStartRef.current = Date.now();
       activeSavedGameIdRef.current = null;
       setActiveTab('play');
@@ -825,7 +1176,15 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       setAnalysisWaitForAi(false);
       setMobileSheetOpen(false);
     },
-    [setSettings, setupElo, setupSide, setupTc, userProfile.username]
+    [
+      effectiveSetupTc,
+      firebaseUser?.displayName,
+      opponentType,
+      setSettings,
+      setupElo,
+      setupSide,
+      userProfile.username,
+    ]
   );
 
   const openFreeAnalysis = (fen = START_FEN, title = 'Analysis board') => {
@@ -1361,6 +1720,22 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
 
           <button
             type="button"
+            onClick={() => setLobbyModalOpen(true)}
+            aria-label="Active Online Humans"
+            title="Active Online Players & Rooms"
+            className="min-h-[34px] px-2.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold v3-surface-subtle hover:opacity-90 transition-opacity"
+          >
+            <Users className="w-3.5 h-3.5 text-emerald-500" />
+            <span className="hidden sm:inline">Online Humans</span>
+            {activeHumans.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-500 text-white leading-tight tabular-nums">
+                {activeHumans.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setThemeStudioOpen((v) => !v)}
             aria-label="Open Theme Studio"
             title="Theme Studio (Saga Sage, Colors & Glass)"
@@ -1368,6 +1743,17 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
           >
             <Palette className="w-4 h-4" style={{color: 'var(--v3-primary)'}} />
             <span className="hidden sm:inline">Theme</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setLoginModalOpen(true)}
+            aria-label="Google Cloud Account Sync"
+            title={firebaseUser ? `Connected as ${firebaseUser.displayName || firebaseUser.email}` : 'Sign in with Google to sync stats'}
+            className="min-h-[34px] px-2.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold v3-surface-subtle hover:opacity-90 transition-opacity"
+          >
+            <Cloud className="w-4 h-4" style={{color: firebaseUser ? 'var(--v3-primary)' : '#94a3b8'}} />
+            <span className="hidden sm:inline">{firebaseUser ? 'Synced' : 'Google Sign In'}</span>
           </button>
 
           <button
@@ -1389,6 +1775,45 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
           </button>
         </div>
       </header>
+
+      {/* Floating Incoming Challenge Banner */}
+      {incomingChallenges.length > 0 && (
+        <div className="w-full max-w-4xl mx-auto px-3 sm:px-6 pt-2">
+          <div className="p-3 rounded-2xl bg-emerald-600 text-white shadow-xl flex items-center justify-between gap-3 border border-emerald-400/30 animate-pulse">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+                <Swords className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 text-xs">
+                <span className="font-bold truncate block">
+                  Match challenge from {incomingChallenges[0].fromName} ({incomingChallenges[0].fromRating || 1200})
+                </span>
+                <span className="text-[11px] opacity-90 block">
+                  Time control: {incomingChallenges[0].timeControl?.label || '5 | 3'}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleAcceptChallenge(incomingChallenges[0])}
+                className="min-h-[32px] px-3 rounded-xl bg-white text-emerald-800 font-bold text-xs inline-flex items-center gap-1 hover:bg-slate-100 shadow"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>Accept</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeclineChallenge(incomingChallenges[0])}
+                className="min-h-[32px] px-2.5 rounded-xl bg-black/20 text-white font-semibold text-xs inline-flex items-center gap-1 hover:bg-black/30"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Decline</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Content Area: Board stage stays locked in 1 viewport; inline tools scroll cleanly inside main */}
       <main
@@ -1643,24 +2068,34 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
 
                       <div>
                         <div className="text-xs font-medium mb-2" style={{color: 'var(--v3-muted)'}}>
-                          Time control
+                          Choose opponent
                         </div>
                         <div className="grid grid-cols-3 gap-1.5">
-                          {QUICK_TCS.map((tc) => {
-                            const active = setupTc.id === tc.id;
+                          {[
+                            {id: 'engine', label: 'Stockfish', icon: '🤖'},
+                            {id: 'human_online', label: 'Online Human', icon: '👥'},
+                            {id: 'pass_and_play', label: 'Pass & Play', icon: '🤝'},
+                          ].map((opt) => {
+                            const active = opponentType === opt.id;
                             return (
                               <button
-                                key={tc.id}
+                                key={opt.id}
                                 type="button"
-                                onClick={() => setSetupTc(tc)}
-                                className="min-h-[40px] px-2 rounded-xl text-xs font-semibold tabular-nums transition-colors"
+                                onClick={() => {
+                                  setOpponentType(opt.id as any);
+                                  if (opt.id === 'human_online') {
+                                    setLobbyModalOpen(true);
+                                  }
+                                }}
+                                className="min-h-[42px] px-1.5 rounded-xl text-xs font-semibold flex flex-col items-center justify-center gap-0.5 transition-colors"
                                 style={
                                   active
                                     ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
                                     : {backgroundColor: 'var(--v3-surface-subtle)', color: 'var(--v3-text)'}
                                 }
                               >
-                                {tc.label}
+                                <span className="text-sm">{opt.icon}</span>
+                                <span className="text-[11px] leading-none">{opt.label}</span>
                               </button>
                             );
                           })}
@@ -1668,57 +2103,144 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                       </div>
 
                       <div>
-                        <div className="flex items-center justify-between text-xs mb-1.5">
-                          <span style={{color: 'var(--v3-muted)'}}>Engine strength</span>
-                          <span className="font-mono font-bold tabular-nums">{setupElo} Elo</span>
+                        <div className="flex items-center justify-between text-xs font-medium mb-2">
+                          <span style={{color: 'var(--v3-muted)'}}>Time control</span>
+                          <button
+                            type="button"
+                            onClick={() => setCustomTcActive((v) => !v)}
+                            className="text-[11px] inline-flex items-center gap-1 font-semibold"
+                            style={{color: 'var(--v3-primary)'}}
+                          >
+                            <Sliders className="w-3 h-3" />
+                            <span>{customTcActive ? 'Use Presets' : 'Custom Clock'}</span>
+                          </button>
                         </div>
-                        <input
-                          type="range"
-                          min={700}
-                          max={2800}
-                          step={50}
-                          value={setupElo}
-                          onChange={(e) => setSetupElo(Number(e.target.value))}
-                          className="w-full"
-                          style={{accentColor: 'var(--v3-primary)'}}
-                        />
+
+                        {customTcActive ? (
+                          <div className="p-3 rounded-2xl v3-surface-subtle space-y-2.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span style={{color: 'var(--v3-muted)'}}>Base time: {customBaseMinutes} min</span>
+                              <span className="font-mono font-bold tabular-nums">{customBaseMinutes}m + {customIncrementSeconds}s</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={1}
+                              max={60}
+                              value={customBaseMinutes}
+                              onChange={(e) => setCustomBaseMinutes(Number(e.target.value))}
+                              className="w-full"
+                              style={{accentColor: 'var(--v3-primary)'}}
+                            />
+                            <div className="flex items-center justify-between text-xs">
+                              <span style={{color: 'var(--v3-muted)'}}>Increment: +{customIncrementSeconds} sec</span>
+                              <span className="text-[10px] opacity-70">0–60s per move</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={60}
+                              value={customIncrementSeconds}
+                              onChange={(e) => setCustomIncrementSeconds(Number(e.target.value))}
+                              className="w-full"
+                              style={{accentColor: 'var(--v3-primary)'}}
+                            />
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {QUICK_TCS.map((tc) => {
+                              const active = setupTc.id === tc.id && !customTcActive;
+                              return (
+                                <button
+                                  key={tc.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setSetupTc(tc);
+                                    setCustomTcActive(false);
+                                  }}
+                                  className="min-h-[40px] px-2 rounded-xl text-xs font-semibold tabular-nums transition-colors"
+                                  style={
+                                    active
+                                      ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
+                                      : {backgroundColor: 'var(--v3-surface-subtle)', color: 'var(--v3-text)'}
+                                  }
+                                >
+                                  {tc.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
 
-                      <div>
-                        <div className="text-xs font-medium mb-2" style={{color: 'var(--v3-muted)'}}>
-                          Play as
+                      {opponentType === 'engine' && (
+                        <div>
+                          <div className="flex items-center justify-between text-xs mb-1.5">
+                            <span style={{color: 'var(--v3-muted)'}}>Engine strength</span>
+                            <span className="font-mono font-bold tabular-nums">{setupElo} Elo</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={700}
+                            max={2800}
+                            step={50}
+                            value={setupElo}
+                            onChange={(e) => setSetupElo(Number(e.target.value))}
+                            className="w-full"
+                            style={{accentColor: 'var(--v3-primary)'}}
+                          />
                         </div>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          {(['w', 'random', 'b'] as const).map((s) => {
-                            const active = setupSide === s;
-                            return (
-                              <button
-                                key={s}
-                                type="button"
-                                onClick={() => setSetupSide(s)}
-                                className="min-h-[40px] rounded-xl text-xs font-semibold transition-colors"
-                                style={
-                                  active
-                                    ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                                    : {backgroundColor: 'var(--v3-surface-subtle)', color: 'var(--v3-text)'}
-                                }
-                              >
-                                {s === 'w' ? 'White' : s === 'b' ? 'Black' : 'Random'}
-                              </button>
-                            );
-                          })}
+                      )}
+
+                      {opponentType !== 'pass_and_play' && (
+                        <div>
+                          <div className="text-xs font-medium mb-2" style={{color: 'var(--v3-muted)'}}>
+                            Play as
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {(['w', 'random', 'b'] as const).map((s) => {
+                              const active = setupSide === s;
+                              return (
+                                <button
+                                  key={s}
+                                  type="button"
+                                  onClick={() => setSetupSide(s)}
+                                  className="min-h-[40px] rounded-xl text-xs font-semibold transition-colors"
+                                  style={
+                                    active
+                                      ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
+                                      : {backgroundColor: 'var(--v3-surface-subtle)', color: 'var(--v3-text)'}
+                                  }
+                                >
+                                  {s === 'w' ? 'White' : s === 'b' ? 'Black' : 'Random'}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
+                      )}
 
                       <div className="space-y-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => startNewGame()}
-                          className="w-full min-h-[46px] rounded-2xl text-sm font-semibold inline-flex items-center justify-center gap-2 v3-primary-btn"
-                        >
-                          <Play className="w-4 h-4" />
-                          <span>Start game</span>
-                        </button>
+                        {opponentType === 'human_online' ? (
+                          <button
+                            type="button"
+                            onClick={() => setLobbyModalOpen(true)}
+                            className="w-full min-h-[46px] rounded-2xl text-sm font-semibold inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-colors"
+                          >
+                            <Users className="w-4 h-4" />
+                            <span>Open Online Lobby ({activeHumans.length} active)</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => startNewGame()}
+                            className="w-full min-h-[46px] rounded-2xl text-sm font-semibold inline-flex items-center justify-center gap-2 v3-primary-btn"
+                          >
+                            <Play className="w-4 h-4" />
+                            <span>
+                              {opponentType === 'pass_and_play' ? 'Start Pass & Play' : 'Start game'}
+                            </span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => openFreeAnalysis()}
@@ -1734,14 +2256,21 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                         <div>
                           <div className="text-sm font-bold">{gameTitle}</div>
                           <div className="text-[11px]" style={{color: 'var(--v3-muted)'}}>
-                            {currentOpening?.name || 'Playing vs Stockfish'}
+                            {isMultiplayerGame
+                              ? `Online match · Room ${multiplayerRoomId}`
+                              : opponentType === 'pass_and_play'
+                              ? 'Pass & Play (Local 2-Player)'
+                              : currentOpening?.name || 'Playing vs Stockfish'}
                           </div>
                         </div>
                         <button
                           type="button"
-                          onClick={() =>
-                            finalizeGame(playerSide === 'w' ? '0-1' : '1-0', 'Resigned')
-                          }
+                          onClick={() => {
+                            if (isMultiplayerGame && multiplayerRoomId) {
+                              void resignMultiplayerRoom(multiplayerRoomId, myMultiplayerSide, 'Resigned');
+                            }
+                            finalizeGame(playerSide === 'w' ? '0-1' : '1-0', 'Resigned');
+                          }}
                           className="min-h-[34px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 v3-surface-subtle text-rose-500"
                         >
                           <Flag className="w-3.5 h-3.5" />
@@ -2638,6 +3167,58 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
           />
         </Suspense>
       )}
+
+      <OnlinePlayersLobbyModal
+        open={lobbyModalOpen}
+        currentUser={firebaseUser}
+        onOpenLogin={() => {
+          setLobbyModalOpen(false);
+          setLoginModalOpen(true);
+        }}
+        onEnterRoom={enterMultiplayerRoomGame}
+        onClose={() => setLobbyModalOpen(false)}
+        myRating={playerRating.rating}
+      />
+
+      <LoginModal
+        open={loginModalOpen}
+        currentUser={firebaseUser}
+        onLoginSuccess={(u) => {
+          setFirebaseUser(u);
+          setIsLoggedIn(true);
+          localStorage.setItem('shatranj_auth_logged_in', 'true');
+          const nextProfile = {
+            ...userProfile,
+            username: u.displayName || userProfile.username || 'Player',
+            avatarDataUrl: u.photoURL || userProfile.avatarDataUrl,
+            setupCompleted: true,
+          };
+          setUserProfile(nextProfile);
+          void recordUserPresence(u, 'online', {playerRating, profile: nextProfile});
+          void fetchUserDataFromCloud(u.uid).then((cloudData) => {
+            if (cloudData) {
+              if (cloudData.savedGames) setSavedGames(cloudData.savedGames);
+              if (cloudData.playerRating) setPlayerRating(cloudData.playerRating);
+              if (cloudData.puzzleStats) setPuzzleStats(cloudData.puzzleStats);
+              if (cloudData.profile) setUserProfile(cloudData.profile);
+            } else {
+              void saveUserDataToCloud(u.uid, {
+                profile: nextProfile,
+                playerRating,
+                puzzleStats,
+                savedGames,
+                followedPlayers,
+              });
+            }
+          });
+        }}
+        onLogout={() => {
+          setFirebaseUser(null);
+          setIsLoggedIn(false);
+          localStorage.removeItem('shatranj_auth_logged_in');
+        }}
+        onClose={() => setLoginModalOpen(false)}
+      />
     </div>
   );
 };

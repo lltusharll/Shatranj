@@ -1,0 +1,85 @@
+{
+  "entities": {
+    "UserData": {
+      "title": "UserData",
+      "description": "User profile, rating, presence, and synced game stats for cross-device sync",
+      "type": "object",
+      "properties": {
+        "userId": {"type": "string"},
+        "uid": {"type": "string"},
+        "username": {"type": "string", "maxLength": 80},
+        "displayName": {"type": "string", "maxLength": 80},
+        "email": {"type": "string", "maxLength": 120},
+        "photoURL": {"type": "string", "maxLength": 500},
+        "status": {"type": "string", "enum": ["online", "in-game", "offline"]},
+        "lastActive": {"type": "string"},
+        "profile": {"type": "object"},
+        "playerRating": {"type": "object"},
+        "puzzleStats": {"type": "object"},
+        "savedGames": {"type": "array"},
+        "followedPlayers": {"type": "array"},
+        "updatedAt": {"type": "string"}
+      },
+      "required": ["userId", "updatedAt"]
+    },
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Real-time human vs human multiplayer game room",
+      "type": "object",
+      "properties": {
+        "roomId": {"type": "string"},
+        "whiteUid": {"type": "string"},
+        "whiteName": {"type": "string", "maxLength": 80},
+        "whitePhoto": {"type": "string"},
+        "blackUid": {"type": "string"},
+        "blackName": {"type": "string", "maxLength": 80},
+        "blackPhoto": {"type": "string"},
+        "timeControl": {"type": "object"},
+        "status": {"type": "string", "enum": ["waiting", "active", "completed", "aborted"]},
+        "fen": {"type": "string"},
+        "moves": {"type": "array"},
+        "turn": {"type": "string", "enum": ["w", "b"]},
+        "whiteTimeMs": {"type": "number"},
+        "blackTimeMs": {"type": "number"},
+        "lastMoveTimestamp": {"type": "number"},
+        "winner": {"type": "string"},
+        "reason": {"type": "string"},
+        "createdAt": {"type": "string"},
+        "updatedAt": {"type": "string"}
+      },
+      "required": ["roomId", "whiteUid", "status", "fen"]
+    },
+    "Challenge": {
+      "title": "Challenge",
+      "description": "Direct match challenge between two active players",
+      "type": "object",
+      "properties": {
+        "challengeId": {"type": "string"},
+        "fromUid": {"type": "string"},
+        "fromName": {"type": "string"},
+        "fromPhoto": {"type": "string"},
+        "toUid": {"type": "string"},
+        "toName": {"type": "string"},
+        "timeControl": {"type": "object"},
+        "status": {"type": "string", "enum": ["pending", "accepted", "declined"]},
+        "roomId": {"type": "string"},
+        "createdAt": {"type": "string"}
+      },
+      "required": ["challengeId", "fromUid", "toUid", "status"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserData",
+      "description": "User profiles, stats, and real-time active status"
+    },
+    "/gameRooms/{roomId}": {
+      "schema": "GameRoom",
+      "description": "Live human vs human chess rooms with real-time moves and clocks"
+    },
+    "/challenges/{challengeId}": {
+      "schema": "Challenge",
+      "description": "Direct game challenges between online players"
+    }
+  }
+}
