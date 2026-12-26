@@ -17,7 +17,12 @@ import {
 } from 'lucide-react';
 import {ENDGAME_CATEGORIES, ENDGAME_LIBRARY, EndgameCategory, EndgameItem} from '../chess/endgames';
 import {OpeningFamily, POPULAR_OPENINGS, PopularOpening} from '../chess/openings';
-import {AnalyzedMove} from '../chess/types';
+import {
+  loadRepertoireMastery,
+  recordRepertoireAttempt,
+  RepertoireMasteryEntry,
+} from '../chess/drillsStorage';
+import {AnalyzedMove, SavedGame} from '../chess/types';
 
 export type V3PracticeSubTab = 'openings' | 'endgames';
 
@@ -38,6 +43,8 @@ interface V3PracticePanelProps {
   onPlayCurrentPosition: (playerSide: Color, engineEloOverride?: number, isRated?: boolean) => void;
   onAnalyzeCurrentPosition: () => void;
   onOpenBoardEditor: () => void;
+  savedGames?: SavedGame[];
+  onStartEndgameConversionDrill?: (eg: EndgameItem) => void;
 }
 
 const OPENING_TOKENS_BY_ID = new Map<string, string[]>(
@@ -80,6 +87,8 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
   onPlayCurrentPosition,
   onAnalyzeCurrentPosition,
   onOpenBoardEditor,
+  savedGames = [],
+  onStartEndgameConversionDrill,
 }) => {
   const [sideChoice, setSideChoice] = useState<Color>('w');
   const [customStrength, setCustomStrength] = useState(false);
@@ -88,17 +97,84 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
   const [selectedFamily, setSelectedFamily] = useState<OpeningFamily | 'ALL'>('ALL');
   const [explorerOpen, setExplorerOpen] = useState(false);
   const [endgameCat, setEndgameCat] = useState<EndgameCategory | 'All'>('All');
+  const [mastery, setMastery] = useState<Record<string, RepertoireMasteryEntry>>(loadRepertoireMastery);
+  const [drillOpening, setDrillOpening] = useState<PopularOpening | null>(null);
+  const [drillFeedback, setDrillFeedback] = useState<string | null>(null);
+
+  const activeBoardSans = useMemo(
+    () => (subTab === 'openings' && isStartPosition ? moves.slice(0, currentPly).map((m) => m.san) : []),
+    [currentPly, isStartPosition, moves, subTab]
+  );
+
+  // Recommend openings from user's weakest/most-played history (falls back to popular starter openings)
+  const repertoireSuggestions = useMemo<Array<{op: PopularOpening; winRate?: number; due: boolean}>>(() => {
+    const scoreByName = new Map<string, {games: number; score: number}>();
+    for (const g of savedGames) {
+      if (g.result === '*' || !g.openingName) continue;
+      const key = g.openingName.toLowerCase();
+      const side = g.playerColor ?? 'w';
+      const pts =
+        g.result === '1/2-1/2'
+          ? 0.5
+          : (g.result === '1-0' && side === 'w') || (g.result === '0-1' && side === 'b')
+          ? 1
+          : 0;
+      const prev = scoreByName.get(key) ?? {games: 0, score: 0};
+      scoreByName.set(key, {games: prev.games + 1, score: prev.score + pts});
+    }
+    const matched: Array<{op: PopularOpening; winRate?: number; due: boolean}> = [];
+    const now = Date.now();
+    for (const op of POPULAR_OPENINGS) {
+      const stats = scoreByName.get(op.name.toLowerCase());
+      const m = mastery[op.id];
+      const due = !m || new Date(m.nextDueAt).getTime() <= now;
+      if (stats) {
+        matched.push({op, winRate: Math.round((stats.score / stats.games) * 100), due});
+      }
+    }
+    matched.sort((a, b) => (a.winRate ?? 50) - (b.winRate ?? 50));
+    if (matched.length > 0) return matched.slice(0, 3);
+    return POPULAR_OPENINGS.slice(0, 3).map((op) => {
+      const m = mastery[op.id];
+      return {op, winRate: undefined, due: !m || new Date(m.nextDueAt).getTime() <= now};
+    });
+  }, [mastery, savedGames]);
+
+  const startOpeningDrill = (op: PopularOpening) => {
+    setDrillOpening(op);
+    setDrillFeedback(null);
+    onResetPracticeBoard();
+  };
+
+  const drillTokens = useMemo(
+    () => (drillOpening ? OPENING_TOKENS_BY_ID.get(drillOpening.id) ?? [] : []),
+    [drillOpening]
+  );
+
+  // Check user's board moves against active repertoire drill
+  useEffect(() => {
+    if (!drillOpening || drillTokens.length === 0) return;
+    if (activeBoardSans.length === 0) return;
+    const lastIdx = activeBoardSans.length - 1;
+    const expected = drillTokens[lastIdx];
+    const played = activeBoardSans[lastIdx];
+    if (!expected) return;
+    if (played !== expected) {
+      setDrillFeedback(`Oops! You played ${played}. Expected line move: ${expected}.`);
+      setMastery(recordRepertoireAttempt(drillOpening.id, false));
+    } else if (activeBoardSans.length >= Math.min(drillTokens.length, 8)) {
+      setDrillFeedback(`Perfect! ${drillOpening.name} drilled — next review scheduled.`);
+      setMastery(recordRepertoireAttempt(drillOpening.id, true));
+    } else {
+      setDrillFeedback(`Correct (${played})! Next move: play ${drillTokens[lastIdx + 1] ?? 'done'}.`);
+    }
+  }, [activeBoardSans, drillOpening, drillTokens]);
 
   useEffect(() => {
     if (!customStrength && !selectedEndgame) {
       setChosenElo(defaultOpponentElo);
     }
   }, [customStrength, defaultOpponentElo, selectedEndgame]);
-
-  const activeBoardSans = useMemo(
-    () => (subTab === 'openings' && isStartPosition ? moves.slice(0, currentPly).map((m) => m.san) : []),
-    [currentPly, isStartPosition, moves, subTab]
-  );
 
   const matchingOpenings = useMemo(() => {
     const q = openingQuery.trim().toLowerCase();
@@ -205,6 +281,65 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
       {/* Openings mode: mirrors Endgames with a clean category bar + scrollable list of opening titles */}
       {subTab === 'openings' && (
         <div className="space-y-3">
+          {/* Opening Repertoire Trainer (Spaced Repetition) */}
+          <div className="p-2.5 rounded-2xl v3-surface-subtle space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-bold inline-flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
+                <span>Repertoire Drill</span>
+              </div>
+              {drillOpening && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrillOpening(null);
+                    setDrillFeedback(null);
+                  }}
+                  className="text-[10.5px] font-semibold opacity-70 hover:opacity-100"
+                >
+                  Stop
+                </button>
+              )}
+            </div>
+
+            {drillOpening ? (
+              <div className="space-y-1.5 text-[11px]">
+                <div className="font-semibold">
+                  Drilling: {drillOpening.eco} · {drillOpening.name}
+                </div>
+                <div className="opacity-75">
+                  Play the moves on the board ({activeBoardSans.length}/{Math.min(drillTokens.length, 8)}):{' '}
+                  <span className="font-mono">{drillTokens.slice(0, Math.min(drillTokens.length, 8)).join(' ')}</span>
+                </div>
+                {drillFeedback && (
+                  <div className="font-semibold text-emerald-600 dark:text-emerald-400">
+                    {drillFeedback}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {repertoireSuggestions.map(({op, winRate, due}) => (
+                  <div key={op.id} className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="truncate font-medium">
+                      {op.name}
+                      {winRate !== undefined && (
+                        <span className="font-mono opacity-60"> · {winRate}%</span>
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => startOpeningDrill(op)}
+                      className="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shrink-0"
+                    >
+                      {due ? 'Drill (Due)' : 'Drill'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Search + Random */}
           <div className="flex items-center gap-1.5">
             <div className="relative flex-1 min-w-0">
@@ -513,6 +648,24 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
       {/* Endgames mode */}
       {subTab === 'endgames' && (
         <div className="space-y-3">
+          {/* Endgame Conversion Drill launcher */}
+          <button
+            type="button"
+            onClick={() => {
+              const winning = ENDGAME_LIBRARY.filter((e) => e.goal === 'Win' || e.goal === 'Mate');
+              const pick = winning[Math.floor(Math.random() * winning.length)] ?? ENDGAME_LIBRARY[0];
+              if (onStartEndgameConversionDrill) {
+                onStartEndgameConversionDrill(pick);
+              } else {
+                handlePickEndgame(pick);
+              }
+            }}
+            className="w-full min-h-[40px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 v3-primary-btn"
+          >
+            <Crown className="w-3.5 h-3.5" />
+            <span>Start Endgame Conversion Drill (Winning → Mate)</span>
+          </button>
+
           <div className="flex items-center gap-1.5">
             <div className="flex items-center gap-1 overflow-x-auto thin-scroll flex-1">
               {(['All', ...ENDGAME_CATEGORIES] as const).map((cat) => {

@@ -1,20 +1,383 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /users/{userId} {
-      allow read: if true;
-      allow write: if request.auth != null;
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
     }
-    match /gameRooms/{roomId} {
-      allow read: if true;
-      allow write: if request.auth != null;
+
+    // ---- Shared Security Helpers ----
+    function isSignedIn() {
+      return request.auth != null;
     }
-    match /challenges/{challengeId} {
-      allow read: if true;
-      allow write: if request.auth != null;
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
     }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isOptionalMap(data, key) {
+      return !(key in data) || (data[key] is map);
+    }
+
+    function isOptionalList(data, key, maxLen) {
+      return !(key in data) || (data[key] is list && data[key].size() <= maxLen);
+    }
+
+    function isValidTimeControl(tc) {
+      return tc is map
+        && tc.keys().hasAll(['baseMinutes', 'incrementSeconds', 'label'])
+        && tc.keys().hasOnly(['baseMinutes', 'incrementSeconds', 'label'])
+        && tc.baseMinutes is number && tc.baseMinutes >= 0 && tc.baseMinutes <= 180
+        && tc.incrementSeconds is number && tc.incrementSeconds >= 0 && tc.incrementSeconds <= 120
+        && tc.label is string && tc.label.size() <= 40;
+    }
+
+    function isValidUserPrivateData(data, userId) {
+      return data.keys().hasAll(['userId', 'updatedAt'])
+        && data.keys().hasOnly([
+          'userId',
+          'uid',
+          'email',
+          'profile',
+          'settings',
+          'playerRating',
+          'puzzleStats',
+          'blindfoldStats',
+          'followedPlayers',
+          'savedGames',
+          'activeRoomId',
+          'updatedAt'
+        ])
+        && data.userId is string && data.userId == userId
+        && (!( 'uid' in data ) || (data.uid is string && data.uid == userId))
+        && isOptionalString(data, 'email', 160)
+        && isOptionalMap(data, 'profile')
+        && isOptionalMap(data, 'settings')
+        && isOptionalMap(data, 'playerRating')
+        && isOptionalMap(data, 'puzzleStats')
+        && isOptionalMap(data, 'blindfoldStats')
+        && isOptionalList(data, 'followedPlayers', 200)
+        && isOptionalList(data, 'savedGames', 300)
+        && isOptionalString(data, 'activeRoomId', 16)
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidSavedGameDoc(data, gameId) {
+      return data.keys().hasAll(['id', 'pgn', 'date', 'result'])
+        && data.keys().hasOnly([
+          'id',
+          'title',
+          'white',
+          'black',
+          'result',
+          'resultReason',
+          'date',
+          'pgn',
+          'moveCount',
+          'source',
+          'openingName',
+          'playerColor',
+          'engineElo',
+          'accuracyWhite',
+          'accuracyBlack',
+          'fen',
+          'updatedAt'
+        ])
+        && data.id is string && data.id == gameId && data.id.size() <= 128
+        && isOptionalString(data, 'title', 160)
+        && isOptionalString(data, 'white', 100)
+        && isOptionalString(data, 'black', 100)
+        && data.result is string && data.result.size() <= 16
+        && isOptionalString(data, 'resultReason', 80)
+        && data.date is string && data.date.size() <= 32
+        && data.pgn is string && data.pgn.size() <= 16000
+        && isOptionalNumber(data, 'moveCount', 0, 1000)
+        && isOptionalString(data, 'source', 24)
+        && isOptionalString(data, 'openingName', 160)
+        && (!( 'playerColor' in data ) || data.playerColor in ['w', 'b'])
+        && isOptionalNumber(data, 'engineElo', 100, 4000)
+        && isOptionalNumber(data, 'accuracyWhite', 0, 100)
+        && isOptionalNumber(data, 'accuracyBlack', 0, 100)
+        && isOptionalString(data, 'fen', 120)
+        && isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidPresence(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'status', 'lastActive'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'rating', 'rd', 'status', 'lastActive'])
+        && data.uid is string && data.uid == userId && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() <= 80
+        && isOptionalString(data, 'photoURL', 500)
+        && isOptionalNumber(data, 'rating', 400, 3500)
+        && isOptionalNumber(data, 'rd', 30, 400)
+        && data.status in ['online', 'in-game', 'offline']
+        && data.lastActive is string && data.lastActive.size() <= 40;
+    }
+
+    function isValidGameRoom(data, roomId) {
+      return data.keys().hasAll([
+          'roomId', 'whiteUid', 'blackUid', 'timeControl', 'status', 'fen',
+          'moves', 'turn', 'whiteTimeMs', 'blackTimeMs', 'lastMoveTimestamp',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId', 'whiteUid', 'whiteName', 'whitePhoto', 'whiteRating', 'whiteRd',
+          'blackUid', 'blackName', 'blackPhoto', 'blackRating', 'blackRd',
+          'timeControl', 'status', 'fen', 'moves', 'turn',
+          'whiteTimeMs', 'blackTimeMs', 'lastMoveTimestamp',
+          'drawOfferBy', 'rematchRoomId', 'winner', 'reason',
+          'createdAt', 'updatedAt'
+        ])
+        && data.roomId is string && data.roomId == roomId
+        && data.whiteUid is string && data.whiteUid.size() <= 128
+        && data.blackUid is string && data.blackUid.size() <= 128
+        && isOptionalString(data, 'whiteName', 80)
+        && isOptionalString(data, 'whitePhoto', 500)
+        && isOptionalNumber(data, 'whiteRating', 400, 3500)
+        && isOptionalNumber(data, 'whiteRd', 30, 400)
+        && isOptionalString(data, 'blackName', 80)
+        && isOptionalString(data, 'blackPhoto', 500)
+        && isOptionalNumber(data, 'blackRating', 400, 3500)
+        && isOptionalNumber(data, 'blackRd', 30, 400)
+        && isValidTimeControl(data.timeControl)
+        && data.status in ['waiting', 'active', 'completed', 'aborted']
+        && data.fen is string && data.fen.size() <= 120
+        && data.moves is list && data.moves.size() <= 600
+        && data.turn in ['w', 'b']
+        && data.whiteTimeMs is number && data.whiteTimeMs >= 0 && data.whiteTimeMs <= 10800000
+        && data.blackTimeMs is number && data.blackTimeMs >= 0 && data.blackTimeMs <= 10800000
+        && data.lastMoveTimestamp is number && data.lastMoveTimestamp >= 0
+        && (!( 'drawOfferBy' in data ) || data.drawOfferBy in ['', 'w', 'b'])
+        && isOptionalString(data, 'rematchRoomId', 16)
+        && isOptionalString(data, 'winner', 16)
+        && isOptionalString(data, 'reason', 100)
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isRoomParticipant(room) {
+      return isSignedIn() && (room.whiteUid == request.auth.uid || room.blackUid == request.auth.uid);
+    }
+
+    function isRoomTurnOwner(room) {
+      return isSignedIn() && (
+        (room.turn == 'w' && room.whiteUid == request.auth.uid) ||
+        (room.turn == 'b' && room.blackUid == request.auth.uid)
+      );
+    }
+
+    function isValidChallenge(data, challengeId) {
+      return data.keys().hasAll(['id', 'fromUid', 'toUid', 'timeControl', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'fromUid', 'fromName', 'fromPhoto', 'fromRating', 'fromRd',
+          'toUid', 'toName', 'timeControl', 'status', 'roomId', 'createdAt'
+        ])
+        && data.id is string && data.id == challengeId
+        && data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128
+        && isOptionalString(data, 'fromName', 80)
+        && isOptionalString(data, 'fromPhoto', 500)
+        && isOptionalNumber(data, 'fromRating', 400, 3500)
+        && isOptionalNumber(data, 'fromRd', 30, 400)
+        && data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128
+        && isOptionalString(data, 'toName', 80)
+        && isValidTimeControl(data.timeControl)
+        && data.status in ['pending', 'accepted', 'declined', 'cancelled']
+        && isOptionalString(data, 'roomId', 16)
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    // ---- Health check document ----
     match /test/connection {
-      allow read: if true;
+      allow get: if true;
+    }
+
+    // ---- Private owner-only user sync data (PII isolated) ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create, update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPrivateData(incoming(), userId);
+      allow delete: if false;
+
+      match /games/{gameId} {
+        allow get: if isValidId(userId) && isValidId(gameId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create, update: if isValidId(userId)
+          && isValidId(gameId)
+          && isOwner(userId)
+          && isValidSavedGameDoc(incoming(), gameId);
+        allow delete: if isValidId(userId) && isValidId(gameId) && isOwner(userId);
+      }
+    }
+
+    // ---- Compact public lobby presence (no email, no game history, no base64 avatar) ----
+    match /presence/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn();
+      allow create, update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidPresence(incoming(), userId);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // ---- Live human vs human multiplayer game rooms ----
+    match /gameRooms/{roomId} {
+      allow get: if isSignedIn() && isValidRoomCode(roomId);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidRoomCode(roomId)
+        && isValidGameRoom(incoming(), roomId)
+        && incoming().moves.size() == 0
+        && (
+          (incoming().status == 'waiting'
+            && (
+              (incoming().whiteUid == request.auth.uid && incoming().blackUid == '') ||
+              (incoming().blackUid == request.auth.uid && incoming().whiteUid == '')
+            )) ||
+          (incoming().status == 'active'
+            && incoming().whiteUid != ''
+            && incoming().blackUid != ''
+            && incoming().whiteUid != incoming().blackUid
+            && (incoming().whiteUid == request.auth.uid || incoming().blackUid == request.auth.uid))
+        );
+
+      allow update: if isSignedIn()
+        && isValidRoomCode(roomId)
+        && isValidGameRoom(incoming(), roomId)
+        && incoming().roomId == existing().roomId
+        && incoming().createdAt == existing().createdAt
+        && incoming().timeControl == existing().timeControl
+        && (
+          // Action 1: Join waiting room (fill the open seat)
+          (existing().status == 'waiting'
+            && incoming().status == 'active'
+            && (
+              (existing().whiteUid == '' && existing().blackUid != request.auth.uid
+                && incoming().whiteUid == request.auth.uid
+                && incoming().blackUid == existing().blackUid
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'whiteUid', 'whiteName', 'whitePhoto', 'whiteRating', 'whiteRd',
+                  'status', 'lastMoveTimestamp', 'updatedAt'
+                ])) ||
+              (existing().blackUid == '' && existing().whiteUid != request.auth.uid
+                && incoming().blackUid == request.auth.uid
+                && incoming().whiteUid == existing().whiteUid
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'blackUid', 'blackName', 'blackPhoto', 'blackRating', 'blackRd',
+                  'status', 'lastMoveTimestamp', 'updatedAt'
+                ]))
+            )) ||
+          // Action 2: Make move (only current turn owner on an active game)
+          (existing().status == 'active'
+            && isRoomTurnOwner(existing())
+            && incoming().whiteUid == existing().whiteUid
+            && incoming().blackUid == existing().blackUid
+            && incoming().moves.size() == existing().moves.size() + 1
+            && incoming().turn != existing().turn
+            && incoming().status in ['active', 'completed']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fen', 'moves', 'turn', 'whiteTimeMs', 'blackTimeMs',
+              'lastMoveTimestamp', 'drawOfferBy', 'status', 'winner', 'reason', 'updatedAt'
+            ])) ||
+          // Action 3: Offer, cancel, accept, or decline a draw
+          (existing().status == 'active'
+            && isRoomParticipant(existing())
+            && incoming().whiteUid == existing().whiteUid
+            && incoming().blackUid == existing().blackUid
+            && (
+              // Offer / cancel / decline draw
+              (incoming().status == 'active'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['drawOfferBy', 'updatedAt'])) ||
+              // Accept opponent's draw offer
+              (incoming().status == 'completed'
+                && incoming().winner == '1/2-1/2'
+                && (('drawOfferBy' in existing()) && (
+                  (existing().drawOfferBy == 'w' && existing().blackUid == request.auth.uid) ||
+                  (existing().drawOfferBy == 'b' && existing().whiteUid == request.auth.uid)
+                ))
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'winner', 'reason', 'drawOfferBy', 'updatedAt'
+                ]))
+            )) ||
+          // Action 4: Resign / timeout / abort (only while waiting or active)
+          (existing().status in ['waiting', 'active']
+            && isRoomParticipant(existing())
+            && incoming().whiteUid == existing().whiteUid
+            && incoming().blackUid == existing().blackUid
+            && incoming().status in ['completed', 'aborted']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'winner', 'reason', 'whiteTimeMs', 'blackTimeMs', 'updatedAt'
+            ])) ||
+          // Action 5: Attach rematch room link after completion
+          (existing().status in ['completed', 'aborted']
+            && isRoomParticipant(existing())
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['rematchRoomId', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // ---- Direct match challenges (sender and receiver only) ----
+    match /challenges/{challengeId} {
+      allow get: if isSignedIn() && isValidId(challengeId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+
+      allow list: if isSignedIn()
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidId(challengeId)
+        && isValidChallenge(incoming(), challengeId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().toUid != request.auth.uid
+        && incoming().status == 'pending';
+
+      allow update: if isSignedIn()
+        && isValidId(challengeId)
+        && isValidChallenge(incoming(), challengeId)
+        && existing().status == 'pending'
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Receiver accepts or declines
+          (existing().toUid == request.auth.uid
+            && incoming().status in ['accepted', 'declined']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'roomId'])) ||
+          // Sender cancels
+          (existing().fromUid == request.auth.uid
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+        );
+
+      allow delete: if false;
     }
   }
 }

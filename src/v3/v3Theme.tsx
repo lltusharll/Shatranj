@@ -1,5 +1,6 @@
 import React, {createContext, useContext, useEffect, useMemo, useRef, useState} from 'react';
-import {Check, Layers, Moon, Palette, PanelBottom, PanelLeft, PanelRight, RotateCcw, Sun, X} from 'lucide-react';
+import {Check, Grid, Layers, Moon, Palette, PanelBottom, PanelLeft, PanelRight, RotateCcw, Sun, X} from 'lucide-react';
+import {BOARD_THEMES, BoardThemeId, resolveBoardTheme} from '../chess/types';
 
 export type V3SurfaceMode = 'solid' | 'glass';
 export type V3DockPosition = 'bottom' | 'left' | 'right';
@@ -210,59 +211,59 @@ export const V3ThemeProvider: React.FC<V3ThemeProviderProps> = ({
     const secondary = theme.secondary;
 
     // Gentle optical boost for dark mode readability
-    const activePrimary = darkMode ? mixHex(primary, '#eef5f0', 0.12) : primary;
-    const activeSecondary = darkMode ? mixHex(secondary, '#f4efe6', 0.14) : secondary;
+    const activePrimary = darkMode ? mixHex(primary, '#eef5f0', 0.16) : primary;
+    const activeSecondary = darkMode ? mixHex(secondary, '#f4efe6', 0.16) : secondary;
 
     const baseBgDark = theme.includeBackground
-      ? mixHex('#0e1411', mixHex(primary, secondary, 0.28), 0.24)
-      : '#101512';
+      ? mixHex('#151c18', mixHex(primary, secondary, 0.28), 0.26)
+      : mixHex('#161d19', mixHex(primary, secondary, 0.25), 0.12);
     const baseBgLight = theme.includeBackground
-      ? mixHex('#f5f6f2', mixHex(primary, secondary, 0.3), 0.14)
-      : '#f3f5f1';
+      ? mixHex('#f5f6f2', mixHex(primary, secondary, 0.3), 0.16)
+      : mixHex('#f4f5f2', mixHex(primary, secondary, 0.25), 0.06);
 
     const bg = darkMode ? baseBgDark : baseBgLight;
 
     const solidSurfaceDark = theme.includeBackground
-      ? mixHex(baseBgDark, '#ffffff', 0.055)
-      : '#171e1a';
+      ? mixHex(baseBgDark, '#ffffff', 0.085)
+      : mixHex('#202924', primary, 0.11);
     const solidSurfaceLight = theme.includeBackground
-      ? mixHex('#ffffff', primary, 0.03)
-      : '#fbfcfa';
+      ? mixHex('#ffffff', primary, 0.045)
+      : mixHex('#fcfcfa', primary, 0.025);
 
     const surface = isGlass
       ? darkMode
-        ? hexToRgba(mixHex('#141b17', primary, theme.includeBackground ? 0.2 : 0.08), 0.58)
-        : hexToRgba(mixHex('#ffffff', primary, theme.includeBackground ? 0.06 : 0.015), 0.62)
+        ? hexToRgba(mixHex('#1c2520', primary, theme.includeBackground ? 0.22 : 0.12), 0.68)
+        : hexToRgba(mixHex('#ffffff', primary, theme.includeBackground ? 0.08 : 0.03), 0.66)
       : darkMode
       ? solidSurfaceDark
       : solidSurfaceLight;
 
     const surfaceSubtle = isGlass
       ? darkMode
-        ? 'rgba(255, 255, 255, 0.055)'
-        : 'rgba(255, 255, 255, 0.52)'
+        ? 'rgba(255, 255, 255, 0.08)'
+        : 'rgba(255, 255, 255, 0.56)'
       : darkMode
-      ? mixHex(solidSurfaceDark, '#ffffff', 0.04)
-      : mixHex(baseBgLight, '#000000', 0.035);
+      ? mixHex(solidSurfaceDark, '#ffffff', 0.07)
+      : mixHex(baseBgLight, '#000000', 0.045);
 
     const border = isGlass
       ? darkMode
-        ? 'rgba(255, 255, 255, 0.13)'
-        : 'rgba(20, 32, 26, 0.11)'
+        ? 'rgba(255, 255, 255, 0.16)'
+        : 'rgba(20, 32, 26, 0.12)'
       : darkMode
-      ? 'rgba(232, 240, 234, 0.09)'
-      : 'rgba(22, 34, 28, 0.09)';
+      ? hexToRgba(mixHex('#e8f0ea', primary, 0.18), 0.14)
+      : hexToRgba(mixHex('#16221c', primary, 0.25), 0.11);
 
     const borderSubtle = darkMode
-      ? 'rgba(232, 240, 234, 0.06)'
+      ? 'rgba(232, 240, 234, 0.085)'
       : 'rgba(22, 34, 28, 0.06)';
 
-    const text = darkMode ? '#edf2ee' : '#16201b';
-    const muted = darkMode ? 'rgba(214, 226, 218, 0.62)' : 'rgba(22, 32, 27, 0.58)';
+    const text = darkMode ? '#f0f5f1' : '#16201b';
+    const muted = darkMode ? 'rgba(220, 232, 224, 0.68)' : 'rgba(22, 32, 27, 0.58)';
 
     const dockBg = isGlass
       ? darkMode
-        ? hexToRgba(mixHex('#121815', primary, 0.14), 0.62)
+        ? hexToRgba(mixHex('#19211d', primary, 0.14), 0.72)
         : hexToRgba('#ffffff', 0.68)
       : darkMode
       ? hexToRgba(solidSurfaceDark, 0.96)
@@ -273,32 +274,66 @@ export const V3ThemeProvider: React.FC<V3ThemeProviderProps> = ({
         ? 'rgba(255, 255, 255, 0.18)'
         : 'rgba(20, 32, 26, 0.13)'
       : darkMode
-      ? 'rgba(232, 240, 234, 0.12)'
+      ? 'rgba(232, 240, 234, 0.14)'
       : 'rgba(22, 34, 28, 0.1)';
 
     const cardShadow = isGlass
       ? darkMode
-        ? '0 12px 34px -18px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+        ? '0 12px 34px -18px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.09)'
         : '0 12px 32px -18px rgba(18, 30, 24, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.78)'
       : darkMode
-      ? '0 6px 20px -14px rgba(0, 0, 0, 0.55)'
+      ? '0 6px 20px -14px rgba(0, 0, 0, 0.45)'
       : '0 4px 16px -12px rgba(18, 30, 24, 0.1)';
 
     const dockShadow = isGlass
       ? darkMode
-        ? '0 18px 46px -14px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
+        ? '0 18px 46px -14px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
         : '0 18px 40px -16px rgba(18, 30, 24, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.88)'
       : darkMode
-      ? '0 14px 36px -12px rgba(0, 0, 0, 0.7)'
+      ? '0 14px 36px -12px rgba(0, 0, 0, 0.58)'
       : '0 14px 32px -14px rgba(18, 30, 24, 0.18)';
 
     const inputBg = isGlass
       ? darkMode
-        ? 'rgba(10, 14, 12, 0.42)'
+        ? 'rgba(14, 20, 17, 0.45)'
         : 'rgba(255, 255, 255, 0.65)'
       : darkMode
-      ? 'rgba(10, 14, 12, 0.35)'
+      ? 'rgba(14, 20, 17, 0.38)'
       : '#ffffff';
+
+    const drawerBg = isGlass
+      ? darkMode
+        ? hexToRgba(mixHex('#1a231e', primary, theme.includeBackground ? 0.22 : 0.1), 0.9)
+        : hexToRgba(mixHex('#ffffff', primary, theme.includeBackground ? 0.08 : 0.02), 0.88)
+      : darkMode
+      ? solidSurfaceDark
+      : solidSurfaceLight;
+
+    // Dynamic chessboard palette synchronized with the active app theme in both light & dark modes
+    const primaryLum = relativeLuminance(primary);
+    const boardLight = darkMode
+      ? mixHex('#b8c3bb', primary, 0.14)
+      : mixHex('#f8f6ef', primary, 0.06);
+    const boardDark = darkMode
+      ? primaryLum < 0.06
+        ? mixHex(primary, '#44554d', 0.45)
+        : primaryLum > 0.52
+        ? mixHex(primary, '#33423a', 0.58)
+        : mixHex(primary, '#212c26', 0.28)
+      : primaryLum < 0.06
+      ? mixHex(primary, '#9db1a6', 0.44)
+      : primaryLum > 0.52
+      ? mixHex(primary, '#3d4c45', 0.38)
+      : mixHex(primary, '#eef3ef', 0.24);
+    const boardLastLight = mixHex(boardLight, secondary, darkMode ? 0.38 : 0.32);
+    const boardLastDark = mixHex(boardDark, secondary, darkMode ? 0.4 : 0.34);
+    const boardSelected = hexToRgba(activePrimary, 0.44);
+    const boardCoordLight = darkMode ? mixHex(boardDark, '#141c18', 0.35) : mixHex(boardDark, '#141d18', 0.35);
+    const boardCoordDark = darkMode
+      ? mixHex(boardLight, '#eef4ef', 0.35)
+      : relativeLuminance(boardDark) > 0.38
+      ? '#16201b'
+      : mixHex(boardLight, '#ffffff', 0.28);
 
     return {
       ['--v3-primary' as string]: activePrimary,
@@ -312,6 +347,7 @@ export const V3ThemeProvider: React.FC<V3ThemeProviderProps> = ({
       ['--v3-secondary-border' as string]: hexToRgba(activeSecondary, darkMode ? 0.36 : 0.28),
       ['--v3-bg' as string]: bg,
       ['--v3-surface' as string]: surface,
+      ['--v3-drawer-bg' as string]: drawerBg,
       ['--v3-surface-subtle' as string]: surfaceSubtle,
       ['--v3-border' as string]: border,
       ['--v3-border-subtle' as string]: borderSubtle,
@@ -325,8 +361,29 @@ export const V3ThemeProvider: React.FC<V3ThemeProviderProps> = ({
       ['--v3-blur' as string]: isGlass ? '20px' : '0px',
       ['--v3-dock-blur' as string]: isGlass ? '24px' : '10px',
       ['--v3-saturate' as string]: isGlass ? '160%' : '100%',
+      ['--board-light' as string]: boardLight,
+      ['--board-dark' as string]: boardDark,
+      ['--board-last-light' as string]: boardLastLight,
+      ['--board-last-dark' as string]: boardLastDark,
+      ['--board-selected' as string]: boardSelected,
+      ['--board-coord-light' as string]: boardCoordLight,
+      ['--board-coord-dark' as string]: boardCoordDark,
     };
   }, [darkMode, theme]);
+
+  // Sync browser/Android status bar color, root color-scheme, and body background/text
+  useEffect(() => {
+    const vars = cssVars as Record<string, string>;
+    const bg = vars['--v3-bg'] ?? (darkMode ? '#101512' : '#f4f5f2');
+    const text = vars['--v3-text'] ?? (darkMode ? '#edf2ee' : '#16201b');
+    document.documentElement.style.colorScheme = darkMode ? 'dark' : 'light';
+    document.body.style.backgroundColor = bg;
+    document.body.style.color = text;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', bg);
+    }
+  }, [cssVars, darkMode]);
 
   return (
     <V3ThemeContext.Provider
@@ -340,6 +397,8 @@ export const V3ThemeProvider: React.FC<V3ThemeProviderProps> = ({
 interface ThemeStudioPopoverProps {
   open: boolean;
   onClose: () => void;
+  boardTheme?: BoardThemeId;
+  onChangeBoardTheme?: (id: BoardThemeId) => void;
 }
 
 const QUICK_PRIMARY_SWATCHES = ['#4f7a65', '#3f7c78', '#5a7355', '#4d648d', '#8a6240', '#7a5c7e'];
@@ -347,10 +406,15 @@ const QUICK_SECONDARY_SWATCHES = ['#9a8460', '#7691a8', '#9c6f6d', '#8c9c70', '#
 
 /**
  * Compact live Theme Studio allowing users to preview Saga Sage, custom primary &
- * secondary colors, background tinting, and Solid vs Frosted Glass surfaces.
+ * secondary colors, board square theme, background tinting, and Solid vs Frosted Glass surfaces.
  */
-export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({open, onClose}) => {
-  const {theme, darkMode, setTheme, applyPreset, resetTheme, onToggleDark} = useV3Theme();
+export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
+  open,
+  onClose,
+  boardTheme = 'slate',
+  onChangeBoardTheme,
+}) => {
+  const {theme, darkMode, setTheme, applyPreset, resetTheme, onToggleDark, cssVars} = useV3Theme();
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -378,7 +442,7 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({open, onC
       ref={panelRef}
       role="dialog"
       aria-label="Theme Studio"
-      className="fixed top-14 right-3 sm:right-5 z-[70] w-[min(92vw,340px)] rounded-3xl p-4 v3-surface space-y-4"
+      className="fixed top-[calc(3.5rem+env(safe-area-inset-top))] right-3 sm:right-5 z-[70] w-[min(92vw,356px)] max-h-[calc(100dvh-4.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto thin-scroll rounded-3xl p-4 v3-modal space-y-4"
       style={{boxShadow: 'var(--v3-dock-shadow)'}}
     >
       <div className="flex items-center justify-between gap-2">
@@ -409,9 +473,42 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({open, onC
         </div>
       </div>
 
-      {/* Surface style: Solid vs Glass + Light/Dark */}
+      {/* Mode & Surface style: Light/Dark + Solid/Glass */}
       <div className="grid grid-cols-2 gap-2">
-        <div className="p-1 rounded-xl flex items-center gap-1 v3-surface-subtle">
+        <div className="p-1 rounded-xl flex items-center gap-1 v3-surface-subtle" role="group" aria-label="Color appearance">
+          <button
+            type="button"
+            onClick={() => {
+              if (darkMode) onToggleDark();
+            }}
+            className="flex-1 min-h-[32px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 transition-all"
+            style={
+              !darkMode
+                ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
+                : {color: 'var(--v3-muted)'}
+            }
+          >
+            <Sun className="w-3.5 h-3.5" />
+            <span>Light</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!darkMode) onToggleDark();
+            }}
+            className="flex-1 min-h-[32px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 transition-all"
+            style={
+              darkMode
+                ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
+                : {color: 'var(--v3-muted)'}
+            }
+          >
+            <Moon className="w-3.5 h-3.5" />
+            <span>Dark</span>
+          </button>
+        </div>
+
+        <div className="p-1 rounded-xl flex items-center gap-1 v3-surface-subtle" role="group" aria-label="Surface style">
           {(['solid', 'glass'] as const).map((mode) => {
             const active = theme.surfaceMode === mode;
             return (
@@ -432,16 +529,64 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({open, onC
             );
           })}
         </div>
-
-        <button
-          type="button"
-          onClick={onToggleDark}
-          className="min-h-[40px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 v3-surface-subtle hover:opacity-90 transition-opacity"
-        >
-          {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-          <span>{darkMode ? 'Light mode' : 'Dark mode'}</span>
-        </button>
       </div>
+
+      {/* Chessboard Theme Picker — right at top for instant access */}
+      {onChangeBoardTheme && (
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-medium flex items-center justify-between gap-1.5" style={{color: 'var(--v3-muted)'}}>
+            <span className="inline-flex items-center gap-1.5">
+              <Grid className="w-3 h-3" style={{color: 'var(--v3-primary)'}} />
+              <span>Board theme</span>
+            </span>
+            <span className="text-[10px] opacity-75">Synced &amp; curated</span>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(Object.keys(BOARD_THEMES) as BoardThemeId[]).map((id) => {
+              const t = resolveBoardTheme(id, darkMode);
+              const active = boardTheme === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onChangeBoardTheme(id)}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-xl text-center transition-colors"
+                  style={
+                    active
+                      ? {
+                          backgroundColor: 'var(--v3-primary-soft)',
+                          border: '1px solid var(--v3-primary-border)',
+                        }
+                      : {
+                          backgroundColor: 'var(--v3-surface-subtle)',
+                          border: '1px solid var(--v3-border-subtle)',
+                        }
+                  }
+                >
+                  <span className="grid grid-cols-2 grid-rows-2 w-8 h-8 rounded-md overflow-hidden shrink-0 ring-1 ring-black/15">
+                    {(() => {
+                      const vars = cssVars as Record<string, string>;
+                      const lightHex = id === 'match' ? vars['--board-light'] || t.light : t.light;
+                      const darkHex = id === 'match' ? vars['--board-dark'] || t.dark : t.dark;
+                      return (
+                        <>
+                          <span style={{backgroundColor: lightHex}} />
+                          <span style={{backgroundColor: darkHex}} />
+                          <span style={{backgroundColor: darkHex}} />
+                          <span style={{backgroundColor: lightHex}} />
+                        </>
+                      );
+                    })()}
+                  </span>
+                  <span className="w-full text-[10.5px] font-semibold leading-tight truncate flex items-center justify-center gap-0.5">
+                    <span className="truncate">{id === 'match' ? 'Match App' : t.name}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Desktop Dock Position */}
       <div className="hidden md:block space-y-1.5">

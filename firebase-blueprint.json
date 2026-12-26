@@ -1,85 +1,135 @@
 {
   "entities": {
-    "UserData": {
-      "title": "UserData",
-      "description": "User profile, rating, presence, and synced game stats for cross-device sync",
+    "UserPrivateData": {
+      "title": "UserPrivateData",
+      "description": "Private owner-only user profile, settings, ratings, and stats for cross-device sync",
       "type": "object",
       "properties": {
-        "userId": {"type": "string"},
-        "uid": {"type": "string"},
-        "username": {"type": "string", "maxLength": 80},
-        "displayName": {"type": "string", "maxLength": 80},
-        "email": {"type": "string", "maxLength": 120},
-        "photoURL": {"type": "string", "maxLength": 500},
-        "status": {"type": "string", "enum": ["online", "in-game", "offline"]},
-        "lastActive": {"type": "string"},
+        "userId": {"type": "string", "minLength": 1, "maxLength": 128},
+        "uid": {"type": "string", "minLength": 1, "maxLength": 128},
+        "email": {"type": "string", "maxLength": 160},
         "profile": {"type": "object"},
+        "settings": {"type": "object"},
         "playerRating": {"type": "object"},
         "puzzleStats": {"type": "object"},
-        "savedGames": {"type": "array"},
+        "blindfoldStats": {"type": "object"},
         "followedPlayers": {"type": "array"},
-        "updatedAt": {"type": "string"}
+        "activeRoomId": {"type": "string", "maxLength": 16},
+        "updatedAt": {"type": "string", "maxLength": 40}
       },
       "required": ["userId", "updatedAt"]
     },
-    "GameRoom": {
-      "title": "GameRoom",
-      "description": "Real-time human vs human multiplayer game room",
+    "SavedGameDoc": {
+      "title": "SavedGameDoc",
+      "description": "Individual saved chess game stored in the owner's games subcollection",
       "type": "object",
       "properties": {
-        "roomId": {"type": "string"},
-        "whiteUid": {"type": "string"},
+        "id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "title": {"type": "string", "maxLength": 160},
+        "white": {"type": "string", "maxLength": 100},
+        "black": {"type": "string", "maxLength": 100},
+        "result": {"type": "string", "maxLength": 16},
+        "resultReason": {"type": "string", "maxLength": 80},
+        "date": {"type": "string", "maxLength": 32},
+        "pgn": {"type": "string", "maxLength": 16000},
+        "moveCount": {"type": "number"},
+        "source": {"type": "string", "maxLength": 24},
+        "openingName": {"type": "string", "maxLength": 160},
+        "playerColor": {"type": "string", "enum": ["w", "b"]},
+        "engineElo": {"type": "number"},
+        "updatedAt": {"type": "string", "maxLength": 40}
+      },
+      "required": ["id", "pgn", "date", "result"]
+    },
+    "PresenceEntry": {
+      "title": "PresenceEntry",
+      "description": "Compact public lobby presence record with no PII or game history",
+      "type": "object",
+      "properties": {
+        "uid": {"type": "string", "minLength": 1, "maxLength": 128},
+        "displayName": {"type": "string", "maxLength": 80},
+        "photoURL": {"type": "string", "maxLength": 500},
+        "rating": {"type": "number"},
+        "rd": {"type": "number"},
+        "status": {"type": "string", "enum": ["online", "in-game", "offline"]},
+        "lastActive": {"type": "string", "maxLength": 40}
+      },
+      "required": ["uid", "displayName", "status", "lastActive"]
+    },
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Real-time human vs human multiplayer chess game room",
+      "type": "object",
+      "properties": {
+        "roomId": {"type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9]+$"},
+        "whiteUid": {"type": "string", "maxLength": 128},
         "whiteName": {"type": "string", "maxLength": 80},
-        "whitePhoto": {"type": "string"},
-        "blackUid": {"type": "string"},
+        "whitePhoto": {"type": "string", "maxLength": 500},
+        "whiteRating": {"type": "number"},
+        "whiteRd": {"type": "number"},
+        "blackUid": {"type": "string", "maxLength": 128},
         "blackName": {"type": "string", "maxLength": 80},
-        "blackPhoto": {"type": "string"},
+        "blackPhoto": {"type": "string", "maxLength": 500},
+        "blackRating": {"type": "number"},
+        "blackRd": {"type": "number"},
         "timeControl": {"type": "object"},
         "status": {"type": "string", "enum": ["waiting", "active", "completed", "aborted"]},
-        "fen": {"type": "string"},
+        "fen": {"type": "string", "maxLength": 120},
         "moves": {"type": "array"},
         "turn": {"type": "string", "enum": ["w", "b"]},
         "whiteTimeMs": {"type": "number"},
         "blackTimeMs": {"type": "number"},
         "lastMoveTimestamp": {"type": "number"},
-        "winner": {"type": "string"},
-        "reason": {"type": "string"},
-        "createdAt": {"type": "string"},
-        "updatedAt": {"type": "string"}
+        "drawOfferBy": {"type": "string", "enum": ["", "w", "b"]},
+        "rematchRoomId": {"type": "string", "maxLength": 16},
+        "winner": {"type": "string", "maxLength": 16},
+        "reason": {"type": "string", "maxLength": 100},
+        "createdAt": {"type": "string", "maxLength": 40},
+        "updatedAt": {"type": "string", "maxLength": 40}
       },
-      "required": ["roomId", "whiteUid", "status", "fen"]
+      "required": ["roomId", "status", "fen", "turn", "whiteTimeMs", "blackTimeMs", "createdAt", "updatedAt"]
     },
     "Challenge": {
       "title": "Challenge",
-      "description": "Direct match challenge between two active players",
+      "description": "Direct match challenge between two signed-in players",
       "type": "object",
       "properties": {
-        "challengeId": {"type": "string"},
-        "fromUid": {"type": "string"},
-        "fromName": {"type": "string"},
-        "fromPhoto": {"type": "string"},
-        "toUid": {"type": "string"},
-        "toName": {"type": "string"},
+        "id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "fromUid": {"type": "string", "minLength": 1, "maxLength": 128},
+        "fromName": {"type": "string", "maxLength": 80},
+        "fromPhoto": {"type": "string", "maxLength": 500},
+        "fromRating": {"type": "number"},
+        "fromRd": {"type": "number"},
+        "toUid": {"type": "string", "minLength": 1, "maxLength": 128},
+        "toName": {"type": "string", "maxLength": 80},
         "timeControl": {"type": "object"},
-        "status": {"type": "string", "enum": ["pending", "accepted", "declined"]},
-        "roomId": {"type": "string"},
-        "createdAt": {"type": "string"}
+        "status": {"type": "string", "enum": ["pending", "accepted", "declined", "cancelled"]},
+        "roomId": {"type": "string", "maxLength": 16},
+        "createdAt": {"type": "string", "maxLength": 40}
       },
-      "required": ["challengeId", "fromUid", "toUid", "status"]
+      "required": ["id", "fromUid", "toUid", "status", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
-      "schema": "UserData",
-      "description": "User profiles, stats, and real-time active status"
+      "schema": "UserPrivateData",
+      "description": "Private owner-only user profile, preferences, Glicko-2 rating, and training stats"
+    },
+    "/users/{userId}/games/{gameId}": {
+      "schema": "SavedGameDoc",
+      "description": "Owner-only saved chess games subcollection"
+    },
+    "/presence/{userId}": {
+      "schema": "PresenceEntry",
+      "description": "Compact public lobby presence entries with no email or game history"
     },
     "/gameRooms/{roomId}": {
       "schema": "GameRoom",
-      "description": "Live human vs human chess rooms with real-time moves and clocks"
+      "description": "Live human vs human chess rooms with participant-scoped updates"
     },
     "/challenges/{challengeId}": {
       "schema": "Challenge",
-      "description": "Direct game challenges between online players"
+      "description": "Direct match challenges readable and updatable only by sender and receiver"
     }
   }
 }

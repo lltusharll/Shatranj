@@ -1,7 +1,8 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Chess, Color, PieceSymbol, Square} from 'chess.js';
-import {BOARD_THEMES, BoardThemeId, EngineLine, MoveClassification} from '../chess/types';
+import {BoardThemeId, EngineLine, MoveClassification, resolveBoardTheme} from '../chess/types';
+import {useIsDarkMode} from '../chess/useIsDarkMode';
 import {ChessPiece} from './ChessPieces';
 import {ClassificationBadge} from './ClassificationBadge';
 
@@ -27,6 +28,7 @@ interface ChessBoardProps {
   fen: string;
   orientation: Color;
   themeId: BoardThemeId;
+  isDark?: boolean;
   interactive: boolean;
   /** Restrict which side can be moved manually (undefined = both sides) */
   movableColor?: Color;
@@ -115,6 +117,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   fen,
   orientation,
   themeId,
+  isDark: isDarkProp,
   interactive,
   movableColor,
   allowPremove = false,
@@ -145,7 +148,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const [userHighlights, setUserHighlights] = useState<Set<Square>>(new Set());
   const rightDragStart = useRef<Square | null>(null);
 
-  const theme = BOARD_THEMES[themeId] ?? BOARD_THEMES.slate;
+  const detectedDark = useIsDarkMode();
+  const isDark = isDarkProp ?? detectedDark;
+  const theme = resolveBoardTheme(themeId, isDark);
 
   const chess = useMemo(() => {
     try {
@@ -651,13 +656,21 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                     {legal.capture ? (
                       <div
                         className={`w-[90%] h-[90%] rounded-full border-[5px] sm:border-[6px] ${
-                          legal.isPremove ? 'border-sky-500/55' : 'border-slate-900/25'
+                          legal.isPremove
+                            ? 'border-sky-500/55'
+                            : isDark && !isLight
+                            ? 'border-white/25'
+                            : 'border-slate-900/25'
                         }`}
                       />
                     ) : (
                       <div
                         className={`w-[28%] h-[28%] rounded-full ${
-                          legal.isPremove ? 'bg-sky-500/45' : 'bg-slate-900/25'
+                          legal.isPremove
+                            ? 'bg-sky-500/45'
+                            : isDark && !isLight
+                            ? 'bg-white/25'
+                            : 'bg-slate-900/25'
                         }`}
                       />
                     )}

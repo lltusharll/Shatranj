@@ -12,6 +12,7 @@ const KEYS = {
   blindfoldStats: 'shatranj_blindfold_stats_v1',
   followedPlayers: 'shatranj_followed_players_v1',
   userProfile: 'shatranj_user_profile_v1',
+  blunderPuzzles: 'shatranj_blunder_puzzles_v1',
 };
 
 // Backward-compatible fallback keys from earlier Apex Chess naming
@@ -27,6 +28,11 @@ export interface PuzzleStats {
   bestStreak: number;
   solvedCount: number;
   solvedIds: string[];
+  rating?: number;
+  rd?: number;
+  volatility?: number;
+  lastDelta?: number;
+  attempts?: number;
 }
 
 export interface UserProfile {
@@ -97,7 +103,7 @@ export function loadSettings(): EngineSettings {
   try {
     const raw = readWithFallback(KEYS.settings, LEGACY_KEYS.settings);
     if (!raw) return DEFAULT_SETTINGS;
-    return {...DEFAULT_SETTINGS, ...JSON.parse(raw), boardTheme: 'slate'};
+    return {...DEFAULT_SETTINGS, ...JSON.parse(raw)};
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -105,7 +111,7 @@ export function loadSettings(): EngineSettings {
 
 export function saveSettings(settings: EngineSettings): void {
   try {
-    localStorage.setItem(KEYS.settings, JSON.stringify({...settings, boardTheme: 'slate'}));
+    localStorage.setItem(KEYS.settings, JSON.stringify(settings));
   } catch {
     // ignore quota errors
   }
@@ -216,10 +222,21 @@ export function saveGamesList(games: SavedGame[]): void {
 export function loadPuzzleStats(): PuzzleStats {
   try {
     const raw = readWithFallback(KEYS.puzzleStreak, LEGACY_KEYS.puzzleStreak);
-    if (!raw) return {streak: 0, bestStreak: 0, solvedCount: 0, solvedIds: []};
-    return JSON.parse(raw) as PuzzleStats;
+    if (!raw) return {streak: 0, bestStreak: 0, solvedCount: 0, solvedIds: [], rating: 1200, rd: 350, volatility: 0.06, attempts: 0};
+    const parsed = JSON.parse(raw) as PuzzleStats;
+    return {
+      streak: Number(parsed.streak) || 0,
+      bestStreak: Number(parsed.bestStreak) || 0,
+      solvedCount: Number(parsed.solvedCount) || 0,
+      solvedIds: Array.isArray(parsed.solvedIds) ? parsed.solvedIds : [],
+      rating: typeof parsed.rating === 'number' ? parsed.rating : 1200,
+      rd: typeof parsed.rd === 'number' ? parsed.rd : 350,
+      volatility: typeof parsed.volatility === 'number' ? parsed.volatility : 0.06,
+      lastDelta: typeof parsed.lastDelta === 'number' ? parsed.lastDelta : undefined,
+      attempts: Number(parsed.attempts) || 0,
+    };
   } catch {
-    return {streak: 0, bestStreak: 0, solvedCount: 0, solvedIds: []};
+    return {streak: 0, bestStreak: 0, solvedCount: 0, solvedIds: [], rating: 1200, rd: 350, volatility: 0.06, attempts: 0};
   }
 }
 
@@ -231,6 +248,27 @@ export function savePuzzleStats(stats: PuzzleStats): void {
     );
   } catch {
     // ignore
+  }
+}
+
+export function loadBlunderPuzzles(): PuzzleItem[] {
+  try {
+    const raw = localStorage.getItem(KEYS.blunderPuzzles);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as PuzzleItem[];
+    return Array.isArray(parsed)
+      ? parsed.filter((p) => p && typeof p.id === 'string' && typeof p.fen === 'string' && Array.isArray(p.solutionUci) && p.solutionUci.length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveBlunderPuzzles(items: PuzzleItem[]): void {
+  try {
+    localStorage.setItem(KEYS.blunderPuzzles, JSON.stringify(items.slice(0, 60)));
+  } catch {
+    // ignore quota errors
   }
 }
 
@@ -387,7 +425,6 @@ export function importProfileBackup(
   const nextSettings: EngineSettings = {
     ...DEFAULT_SETTINGS,
     ...(obj.settings && typeof obj.settings === 'object' ? obj.settings : {}),
-    boardTheme: 'slate',
   };
   const nextRating: PlayerRating = {
     ...DEFAULT_PLAYER_RATING,

@@ -11,9 +11,11 @@ import {
   ChevronRight,
   Cloud,
   Clock,
+  Copy,
   Download,
   Flag,
   Grid3X3,
+  Handshake,
   Lightbulb,
   List,
   Newspaper,
@@ -22,7 +24,9 @@ import {
   Plus,
   Puzzle,
   RefreshCw,
+  RotateCcw,
   Settings,
+  Shield,
   Sliders,
   Sparkles,
   Swords,
@@ -50,25 +54,44 @@ import {
 import {ChessBoard, PremoveMove} from '../components/ChessBoard';
 import {EvalBar} from '../components/EvalBar';
 import {EvalChart} from '../components/EvalChart';
-import {PuzzlesTab} from '../components/PuzzlesTab';
+import {PuzzlesTab, PuzzleThemeFilter} from '../components/PuzzlesTab';
+import {AiCoachPanel} from '../components/AiCoachPanel';
+import {
+  loadWoodpeckerState,
+  saveWoodpeckerState,
+  WoodpeckerState,
+} from '../chess/drillsStorage';
 import {MyProfileView, ProfileEditorModal} from '../components/MyProfileView';
 import {LoginModal} from '../components/LoginModal';
 import {OnlinePlayersLobbyModal} from '../components/OnlinePlayersLobbyModal';
 import {
   saveUserDataToCloud,
+  saveGameToCloud,
+  deleteGameFromCloud,
+  deleteAllGamesFromCloud,
   fetchUserDataFromCloud,
+  setActiveRoomIdInCloud,
+  toSafeGameDocId,
   subscribeToAuth,
+  consumeGoogleRedirectResult,
   recordUserPresence,
-  subscribeToActiveHumans,
   subscribeToRoom,
+  createMultiplayerRoom,
+  joinMultiplayerRoom,
   makeMultiplayerMove,
   resignMultiplayerRoom,
+  timeoutMultiplayerRoom,
+  abortMultiplayerRoom,
+  offerDrawInRoom,
+  acceptDrawInRoom,
+  setRoomRematchId,
   subscribeToIncomingChallenges,
+  subscribeToChallengeStatus,
   acceptDirectChallenge,
   declineDirectChallenge,
-  ActiveHumanPlayer,
   MultiplayerRoom,
   DirectChallenge,
+  RoomTimeControl,
 } from '../chess/firebaseSync';
 import {User as FirebaseUser} from 'firebase/auth';
 import {ShatranjIcon} from '../components/ShatranjIcon';
@@ -79,12 +102,21 @@ import {explainPvLine} from '../chess/explainer';
 import {detectOpening, PopularOpening} from '../chess/openings';
 import {EndgameItem} from '../chess/endgames';
 import {CURATED_PUZZLE_LIST, pullLatestOnlinePuzzles, uciMoveLegal} from '../chess/puzzles';
+import {
+  buildReviewCacheKey,
+  clearCachedReviews,
+  deleteCachedReview,
+  loadCachedReview,
+  saveCachedReview,
+} from '../chess/reviewCache';
 import {parsePgnToSavedGame} from '../chess/importer';
 import {playChessSound} from '../chess/sound';
 import {preloadTop25Profiles} from '../chess/playerProfileCache';
 import {
   exportProfileBackup,
   importProfileBackup,
+  loadBlindfoldStats,
+  loadBlunderPuzzles,
   loadCachedPuzzles,
   loadFollowedPlayers,
   loadLastSyncTime,
@@ -95,6 +127,8 @@ import {
   loadSettings,
   loadUserProfile,
   PuzzleStats,
+  saveBlindfoldStats,
+  saveBlunderPuzzles,
   saveCachedPuzzles,
   saveFollowedPlayers,
   saveGamesList,
@@ -133,7 +167,7 @@ const V3GamesPanel = lazy(() =>
   import('./V3GamesPanel').then((m) => ({default: m.V3GamesPanel}))
 );
 
-type AnalyzeSub = 'lines' | 'moves' | 'review';
+type AnalyzeSub = 'lines' | 'moves' | 'review' | 'coach';
 type MoreTool = 'menu' | 'clock' | 'editor' | 'players';
 
 const PanelSuspenseFallback: React.FC = () => (
@@ -322,21 +356,36 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
   const preferredOnline = (userProfile.preferredMode ?? 'online') === 'online';
   const isOnline = navigatorOnline && preferredOnline;
   const [syncingData, setSyncingData] = useState(false);
+  const [syncingCloud, setSyncingCloud] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(loadLastSyncTime);
+  const [blindfoldSyncTick, setBlindfoldSyncTick] = useState(0);
+  const [copiedPgn, setCopiedPgn] = useState(false);
+  const [moveErrorMsg, setMoveErrorMsg] = useState<string | null>(null);
+  const handleBlindfoldStatsChange = useCallback(() => {
+    setBlindfoldSyncTick((t) => t + 1);
+  }, []);
   const [isLoggedIn, setIsLoggedIn] = useState(
     () => localStorage.getItem('shatranj_auth_logged_in') === 'true'
   );
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [lobbyModalOpen, setLobbyModalOpen] = useState(false);
-  const [activeHumans, setActiveHumans] = useState<ActiveHumanPlayer[]>([]);
   const [incomingChallenges, setIncomingChallenges] = useState<DirectChallenge[]>([]);
+  const [pendingChallengeId, setPendingChallengeId] = useState<string | null>(null);
+  const [pendingChallengeLabel, setPendingChallengeLabel] = useState<string | null>(null);
+  const [inviteJoinCode, setInviteJoinCode] = useState<string | undefined>(undefined);
+  const [rejoinRoomId, setRejoinRoomId] = useState<string | null>(
+    () => localStorage.getItem('shatranj_active_room_id') || null
+  );
 
   // ---- Multiplayer room state ----
   const [multiplayerRoomId, setMultiplayerRoomId] = useState<string | null>(null);
   const [multiplayerRoom, setMultiplayerRoom] = useState<MultiplayerRoom | null>(null);
   const [myMultiplayerSide, setMyMultiplayerSide] = useState<Color>('w');
   const [isMultiplayerGame, setIsMultiplayerGame] = useState<boolean>(false);
+  const [isPassAndPlayGame, setIsPassAndPlayGame] = useState<boolean>(false);
+  const [passAndPlayAutoFlip, setPassAndPlayAutoFlip] = useState<boolean>(false);
+  const [rematchBusy, setRematchBusy] = useState<boolean>(false);
 
   // ---- Opponent & time control modes ----
   const [opponentType, setOpponentType] = useState<'engine' | 'human_online' | 'pass_and_play'>('engine');
@@ -350,6 +399,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
   const [currentPly, setCurrentPly] = useState<number>(0);
   const [orientation, setOrientation] = useState<Color>('w');
   const [isPlayingVsCpu, setIsPlayingVsCpu] = useState<boolean>(false);
+  const isActiveMatch = isPlayingVsCpu || isMultiplayerGame || isPassAndPlayGame;
   const [playerSide, setPlayerSide] = useState<Color>('w');
   const [gameOverText, setGameOverText] = useState<string | null>(null);
   const [cpuThinking, setCpuThinking] = useState<boolean>(false);
@@ -374,12 +424,17 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
 
   const effectiveSetupTc = useMemo<TimeControlConfig>(() => {
     if (customTcActive) {
+      const safeMin = Math.max(0, Math.min(180, Math.floor(customBaseMinutes) || 0));
+      const safeInc = Math.max(0, Math.min(120, Math.floor(customIncrementSeconds) || 0));
+      // If both base and increment are 0, treat as 1+0 minimum timed game rather than silently untimed
+      const effectiveBaseSec = safeMin === 0 && safeInc === 0 ? 60 : safeMin * 60;
+      const labelMin = safeMin === 0 && safeInc === 0 ? 1 : safeMin;
       return {
-        id: `custom-${customBaseMinutes}-${customIncrementSeconds}`,
-        label: `${customBaseMinutes} | ${customIncrementSeconds}`,
+        id: `custom-${labelMin}-${safeInc}`,
+        label: `${labelMin} | ${safeInc}`,
         category: 'custom' as const,
-        baseSeconds: customBaseMinutes * 60,
-        incrementSeconds: customIncrementSeconds,
+        baseSeconds: effectiveBaseSec,
+        incrementSeconds: safeInc,
       };
     }
     return setupTc;
@@ -408,14 +463,57 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
 
   // ---- Puzzles ----
   const [cachedPuzzles, setCachedPuzzles] = useState<PuzzleItem[]>(loadCachedPuzzles);
+  const [blunderPuzzles, setBlunderPuzzles] = useState<PuzzleItem[]>(loadBlunderPuzzles);
+  const [puzzleMode, setPuzzleMode] = useState<'tactics' | 'mistakes' | 'woodpecker'>('tactics');
+  const [puzzleThemeFilter, setPuzzleThemeFilter] = useState<PuzzleThemeFilter>('all');
+  const [woodpeckerState, setWoodpeckerState] = useState<WoodpeckerState | null>(loadWoodpeckerState);
+  const [woodpeckerElapsedMs, setWoodpeckerElapsedMs] = useState(0);
   const [puzzleStats, setPuzzleStats] = useState<PuzzleStats>(loadPuzzleStats);
   const allPuzzles = useMemo(
     () => (cachedPuzzles.length > 0 ? [...cachedPuzzles, ...CURATED_PUZZLE_LIST] : CURATED_PUZZLE_LIST),
     [cachedPuzzles]
   );
+  const filteredTacticsPuzzles = useMemo(() => {
+    if (puzzleThemeFilter === 'all') return allPuzzles;
+    const matches = allPuzzles.filter((p) =>
+      (p.themes ?? []).some((t) => t.toLowerCase() === puzzleThemeFilter.toLowerCase())
+    );
+    return matches.length > 0 ? matches : allPuzzles;
+  }, [allPuzzles, puzzleThemeFilter]);
+  const activePuzzlePool = useMemo(() => {
+    if (puzzleMode === 'mistakes' && blunderPuzzles.length > 0) return blunderPuzzles;
+    if (puzzleMode === 'woodpecker' && woodpeckerState) {
+      const byId = new Map(allPuzzles.map((p) => [p.id, p]));
+      const list = woodpeckerState.puzzleIds.map((id) => byId.get(id)).filter(Boolean) as PuzzleItem[];
+      if (list.length > 0) return list;
+    }
+    return filteredTacticsPuzzles;
+  }, [puzzleMode, blunderPuzzles, woodpeckerState, allPuzzles, filteredTacticsPuzzles]);
   const [puzzleIndex, setPuzzleIndex] = useState(0);
-  const activePuzzle = allPuzzles[puzzleIndex % allPuzzles.length] ?? CURATED_PUZZLE_LIST[0];
+  const activePuzzle =
+    puzzleMode === 'woodpecker' && woodpeckerState
+      ? activePuzzlePool[woodpeckerState.currentIndex % activePuzzlePool.length] ?? CURATED_PUZZLE_LIST[0]
+      : activePuzzlePool[puzzleIndex % activePuzzlePool.length] ?? CURATED_PUZZLE_LIST[0];
   const initialPuzzleState = useMemo(() => resolveInitialPuzzleState(activePuzzle), [activePuzzle]);
+  const puzzleScoredIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    saveWoodpeckerState(woodpeckerState);
+  }, [woodpeckerState]);
+
+  useEffect(() => {
+    if (
+      puzzleMode !== 'woodpecker' ||
+      !woodpeckerState ||
+      woodpeckerState.currentIndex >= woodpeckerState.puzzleIds.length
+    ) {
+      return;
+    }
+    const tick = () => setWoodpeckerElapsedMs(Math.max(0, Date.now() - woodpeckerState.cycleStartedAt));
+    tick();
+    const t = window.setInterval(tick, 1000);
+    return () => window.clearInterval(t);
+  }, [puzzleMode, woodpeckerState]);
   const [puzzleFen, setPuzzleFen] = useState<string>(initialPuzzleState.fen);
   const [puzzleStep, setPuzzleStep] = useState(0);
   const [puzzleStatus, setPuzzleStatus] = useState<'playing' | 'solved' | 'wrong'>('playing');
@@ -469,105 +567,322 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     saveCachedPuzzles(cachedPuzzles);
   }, [cachedPuzzles]);
 
-  const cloudUserId = firebaseUser ? firebaseUser.uid : null;
-
-  // Subscribe to Firebase Google Auth state
   useEffect(() => {
+    saveBlunderPuzzles(blunderPuzzles);
+  }, [blunderPuzzles]);
+
+  const cloudUserId = firebaseUser ? firebaseUser.uid : null;
+  const skipNextCloudSaveRef = useRef(false);
+  const hasFetchedCloudForUidRef = useRef<string | null>(null);
+  const syncedGameIdsRef = useRef<Set<string>>(new Set());
+  const latestPresenceCtxRef = useRef({isMultiplayerGame, playerRating, userProfile});
+  useEffect(() => {
+    latestPresenceCtxRef.current = {isMultiplayerGame, playerRating, userProfile};
+  }, [isMultiplayerGame, playerRating, userProfile]);
+
+  const latestLocalStateRef = useRef({savedGames, playerRating, puzzleStats, followedPlayers, userProfile, settings});
+  useEffect(() => {
+    latestLocalStateRef.current = {savedGames, playerRating, puzzleStats, followedPlayers, userProfile, settings};
+  }, [savedGames, playerRating, puzzleStats, followedPlayers, userProfile, settings]);
+
+  // Auto-open Join Code tab if arriving via ?room=CODE invite link
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const roomParam = params.get('room')?.trim().toUpperCase();
+      if (roomParam && /^[A-Z0-9]{4,16}$/.test(roomParam)) {
+        setInviteJoinCode(roomParam);
+        setLobbyModalOpen(true);
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('room');
+        window.history.replaceState({}, '', cleanUrl.toString());
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }, []);
+
+  // Subscribe to Firebase Google Auth state (once on mount)
+  useEffect(() => {
+    void consumeGoogleRedirectResult();
     const unsub = subscribeToAuth((user) => {
       setFirebaseUser(user);
       if (user) {
         setIsLoggedIn(true);
         localStorage.setItem('shatranj_auth_logged_in', 'true');
-        setUserProfile((prev) => ({
-          ...prev,
-          username: user.displayName || prev.username || 'Player',
-          avatarDataUrl: user.photoURL || prev.avatarDataUrl,
-          setupCompleted: true,
-        }));
-        void recordUserPresence(user, isMultiplayerGame ? 'in-game' : 'online', {
-          playerRating,
-          profile: userProfile,
+        setUserProfile((prev) => {
+          const nextName = prev.username?.trim() ? prev.username : user.displayName || 'Player';
+          const nextAvatar = prev.avatarDataUrl || user.photoURL || undefined;
+          if (prev.setupCompleted && prev.username === nextName && prev.avatarDataUrl === nextAvatar) {
+            return prev;
+          }
+          return {
+            ...prev,
+            username: nextName,
+            avatarDataUrl: nextAvatar,
+            setupCompleted: true,
+          };
+        });
+        const ctx = latestPresenceCtxRef.current;
+        void recordUserPresence(user, ctx.isMultiplayerGame ? 'in-game' : 'online', {
+          displayName: ctx.userProfile.username || user.displayName || 'Player',
+          rating: ctx.playerRating.rating,
+          rd: ctx.playerRating.rd,
         });
       } else {
         setIsLoggedIn(false);
+        hasFetchedCloudForUidRef.current = null;
+        localStorage.removeItem('shatranj_auth_logged_in');
       }
     });
     return () => unsub();
-  }, [isMultiplayerGame, playerRating, userProfile]);
+  }, []);
 
-  // Active humans online subscription
+  // Mark presence offline gently on tab close (no 45s polling loop!)
   useEffect(() => {
-    if (!firebaseUser) {
-      setActiveHumans([]);
-      return;
-    }
-    const unsub = subscribeToActiveHumans(firebaseUser.uid, (list) => {
-      setActiveHumans(list);
-    });
-    return () => unsub();
+    if (!firebaseUser) return;
+    const onUnload = () => {
+      try {
+        void recordUserPresence(firebaseUser, 'offline', {
+          displayName: latestPresenceCtxRef.current.userProfile.username || firebaseUser.displayName || 'Player',
+          rating: latestPresenceCtxRef.current.playerRating.rating,
+          rd: latestPresenceCtxRef.current.playerRating.rd,
+        });
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
   }, [firebaseUser]);
 
-  // Incoming challenges subscription
+  // Incoming challenges subscription (with subtle chime on new arrival)
+  const prevChallengeCountRef = useRef(0);
   useEffect(() => {
     if (!firebaseUser) {
       setIncomingChallenges([]);
+      prevChallengeCountRef.current = 0;
       return;
     }
     const unsub = subscribeToIncomingChallenges(firebaseUser.uid, (list) => {
+      if (list.length > prevChallengeCountRef.current && soundEnabledRef.current) {
+        playChessSound('check');
+      }
+      prevChallengeCountRef.current = list.length;
       setIncomingChallenges(list);
     });
     return () => unsub();
   }, [firebaseUser]);
 
-  // Periodic presence heartbeat if logged in
-  useEffect(() => {
-    if (!firebaseUser || !isOnline) return;
-    const interval = window.setInterval(() => {
-      const status = isMultiplayerGame ? 'in-game' : 'online';
-      void recordUserPresence(firebaseUser, status, {playerRating, profile: userProfile});
-    }, 45000);
-    return () => window.clearInterval(interval);
-  }, [firebaseUser, isMultiplayerGame, isOnline, playerRating, userProfile]);
-
-  // Fetch user data from cloud when signed in
+  // Fetch & MERGE user data from cloud once per sign-in session (preserves offline games!)
   useEffect(() => {
     if (!cloudUserId || !isOnline) return;
+    if (hasFetchedCloudForUidRef.current === cloudUserId) return;
+    let cancelled = false;
+    hasFetchedCloudForUidRef.current = cloudUserId;
+
     void fetchUserDataFromCloud(cloudUserId).then((cloudData) => {
-      if (cloudData) {
-        if (cloudData.savedGames && Array.isArray(cloudData.savedGames)) {
-          setSavedGames(cloudData.savedGames);
-          saveGamesList(cloudData.savedGames);
+      if (cancelled || !cloudData) return;
+      const local = latestLocalStateRef.current;
+      skipNextCloudSaveRef.current = true;
+
+      // Merge saved games by safe ID (keeps both offline & cloud games)
+      const gameMap = new Map<string, SavedGame>();
+      for (const g of cloudData.savedGames) {
+        if (g?.id) {
+          const safeId = toSafeGameDocId(g.id);
+          gameMap.set(safeId, {...g, id: safeId});
+          syncedGameIdsRef.current.add(safeId);
         }
-        if (cloudData.playerRating) {
+      }
+      const gamesToPushUp: SavedGame[] = [];
+      for (const g of local.savedGames) {
+        if (g?.id) {
+          const safeId = toSafeGameDocId(g.id);
+          if (!gameMap.has(safeId)) {
+            gameMap.set(safeId, {...g, id: safeId});
+            gamesToPushUp.push(g);
+          }
+        }
+      }
+      const mergedGames = Array.from(gameMap.values()).sort((a, b) =>
+        (b.date || '').localeCompare(a.date || '')
+      );
+      setSavedGames(mergedGames);
+      saveGamesList(mergedGames);
+
+      // Push any offline games (and migrate legacy inline games if any) into /users/{uid}/games subcollection
+      const toMigrate = [...gamesToPushUp, ...(cloudData.legacySavedGames ?? []).slice(0, 50)];
+      for (const g of toMigrate.slice(0, 40)) {
+        const safeId = toSafeGameDocId(g.id);
+        if (!syncedGameIdsRef.current.has(safeId) || gamesToPushUp.includes(g)) {
+          syncedGameIdsRef.current.add(safeId);
+          void saveGameToCloud(cloudUserId, g);
+        }
+      }
+
+      // Prefer whichever Glicko-2 rating has more games played (never lose progress on either device)
+      if (cloudData.playerRating) {
+        const cloudGames = cloudData.playerRating.gamesPlayed ?? 0;
+        const localGames = local.playerRating.gamesPlayed ?? 0;
+        if (cloudGames >= localGames) {
           setPlayerRating(cloudData.playerRating);
           savePlayerRating(cloudData.playerRating);
         }
-        if (cloudData.puzzleStats) {
-          setPuzzleStats(cloudData.puzzleStats);
-          savePuzzleStats(cloudData.puzzleStats);
-        }
-        if (cloudData.profile) {
-          setUserProfile(cloudData.profile);
-          saveUserProfile(cloudData.profile);
-        }
       }
-    });
-  }, [cloudUserId, isOnline]);
 
-  // Sync user data to cloud
+      // Union puzzle stats so no solved puzzles are lost on either device
+      if (cloudData.puzzleStats) {
+        const solvedSet = new Set<string>([
+          ...(cloudData.puzzleStats.solvedIds ?? []),
+          ...(local.puzzleStats.solvedIds ?? []),
+        ]);
+        const preferCloudPuzzleRating =
+          (cloudData.puzzleStats.attempts ?? 0) >= (local.puzzleStats.attempts ?? 0);
+        const mergedPuzzle: PuzzleStats = {
+          streak: Math.max(cloudData.puzzleStats.streak ?? 0, local.puzzleStats.streak ?? 0),
+          bestStreak: Math.max(cloudData.puzzleStats.bestStreak ?? 0, local.puzzleStats.bestStreak ?? 0),
+          solvedCount: Math.max(
+            solvedSet.size,
+            cloudData.puzzleStats.solvedCount ?? 0,
+            local.puzzleStats.solvedCount ?? 0
+          ),
+          solvedIds: Array.from(solvedSet),
+          rating: preferCloudPuzzleRating
+            ? cloudData.puzzleStats.rating ?? local.puzzleStats.rating ?? 1200
+            : local.puzzleStats.rating ?? 1200,
+          rd: preferCloudPuzzleRating
+            ? cloudData.puzzleStats.rd ?? local.puzzleStats.rd ?? 350
+            : local.puzzleStats.rd ?? 350,
+          volatility: preferCloudPuzzleRating
+            ? cloudData.puzzleStats.volatility ?? local.puzzleStats.volatility ?? 0.06
+            : local.puzzleStats.volatility ?? 0.06,
+          lastDelta: preferCloudPuzzleRating
+            ? cloudData.puzzleStats.lastDelta ?? local.puzzleStats.lastDelta
+            : local.puzzleStats.lastDelta,
+          attempts: Math.max(cloudData.puzzleStats.attempts ?? 0, local.puzzleStats.attempts ?? 0),
+        };
+        setPuzzleStats(mergedPuzzle);
+        savePuzzleStats(mergedPuzzle);
+      }
+
+      // Merge blindfold stats
+      if (cloudData.blindfoldStats) {
+        const lb = loadBlindfoldStats();
+        const cb = cloudData.blindfoldStats;
+        saveBlindfoldStats({
+          coordRush: {
+            games: Math.max(cb.coordRush?.games ?? 0, lb.coordRush.games),
+            bestScore: Math.max(cb.coordRush?.bestScore ?? 0, lb.coordRush.bestScore),
+            totalCorrect: Math.max(cb.coordRush?.totalCorrect ?? 0, lb.coordRush.totalCorrect),
+            totalAttempts: Math.max(cb.coordRush?.totalAttempts ?? 0, lb.coordRush.totalAttempts),
+          },
+          memoryFlash: {
+            rounds: Math.max(cb.memoryFlash?.rounds ?? 0, lb.memoryFlash.rounds),
+            correct: Math.max(cb.memoryFlash?.correct ?? 0, lb.memoryFlash.correct),
+            streak: Math.max(cb.memoryFlash?.streak ?? 0, lb.memoryFlash.streak),
+            bestStreak: Math.max(cb.memoryFlash?.bestStreak ?? 0, lb.memoryFlash.bestStreak),
+          },
+          quizzes: {
+            answered: Math.max(cb.quizzes?.answered ?? 0, lb.quizzes.answered),
+            correct: Math.max(cb.quizzes?.correct ?? 0, lb.quizzes.correct),
+            streak: Math.max(cb.quizzes?.streak ?? 0, lb.quizzes.streak),
+            bestStreak: Math.max(cb.quizzes?.bestStreak ?? 0, lb.quizzes.bestStreak),
+            byKind: {...(cb.quizzes?.byKind ?? {}), ...lb.quizzes.byKind},
+          },
+          recentSessions: (cb.recentSessions?.length ?? 0) >= lb.recentSessions.length ? cb.recentSessions : lb.recentSessions,
+        });
+      }
+
+      // Merge followed players by id
+      if (cloudData.followedPlayers && Array.isArray(cloudData.followedPlayers)) {
+        const fMap = new Map<string, FollowedPlayer>();
+        for (const p of cloudData.followedPlayers) if (p?.id) fMap.set(p.id, p);
+        for (const p of local.followedPlayers) if (p?.id) fMap.set(p.id, p);
+        const mergedFollows = Array.from(fMap.values());
+        setFollowedPlayers(mergedFollows);
+        saveFollowedPlayers(mergedFollows);
+      }
+
+      // Apply synced settings (preserving local boardTheme if cloud doesn't have one)
+      if (cloudData.settings && typeof cloudData.settings === 'object') {
+        const mergedSettings = {...local.settings, ...cloudData.settings};
+        setSettings(mergedSettings);
+        saveSettings(mergedSettings);
+      }
+
+      if (cloudData.profile) {
+        setUserProfile((prev) => ({
+          ...prev,
+          ...cloudData.profile,
+          avatarDataUrl: prev.avatarDataUrl || cloudData.profile.avatarDataUrl,
+          setupCompleted: true,
+        }));
+      }
+
+      if (cloudData.activeRoomId && !isMultiplayerGame) {
+        setRejoinRoomId(cloudData.activeRoomId);
+        localStorage.setItem('shatranj_active_room_id', cloudData.activeRoomId);
+      }
+
+      const nowStr = new Date().toISOString();
+      setLastSyncAt(nowStr);
+      saveLastSyncTime(nowStr);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudUserId, isOnline, isMultiplayerGame]);
+
+  // Sync user data & settings to cloud (compact doc — games live in subcollection!)
   useEffect(() => {
     if (!cloudUserId || !isOnline) return;
+    if (skipNextCloudSaveRef.current) {
+      skipNextCloudSaveRef.current = false;
+      return;
+    }
     const timer = window.setTimeout(() => {
       void saveUserDataToCloud(cloudUserId, {
+        email: firebaseUser?.email || undefined,
         profile: userProfile,
+        settings,
         playerRating,
         puzzleStats,
-        savedGames,
+        blindfoldStats: loadBlindfoldStats(),
         followedPlayers,
+      }).then(() => {
+        const nowStr = new Date().toISOString();
+        setLastSyncAt(nowStr);
+        saveLastSyncTime(nowStr);
       });
-    }, 1500);
+    }, 1800);
     return () => window.clearTimeout(timer);
-  }, [cloudUserId, isOnline, userProfile, playerRating, puzzleStats, savedGames, followedPlayers]);
+  }, [
+    cloudUserId,
+    isOnline,
+    firebaseUser?.email,
+    userProfile,
+    settings,
+    playerRating,
+    puzzleStats,
+    followedPlayers,
+    blindfoldSyncTick,
+  ]);
+
+  // Push all unsynced completed/imported local games to /users/{uid}/games subcollection
+  useEffect(() => {
+    if (!cloudUserId || !isOnline) return;
+    const unsynced = savedGames.filter((g) => {
+      if (!g?.id || !g?.pgn || g.result === '*') return false;
+      return !syncedGameIdsRef.current.has(toSafeGameDocId(g.id));
+    });
+    if (unsynced.length === 0) return;
+    for (const g of unsynced.slice(0, 100)) {
+      const safeId = toSafeGameDocId(g.id);
+      syncedGameIdsRef.current.add(safeId);
+      void saveGameToCloud(cloudUserId, g);
+    }
+  }, [cloudUserId, isOnline, savedGames]);
 
   // Reset puzzle board whenever puzzle changes (applying setupMoveUci when present, e.g. Lichess Daily)
   useEffect(() => {
@@ -650,32 +965,60 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     whiteLabel,
   ]);
 
+  const movesLengthRef = useRef(moves.length);
+  useEffect(() => {
+    movesLengthRef.current = moves.length;
+  }, [moves.length]);
+  const soundEnabledRef = useRef(settings.soundEnabled);
+  useEffect(() => {
+    soundEnabledRef.current = settings.soundEnabled;
+  }, [settings.soundEnabled]);
+
+  const finalizedRoomIdRef = useRef<string | null>(null);
+  const timeoutSentRef = useRef<string | null>(null);
+  const lastClockTickRef = useRef<number>(performance.now());
+  const clockHistoryRef = useRef<Array<{w: number; b: number}>>([]);
+  const finalizeGameRef = useRef<
+    ((result: '1-0' | '0-1' | '1/2-1/2', reason: string, finalMoves?: AnalyzedMove[]) => void) | null
+  >(null);
+
   // ---- Multiplayer Room sync ----
   useEffect(() => {
     if (!multiplayerRoomId || !isMultiplayerGame) return;
     const unsub = subscribeToRoom(multiplayerRoomId, (room) => {
       if (!room) return;
       setMultiplayerRoom(room);
-      if (room.whiteTimeMs != null) setWhiteClockMs(room.whiteTimeMs);
-      if (room.blackTimeMs != null) setBlackClockMs(room.blackTimeMs);
+      if (room.whiteName) setWhiteLabel(room.whiteName);
+      if (room.blackName) setBlackLabel(room.blackName);
 
-      // If room status changed to completed
-      if (room.status === 'completed' && room.winner) {
-        setGameOverText(`${room.reason || 'Game over'} · ${room.winner}`);
-        if (firebaseUser) {
-          void recordUserPresence(firebaseUser, 'online', {playerRating, profile: userProfile});
+      if (room.whiteTimeMs != null && room.blackTimeMs != null) {
+        let wMs = room.whiteTimeMs;
+        let bMs = room.blackTimeMs;
+        if (room.status === 'active' && (room.moves?.length ?? 0) > 0 && room.lastMoveTimestamp) {
+          const elapsed = Math.max(0, Date.now() - room.lastMoveTimestamp);
+          if (room.turn === 'w') wMs = Math.max(0, wMs - elapsed);
+          else bMs = Math.max(0, bMs - elapsed);
         }
+        setWhiteClockMs(wMs);
+        setBlackClockMs(bMs);
+        lastClockTickRef.current = performance.now();
       }
 
-      // Check if moves in room are ahead of local moves
-      if (room.moves && room.moves.length > moves.length) {
+      // Apply any moves from opponent / rejoin before finalizing
+      if (room.moves && room.moves.length > movesLengthRef.current) {
         try {
           const replay = new Chess();
           const syncedMoves: AnalyzedMove[] = [];
           for (let i = 0; i < room.moves.length; i++) {
-            const san = room.moves[i];
+            const m = room.moves[i];
             const fenB = replay.fen();
-            const mv = replay.move(san);
+            const mv = replay.move(
+              typeof m === 'string'
+                ? m
+                : m.from && m.to
+                ? {from: m.from, to: m.to, ...(m.promotion ? {promotion: m.promotion} : {})}
+                : m.san
+            );
             if (!mv) break;
             syncedMoves.push({
               ply: i + 1,
@@ -690,7 +1033,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
           }
           setMoves(syncedMoves);
           setCurrentPly(syncedMoves.length);
-          if (settings.soundEnabled) {
+          if (soundEnabledRef.current) {
             if (replay.isCheckmate()) playChessSound('end');
             else if (replay.inCheck()) playChessSound('check');
             else playChessSound('move');
@@ -699,28 +1042,105 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
           console.error('Error applying opponent move from room', e);
         }
       }
+
+      // If room completed or aborted, finalize locally once (updating Glicko-2 rating!)
+      if (room.status === 'completed' && room.winner && finalizedRoomIdRef.current !== room.roomId) {
+        finalizedRoomIdRef.current = room.roomId;
+        const result =
+          room.winner === '1-0' || room.winner === '0-1' || room.winner === '1/2-1/2'
+            ? room.winner
+            : '1/2-1/2';
+        finalizeGameRef.current?.(result, room.reason || 'Game over');
+        if (firebaseUser) {
+          const ctx = latestPresenceCtxRef.current;
+          void recordUserPresence(firebaseUser, 'online', {
+            displayName: ctx.userProfile.username || firebaseUser.displayName || 'Player',
+            rating: ctx.playerRating.rating,
+            rd: ctx.playerRating.rd,
+          });
+          void setActiveRoomIdInCloud(firebaseUser.uid, '');
+        }
+        setRejoinRoomId(null);
+        localStorage.removeItem('shatranj_active_room_id');
+      } else if (room.status === 'aborted' && finalizedRoomIdRef.current !== room.roomId) {
+        finalizedRoomIdRef.current = room.roomId;
+        setGameOverText('Game aborted');
+        setIsMultiplayerGame(false);
+        setRejoinRoomId(null);
+        localStorage.removeItem('shatranj_active_room_id');
+        if (firebaseUser) {
+          void setActiveRoomIdInCloud(firebaseUser.uid, '');
+        }
+      }
     });
     return () => unsub();
-  }, [multiplayerRoomId, isMultiplayerGame, moves.length, settings.soundEnabled, firebaseUser, playerRating, userProfile]);
+  }, [multiplayerRoomId, isMultiplayerGame, firebaseUser]);
 
-  // ---- Clock tick during active timed game (CPU, Online Multiplayer, or Pass & Play) ----
+  // ---- Accurate performance.now() delta clock (zero drift when backgrounded) ----
   useEffect(() => {
     if (gameOverText || activeTc.baseSeconds <= 0 || currentPly === 0) return;
-    if (!isPlayingVsCpu && !isMultiplayerGame && opponentType !== 'pass_and_play') return;
+    if (!isActiveMatch) return;
+    if (isMultiplayerGame && multiplayerRoom?.status !== 'active') return;
+    lastClockTickRef.current = performance.now();
     const timer = window.setInterval(() => {
+      const now = performance.now();
+      const dt = Math.max(0, now - lastClockTickRef.current);
+      lastClockTickRef.current = now;
       const turn = currentChess.turn();
       if (turn === 'w') {
-        setWhiteClockMs((prev) => Math.max(0, prev - 100));
+        setWhiteClockMs((prev) => Math.max(0, prev - dt));
       } else {
-        setBlackClockMs((prev) => Math.max(0, prev - 100));
+        setBlackClockMs((prev) => Math.max(0, prev - dt));
       }
     }, 100);
     return () => window.clearInterval(timer);
-  }, [activeTc.baseSeconds, currentChess, currentPly, gameOverText, isMultiplayerGame, isPlayingVsCpu, opponentType]);
+  }, [activeTc.baseSeconds, currentChess, currentPly, gameOverText, isActiveMatch, isMultiplayerGame, multiplayerRoom?.status]);
+
+  // ---- visibilitychange clock re-sync + tab title turn indicator ----
+  useEffect(() => {
+    const baseTitle = 'Shatranj — Chess Analysis & Play';
+    const updateTitle = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.hidden &&
+        isMultiplayerGame &&
+        multiplayerRoom?.status === 'active' &&
+        !gameOverText &&
+        currentChess.turn() === myMultiplayerSide
+      ) {
+        document.title = '● Your turn! — Shatranj';
+      } else if (typeof document !== 'undefined') {
+        document.title = baseTitle;
+      }
+    };
+    const onVisibility = () => {
+      updateTitle();
+      if (!document.hidden && isMultiplayerGame && multiplayerRoom?.status === 'active') {
+        if (multiplayerRoom.whiteTimeMs != null && multiplayerRoom.blackTimeMs != null) {
+          let wMs = multiplayerRoom.whiteTimeMs;
+          let bMs = multiplayerRoom.blackTimeMs;
+          if ((multiplayerRoom.moves?.length ?? 0) > 0 && multiplayerRoom.lastMoveTimestamp) {
+            const elapsed = Math.max(0, Date.now() - multiplayerRoom.lastMoveTimestamp);
+            if (multiplayerRoom.turn === 'w') wMs = Math.max(0, wMs - elapsed);
+            else bMs = Math.max(0, bMs - elapsed);
+          }
+          setWhiteClockMs(wMs);
+          setBlackClockMs(bMs);
+        }
+        lastClockTickRef.current = performance.now();
+      }
+    };
+    updateTitle();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (typeof document !== 'undefined') document.title = baseTitle;
+    };
+  }, [currentChess, gameOverText, isMultiplayerGame, multiplayerRoom, myMultiplayerSide]);
 
   // ---- Live Stockfish analysis in Analyze tab ----
   useEffect(() => {
-    if (activeTab !== 'analyze' || reviewing || !settings.autoAnalyze) return;
+    if (activeTab !== 'analyze' || reviewing || !settings.autoAnalyze || isMultiplayerGame) return;
     let active = true;
     const timer = window.setTimeout(() => {
       sharedEngine
@@ -781,12 +1201,26 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
   // ---- Finalize game helper ----
   const finalizeGame = useCallback(
     (result: '1-0' | '0-1' | '1/2-1/2', reason: string, finalMoves?: AnalyzedMove[]) => {
+      const wasVsCpu = isPlayingVsCpu;
+      const wasMultiplayer = isMultiplayerGame;
+      const roomSnapshot = multiplayerRoom;
+      const mySideSnapshot = myMultiplayerSide;
+      if (wasMultiplayer && roomSnapshot?.roomId) {
+        finalizedRoomIdRef.current = roomSnapshot.roomId;
+      }
       setGameOverText(`${reason} · ${result}`);
       setIsPlayingVsCpu(false);
+      setIsPassAndPlayGame(false);
+      setIsMultiplayerGame(false);
       setCpuThinking(false);
       setPremoves([]);
       savePartialGame(null);
       setPartialGame(null);
+      setRejoinRoomId(null);
+      localStorage.removeItem('shatranj_active_room_id');
+      if (firebaseUser && wasMultiplayer) {
+        void setActiveRoomIdInCloud(firebaseUser.uid, '');
+      }
 
       const usedMoves = finalMoves ?? moves;
       const g = new Chess(initialFen === START_FEN ? undefined : initialFen);
@@ -799,7 +1233,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       }
       const pgn = g.pgn();
       const op = initialFen === START_FEN ? detectOpening(usedMoves.map((m) => m.san)) : null;
-      const id = `v3-${Date.now()}`;
+      const id = wasMultiplayer && roomSnapshot?.roomId ? `mp-${roomSnapshot.roomId}` : `v3-${Date.now()}`;
       activeSavedGameIdRef.current = id;
 
       const saved: SavedGame = {
@@ -814,37 +1248,80 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
         moveCount: usedMoves.length,
         source: 'local',
         openingName: op?.name,
-        playerColor: playerSide,
-        engineElo: settings.engineElo,
+        playerColor: wasMultiplayer ? mySideSnapshot : playerSide,
+        engineElo: wasVsCpu ? settings.engineElo : undefined,
         analyzedMoves: usedMoves,
       };
-      setSavedGames((prev) => [saved, ...prev]);
+      setSavedGames((prev) => [saved, ...prev.filter((x) => x.id !== id)]);
 
-      if (gameRated) {
+      // Lichess Glicko-2 update for BOTH Stockfish games AND Online Human games!
+      if (wasVsCpu && gameRated) {
         const outcome: 1 | 0.5 | 0 =
           result === '1/2-1/2'
             ? 0.5
             : (result === '1-0' && playerSide === 'w') || (result === '0-1' && playerSide === 'b')
             ? 1
             : 0;
-        setPlayerRating((prev) => updateGlicko2(prev, settings.engineElo, outcome));
+        setPlayerRating((prev) => updateGlicko2(prev, settings.engineElo, outcome, 60));
+      } else if (wasMultiplayer && usedMoves.length >= 2) {
+        const oppRating =
+          mySideSnapshot === 'w'
+            ? roomSnapshot?.blackRating ?? 1200
+            : roomSnapshot?.whiteRating ?? 1200;
+        const oppRd =
+          mySideSnapshot === 'w'
+            ? roomSnapshot?.blackRd ?? 350
+            : roomSnapshot?.whiteRd ?? 350;
+        const outcome: 1 | 0.5 | 0 =
+          result === '1/2-1/2'
+            ? 0.5
+            : (result === '1-0' && mySideSnapshot === 'w') || (result === '0-1' && mySideSnapshot === 'b')
+            ? 1
+            : 0;
+        setPlayerRating((prev) => updateGlicko2(prev, oppRating, outcome, oppRd));
       }
     },
-    [blackLabel, gameRated, initialFen, moves, playerSide, settings.engineElo, whiteLabel]
+    [
+      blackLabel,
+      firebaseUser,
+      gameRated,
+      initialFen,
+      isMultiplayerGame,
+      isPlayingVsCpu,
+      moves,
+      multiplayerRoom,
+      myMultiplayerSide,
+      playerSide,
+      settings.engineElo,
+      whiteLabel,
+    ]
   );
 
-  // ---- Detect clock timeout outside state updaters ----
+  useEffect(() => {
+    finalizeGameRef.current = finalizeGame;
+  }, [finalizeGame]);
+
+  // ---- Detect clock timeout outside state updaters (race-safe for multiplayer!) ----
   useEffect(() => {
     if (gameOverText || activeTc.baseSeconds <= 0 || currentPly === 0) return;
-    if (!isPlayingVsCpu && !isMultiplayerGame && opponentType !== 'pass_and_play') return;
+    if (!isActiveMatch) return;
+    if (isMultiplayerGame && multiplayerRoom?.status !== 'active') return;
     if (whiteClockMs === 0) {
       if (isMultiplayerGame && multiplayerRoomId) {
-        void resignMultiplayerRoom(multiplayerRoomId, 'w', 'Time out');
+        if (timeoutSentRef.current !== `${multiplayerRoomId}-w`) {
+          timeoutSentRef.current = `${multiplayerRoomId}-w`;
+          void timeoutMultiplayerRoom(multiplayerRoomId, 'w');
+        }
+        return;
       }
       finalizeGame('0-1', 'Time out');
     } else if (blackClockMs === 0) {
       if (isMultiplayerGame && multiplayerRoomId) {
-        void resignMultiplayerRoom(multiplayerRoomId, 'b', 'Time out');
+        if (timeoutSentRef.current !== `${multiplayerRoomId}-b`) {
+          timeoutSentRef.current = `${multiplayerRoomId}-b`;
+          void timeoutMultiplayerRoom(multiplayerRoomId, 'b');
+        }
+        return;
       }
       finalizeGame('1-0', 'Time out');
     }
@@ -854,10 +1331,10 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     currentPly,
     finalizeGame,
     gameOverText,
+    isActiveMatch,
     isMultiplayerGame,
-    isPlayingVsCpu,
+    multiplayerRoom?.status,
     multiplayerRoomId,
-    opponentType,
     whiteClockMs,
   ]);
 
@@ -866,6 +1343,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     (from: Square, to: Square, promotion?: PieceSymbol, isCpuMove = false): boolean => {
       if (isPlayingVsCpu && !isCpuMove && currentPly !== moves.length) return false;
       if (isMultiplayerGame) {
+        if (multiplayerRoom?.status !== 'active') return false; // Lock board until opponent joins!
         if (currentPly !== moves.length) return false;
         if (currentChess.turn() !== myMultiplayerSide) return false;
       }
@@ -894,6 +1372,15 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
         thinkTimeMs,
       };
 
+      const prevMoves = moves;
+      const prevPly = currentPly;
+      const prevWhiteClockMs = whiteClockMs;
+      const prevBlackClockMs = blackClockMs;
+      clockHistoryRef.current = [
+        ...clockHistoryRef.current.slice(0, currentPly),
+        {w: prevWhiteClockMs, b: prevBlackClockMs},
+      ];
+
       const nextMoves = [...moves.slice(0, currentPly), newEntry];
       setMoves(nextMoves);
       setCurrentPly(nextPly);
@@ -911,7 +1398,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
         else playChessSound('move');
       }
 
-      const hasClockInc = (isPlayingVsCpu || isMultiplayerGame || opponentType === 'pass_and_play') && activeTc.incrementSeconds > 0;
+      const hasClockInc = (isPlayingVsCpu || isMultiplayerGame || isPassAndPlayGame) && activeTc.incrementSeconds > 0;
       let nextWhiteTime = whiteClockMs;
       let nextBlackTime = blackClockMs;
       if (hasClockInc) {
@@ -924,7 +1411,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
         }
       }
 
-      // Sync move to multiplayer room if online
+      // Sync move to multiplayer room if online — roll back & alert if rejected/failed!
       if (isMultiplayerGame && multiplayerRoomId) {
         const nextTurn = baseChess.turn();
         const isOver = baseChess.isGameOver();
@@ -945,13 +1432,28 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
           isGameOver: isOver,
           winner,
           reason,
+        }).then((ok) => {
+          if (!ok) {
+            setMoves(prevMoves);
+            setCurrentPly(prevPly);
+            setWhiteClockMs(prevWhiteClockMs);
+            setBlackClockMs(prevBlackClockMs);
+            clockHistoryRef.current = clockHistoryRef.current.slice(0, prevPly);
+            if (soundEnabledRef.current) playChessSound('puzzle-fail');
+            setMoveErrorMsg('Move could not be saved. Re-synced with the room — please try again.');
+            window.setTimeout(() => setMoveErrorMsg(null), 3500);
+          }
         });
+      }
+
+      if (isPassAndPlayGame && passAndPlayAutoFlip && !baseChess.isGameOver()) {
+        setOrientation(baseChess.turn());
       }
 
       if (baseChess.isGameOver()) {
         const winner = baseChess.isCheckmate() ? (mv.color === 'w' ? '1-0' : '0-1') : '1/2-1/2';
         const reason = baseChess.isCheckmate() ? 'Checkmate' : baseChess.isStalemate() ? 'Stalemate' : 'Draw';
-        if (isPlayingVsCpu || isMultiplayerGame || opponentType === 'pass_and_play') {
+        if (isPlayingVsCpu || isMultiplayerGame || isPassAndPlayGame) {
           finalizeGame(winner, reason, nextMoves);
         }
       }
@@ -967,11 +1469,13 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       currentPly,
       finalizeGame,
       isMultiplayerGame,
+      isPassAndPlayGame,
       isPlayingVsCpu,
       moves,
+      multiplayerRoom?.status,
       multiplayerRoomId,
       myMultiplayerSide,
-      opponentType,
+      passAndPlayAutoFlip,
       settings.soundEnabled,
       whiteClockMs,
     ]
@@ -1014,16 +1518,30 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentFen, currentPly, gameOverText, isPlayingVsCpu, moves.length, playerSide]);
 
-  // Execute queued premove when turn returns to user
+  // Execute queued premove when turn returns to user (supports both vs Stockfish and Online Human games!)
   useEffect(() => {
-    if (!isPlayingVsCpu || gameOverText || premoves.length === 0) return;
-    if (currentChess.turn() !== playerSide || currentPly !== moves.length) return;
+    const activeOnline = isMultiplayerGame && multiplayerRoom?.status === 'active';
+    if ((!isPlayingVsCpu && !activeOnline) || gameOverText || premoves.length === 0) return;
+    const myColor = isPlayingVsCpu ? playerSide : myMultiplayerSide;
+    if (currentChess.turn() !== myColor || currentPly !== moves.length) return;
     const [first, ...rest] = premoves;
     setPremoves(rest);
     if (!commitMove(first.from, first.to, first.promotion)) {
       setPremoves([]);
     }
-  }, [commitMove, currentChess, currentPly, gameOverText, isPlayingVsCpu, moves.length, playerSide, premoves]);
+  }, [
+    commitMove,
+    currentChess,
+    currentPly,
+    gameOverText,
+    isMultiplayerGame,
+    isPlayingVsCpu,
+    moves.length,
+    multiplayerRoom?.status,
+    myMultiplayerSide,
+    playerSide,
+    premoves,
+  ]);
 
   // Continuous AI reply in Analyze mode when "AI Play" is toggled on
   useEffect(() => {
@@ -1059,9 +1577,14 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
 
   // ---- Multiplayer room and challenge handlers ----
   const enterMultiplayerRoomGame = useCallback(
-    (roomId: string, side: Color, tc: any) => {
-      setMultiplayerRoomId(roomId);
+    (roomId: string, side: Color, tc: RoomTimeControl | any) => {
+      const cleanId = roomId.trim().toUpperCase();
+      finalizedRoomIdRef.current = null;
+      timeoutSentRef.current = null;
+      setMultiplayerRoomId(cleanId);
+      setMultiplayerRoom(null);
       setIsMultiplayerGame(true);
+      setIsPassAndPlayGame(false);
       setOpponentType('human_online');
       setMyMultiplayerSide(side);
       setOrientation(side);
@@ -1077,36 +1600,67 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       const baseSec = (tc?.baseMinutes ?? 5) * 60;
       const incSec = tc?.incrementSeconds ?? 3;
       const roomTc: TimeControlConfig = {
-        id: `room-${roomId}`,
+        id: `room-${cleanId}`,
         label: `${tc?.baseMinutes ?? 5} | ${incSec}`,
         category: 'custom' as const,
         baseSeconds: baseSec,
         incrementSeconds: incSec,
       };
       setActiveTc(roomTc);
+      clockHistoryRef.current = [];
       setWhiteClockMs(baseSec * 1000);
       setBlackClockMs(baseSec * 1000);
       const myName = firebaseUser?.displayName || userProfile.username || 'You';
-      setWhiteLabel(side === 'w' ? myName : 'Opponent');
-      setBlackLabel(side === 'b' ? myName : 'Opponent');
-      setGameTitle(`Online match (${roomId})`);
+      setWhiteLabel(side === 'w' ? myName : 'Waiting…');
+      setBlackLabel(side === 'b' ? myName : 'Waiting…');
+      setGameTitle(`Online match (${cleanId})`);
       turnStartRef.current = Date.now();
       activeSavedGameIdRef.current = null;
+      setRejoinRoomId(cleanId);
+      localStorage.setItem('shatranj_active_room_id', cleanId);
       setActiveTab('play');
       setMoreTool('menu');
+      setAutoAiAnalyze(false);
       setAnalysisWaitForAi(false);
       setMobileSheetOpen(false);
       if (firebaseUser) {
-        void recordUserPresence(firebaseUser, 'in-game', {playerRating, profile: userProfile});
+        void recordUserPresence(firebaseUser, 'in-game', {
+          displayName: userProfile.username || firebaseUser.displayName || 'Player',
+          rating: playerRating.rating,
+          rd: playerRating.rd,
+        });
+        void setActiveRoomIdInCloud(firebaseUser.uid, cleanId);
       }
     },
-    [firebaseUser, playerRating, userProfile]
+    [firebaseUser, playerRating.rating, playerRating.rd, userProfile.username]
   );
+
+  // Keep watching sent challenge status even if user closes the lobby modal!
+  useEffect(() => {
+    if (!pendingChallengeId) return;
+    const unsub = subscribeToChallengeStatus(pendingChallengeId, (ch) => {
+      if (!ch) return;
+      if (ch.status === 'accepted' && ch.roomId) {
+        setPendingChallengeId(null);
+        setPendingChallengeLabel(null);
+        setLobbyModalOpen(false);
+        enterMultiplayerRoomGame(ch.roomId, 'w', ch.timeControl);
+      } else if (ch.status === 'declined' || ch.status === 'cancelled') {
+        setPendingChallengeId(null);
+        setPendingChallengeLabel(null);
+      }
+    });
+    return () => unsub();
+  }, [pendingChallengeId, enterMultiplayerRoomGame]);
 
   const handleAcceptChallenge = async (ch: DirectChallenge) => {
     if (!firebaseUser) return;
     try {
-      const roomId = await acceptDirectChallenge(ch, firebaseUser);
+      const roomId = await acceptDirectChallenge(ch, firebaseUser, {
+        displayName: userProfile.username || firebaseUser.displayName || 'Player',
+        rating: playerRating.rating,
+        rd: playerRating.rd,
+      });
       if (roomId) {
         enterMultiplayerRoomGame(roomId, 'b', ch.timeControl);
       }
@@ -1120,6 +1674,60 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       await declineDirectChallenge(ch.id);
     } catch (e) {
       console.error(e);
+    }
+  };
+
+  const handleRejoinActiveRoom = async () => {
+    if (!rejoinRoomId || !firebaseUser) {
+      setLoginModalOpen(true);
+      return;
+    }
+    try {
+      const res = await joinMultiplayerRoom(rejoinRoomId, firebaseUser, {
+        displayName: userProfile.username || firebaseUser.displayName || 'Player',
+        rating: playerRating.rating,
+        rd: playerRating.rd,
+      });
+      if (res) {
+        enterMultiplayerRoomGame(rejoinRoomId, res.side, res.timeControl);
+      } else {
+        setRejoinRoomId(null);
+        localStorage.removeItem('shatranj_active_room_id');
+        void setActiveRoomIdInCloud(firebaseUser.uid, '');
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleRematchRoom = async () => {
+    if (!multiplayerRoom || !firebaseUser) return;
+    if (multiplayerRoom.rematchRoomId) {
+      const joined = await joinMultiplayerRoom(multiplayerRoom.rematchRoomId, firebaseUser, {
+        displayName: userProfile.username || firebaseUser.displayName || 'Player',
+        rating: playerRating.rating,
+        rd: playerRating.rd,
+      });
+      if (joined) {
+        enterMultiplayerRoomGame(multiplayerRoom.rematchRoomId, joined.side, joined.timeControl);
+      }
+      return;
+    }
+    setRematchBusy(true);
+    try {
+      const nextSide: 'w' | 'b' = myMultiplayerSide === 'w' ? 'b' : 'w';
+      const {roomId} = await createMultiplayerRoom({
+        creator: firebaseUser,
+        creatorDisplayName: userProfile.username || firebaseUser.displayName || 'Player',
+        creatorRating: playerRating.rating,
+        creatorRd: playerRating.rd,
+        timeControl: multiplayerRoom.timeControl,
+        creatorSide: nextSide,
+      });
+      await setRoomRematchId(multiplayerRoom.roomId, roomId);
+      enterMultiplayerRoomGame(roomId, nextSide, multiplayerRoom.timeControl);
+    } finally {
+      setRematchBusy(false);
     }
   };
 
@@ -1141,7 +1749,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       setInitialFen(targetFen);
       setMoves([]);
       setCurrentPly(0);
-      setOrientation(resolvedSide);
+      setOrientation(opponentType === 'pass_and_play' ? 'w' : resolvedSide);
       setPlayerSide(resolvedSide);
       setIsMultiplayerGame(false);
       setMultiplayerRoomId(null);
@@ -1151,6 +1759,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       setHintUci(null);
       setReviewSummary(null);
       setActiveTc(chosenTc);
+      clockHistoryRef.current = [];
       setWhiteClockMs(chosenTc.baseSeconds * 1000);
       setBlackClockMs(chosenTc.baseSeconds * 1000);
       setGameRated(opts?.rated ?? true);
@@ -1158,11 +1767,13 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       const me = firebaseUser?.displayName || userProfile.username || 'You';
       if (opponentType === 'pass_and_play') {
         setIsPlayingVsCpu(false);
+        setIsPassAndPlayGame(true);
         setGameTitle(opts?.title ?? 'Pass & Play');
         setWhiteLabel('Player 1 (White)');
         setBlackLabel('Player 2 (Black)');
       } else {
         // Stockfish engine
+        setIsPassAndPlayGame(false);
         setIsPlayingVsCpu(true);
         setGameTitle(opts?.title ?? `vs Stockfish ${targetElo}`);
         setWhiteLabel(resolvedSide === 'w' ? me : `Stockfish ${targetElo}`);
@@ -1258,6 +1869,17 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       setReviewSummary(
         built.some((m) => m.classification) ? computeGameSummary(built) : null
       );
+      // Hydrate from IndexedDB review cache instantly if saved game didn't embed analyzedMoves
+      if (!built.some((m) => m.classification) && game.pgn) {
+        const cacheKey = buildReviewCacheKey(game.pgn, startFen);
+        const targetId = game.id;
+        void loadCachedReview(cacheKey).then((cached) => {
+          if (!cached || activeSavedGameIdRef.current !== targetId) return;
+          if (cached.analyzedMoves.length !== built.length) return;
+          setMoves(cached.analyzedMoves);
+          setReviewSummary(cached.summary);
+        });
+      }
       setMyProfileOpen(false);
       setSelectedProfilePlayer(null);
       setActiveTab('analyze');
@@ -1300,17 +1922,37 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
   };
 
   const handleRequestHint = async () => {
+    // Fair-play rule: strictly disable engine hints during human-vs-human online matches
+    if (isMultiplayerGame) return;
     const uci = await sharedEngine.getBestMove(currentFen, {...settings, limitByElo: false, engineSkill: 20});
     if (uci) setHintUci(uci);
   };
 
   const handleUndo = () => {
-    if (moves.length === 0) return;
+    if (isMultiplayerGame || moves.length === 0) return;
     const step = isPlayingVsCpu && moves.length >= 2 && currentChess.turn() === playerSide ? 2 : 1;
     const nextPly = Math.max(0, currentPly - step);
+    const snap = clockHistoryRef.current[nextPly];
+    if (snap && isActiveMatch && activeTc.baseSeconds > 0) {
+      setWhiteClockMs(snap.w);
+      setBlackClockMs(snap.b);
+      lastClockTickRef.current = performance.now();
+    }
+    clockHistoryRef.current = clockHistoryRef.current.slice(0, nextPly);
     setMoves((prev) => prev.slice(0, nextPly));
     setCurrentPly(nextPly);
     setHintUci(null);
+    if (isPassAndPlayGame && passAndPlayAutoFlip) {
+      const g = new Chess(initialFen === START_FEN ? undefined : initialFen);
+      for (const m of moves.slice(0, nextPly)) {
+        try {
+          g.move(m.san);
+        } catch {
+          break;
+        }
+      }
+      setOrientation(g.turn());
+    }
   };
 
   const handleRunReview = async () => {
@@ -1385,6 +2027,21 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       if (!cancelReviewRef.current) {
         const sum = computeGameSummary(updated);
         setReviewSummary(sum);
+        // Save completed review into IndexedDB so reloading this game is instant
+        try {
+          const gForKey = new Chess(initialFen === START_FEN ? undefined : initialFen);
+          for (const mv of updated) {
+            try {
+              gForKey.move(mv.san);
+            } catch {
+              break;
+            }
+          }
+          const cacheKey = buildReviewCacheKey(gForKey.pgn(), initialFen);
+          void saveCachedReview(cacheKey, updated, sum, depth);
+        } catch {
+          // ignore cache write failure
+        }
         if (activeSavedGameIdRef.current) {
           setSavedGames((prev) =>
             prev.map((g) =>
@@ -1392,13 +2049,78 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
             )
           );
         }
+        // Extract personal blunders & mistakes for the Blunder Trainer
+        const newMistakes: PuzzleItem[] = [];
+        for (const m of updated) {
+          if (
+            (m.classification === 'blunder' || m.classification === 'mistake') &&
+            m.bestMoveUci &&
+            m.bestMoveUci.slice(0, 4) !== m.uci.slice(0, 4)
+          ) {
+            const pv = m.bestLinePvUci && m.bestLinePvUci.length > 0 ? m.bestLinePvUci.slice(0, 3) : [m.bestMoveUci];
+            const moveNo = Math.ceil(m.ply / 2);
+            newMistakes.push({
+              id: `mistake-${m.ply}-${m.uci}-${m.fenBefore.slice(0, 12)}`,
+              title: `Move ${moveNo}: Find ${m.bestMoveSan ?? m.bestMoveUci}`,
+              fen: m.fenBefore,
+              solutionUci: pv,
+              themes: ['mistake', m.classification],
+              rating: settings.engineElo || 1200,
+              explanation: `In your game you played ${m.san} (${m.classification}). Stronger was ${m.bestMoveSan ?? m.bestMoveUci}.`,
+              source: 'curated',
+            });
+          }
+        }
+        if (newMistakes.length > 0) {
+          setBlunderPuzzles((prev) => {
+            const seen = new Set(prev.map((p) => p.fen));
+            const merged = [...newMistakes.filter((p) => !seen.has(p.fen)), ...prev];
+            return merged.slice(0, 60);
+          });
+        }
       }
     } finally {
       setReviewing(false);
     }
   };
 
-  // ---- Puzzle handlers ----
+  // ---- Puzzle handlers (with Glicko-2 Adaptive Rating!) ----
+  const applyPuzzleRatingUpdate = (puzzle: PuzzleItem, outcome: 1 | 0) => {
+    if (puzzleMode !== 'tactics') return;
+    if (puzzleScoredIdsRef.current.has(puzzle.id)) return;
+    puzzleScoredIdsRef.current.add(puzzle.id);
+    setPuzzleStats((s) => {
+      const curRating = s.rating ?? 1200;
+      const curRd = s.rd ?? 350;
+      const curVol = s.volatility ?? 0.06;
+      const updated = updateGlicko2(
+        {
+          rating: curRating,
+          rd: curRd,
+          volatility: curVol,
+          gamesPlayed: s.attempts ?? 0,
+          wins: 0,
+          losses: 0,
+          draws: 0,
+          peakRating: curRating,
+          history: [],
+        },
+        puzzle.rating || 1200,
+        outcome,
+        80
+      );
+      return {
+        ...s,
+        rating: updated.rating,
+        rd: updated.rd,
+        volatility: updated.volatility,
+        lastDelta: updated.rating - curRating,
+        attempts: (s.attempts ?? 0) + 1,
+        streak: outcome === 0 ? 0 : s.streak,
+      };
+    });
+  };
+
   const handlePuzzleMove = (from: Square, to: Square, promotion?: PieceSymbol): boolean => {
     if (puzzleStatus !== 'playing') return false;
     const expected = activePuzzle.solutionUci[puzzleStep];
@@ -1415,7 +2137,11 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     if (played.slice(0, 4) !== expected.slice(0, 4)) {
       setPuzzleStatus('wrong');
       if (settings.soundEnabled) playChessSound('puzzle-fail');
+      applyPuzzleRatingUpdate(activePuzzle, 0);
       setPuzzleStats((s) => ({...s, streak: 0}));
+      if (puzzleMode === 'woodpecker' && woodpeckerState) {
+        setWoodpeckerState((prev) => (prev ? {...prev, wrongCount: prev.wrongCount + 1} : prev));
+      }
       return false;
     }
     setPuzzleFen(g.fen());
@@ -1425,6 +2151,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     if (nextStep >= activePuzzle.solutionUci.length) {
       setPuzzleStatus('solved');
       if (settings.soundEnabled) playChessSound('puzzle-ok');
+      applyPuzzleRatingUpdate(activePuzzle, 1);
       setPuzzleStats((s) => ({
         ...s,
         solvedCount: s.solvedIds.includes(activePuzzle.id) ? s.solvedCount : s.solvedCount + 1,
@@ -1434,6 +2161,27 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
         streak: s.streak + 1,
         bestStreak: Math.max(s.bestStreak, s.streak + 1),
       }));
+      if (puzzleMode === 'woodpecker' && woodpeckerState) {
+        setWoodpeckerState((prev) => {
+          if (!prev) return prev;
+          const nextSolved = prev.solvedCount + 1;
+          const nextIdx = prev.currentIndex;
+          const isLast = nextIdx + 1 >= prev.puzzleIds.length;
+          if (!isLast) return {...prev, solvedCount: nextSolved};
+          const elapsed = Math.max(1000, Date.now() - prev.cycleStartedAt);
+          const totalAttempts = Math.max(1, nextSolved + prev.wrongCount);
+          const accuracy = Math.round((nextSolved / totalAttempts) * 100);
+          return {
+            ...prev,
+            solvedCount: nextSolved,
+            bestCycleMs: prev.bestCycleMs == null ? elapsed : Math.min(prev.bestCycleMs, elapsed),
+            history: [
+              {cycle: prev.cycle, elapsedMs: elapsed, accuracy, completedAt: new Date().toISOString()},
+              ...prev.history,
+            ].slice(0, 12),
+          };
+        });
+      }
     } else {
       setPuzzleStep(nextStep);
       const replyUci = activePuzzle.solutionUci[nextStep];
@@ -1553,7 +2301,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     setImportText('');
   };
 
-  const handleExportCurrentPgn = () => {
+  const buildCurrentPgn = () => {
     const g = new Chess(initialFen === START_FEN ? undefined : initialFen);
     for (const m of moves) {
       try {
@@ -1562,13 +2310,72 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
         break;
       }
     }
-    const blob = new Blob([g.pgn()], {type: 'text/plain;charset=utf-8'});
+    return g.pgn();
+  };
+
+  const handleExportCurrentPgn = () => {
+    const blob = new Blob([buildCurrentPgn()], {type: 'text/plain;charset=utf-8'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `shatranj-${new Date().toISOString().slice(0, 10)}.pgn`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleCopyCurrentPgn = () => {
+    const pgn = buildCurrentPgn();
+    if (!pgn) return;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(pgn).then(() => {
+        setCopiedPgn(true);
+        window.setTimeout(() => setCopiedPgn(false), 2000);
+      });
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = pgn;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        setCopiedPgn(true);
+        window.setTimeout(() => setCopiedPgn(false), 2000);
+      } finally {
+        document.body.removeChild(ta);
+      }
+    }
+  };
+
+  const handleManualSyncNow = async () => {
+    if (!cloudUserId || !isOnline || syncingCloud) return;
+    setSyncingCloud(true);
+    try {
+      await saveUserDataToCloud(cloudUserId, {
+        email: firebaseUser?.email || undefined,
+        profile: userProfile,
+        settings,
+        playerRating,
+        puzzleStats,
+        blindfoldStats: loadBlindfoldStats(),
+        followedPlayers,
+      });
+      const unsynced = savedGames.filter((g) => {
+        if (!g?.id || !g?.pgn || g.result === '*') return false;
+        return !syncedGameIdsRef.current.has(toSafeGameDocId(g.id));
+      });
+      for (const g of unsynced.slice(0, 100)) {
+        syncedGameIdsRef.current.add(toSafeGameDocId(g.id));
+        await saveGameToCloud(cloudUserId, g);
+      }
+      hasFetchedCloudForUidRef.current = null;
+      const nowStr = new Date().toISOString();
+      setLastSyncAt(nowStr);
+      saveLastSyncTime(nowStr);
+    } finally {
+      setSyncingCloud(false);
+    }
   };
 
   const handleSyncData = async () => {
@@ -1593,7 +2400,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       if (tab === 'analyze' || tab === 'practice' || tab === 'puzzles') {
         setMobileSheetOpen(true);
       } else if (tab === 'play') {
-        setMobileSheetOpen(!isPlayingVsCpu || Boolean(gameOverText));
+        setMobileSheetOpen(!isActiveMatch || Boolean(gameOverText));
       } else {
         setMobileSheetOpen(false);
       }
@@ -1619,7 +2426,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
 
   const topContextLabel =
     activeTab === 'play'
-      ? isPlayingVsCpu
+      ? isActiveMatch
         ? gameTitle
         : 'Play vs Stockfish'
       : activeTab === 'analyze'
@@ -1721,17 +2528,12 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
           <button
             type="button"
             onClick={() => setLobbyModalOpen(true)}
-            aria-label="Active Online Humans"
-            title="Active Online Players & Rooms"
+            aria-label="Play a Friend Online"
+            title="Create Room, Join Code, or Challenge a Friend"
             className="min-h-[34px] px-2.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold v3-surface-subtle hover:opacity-90 transition-opacity"
           >
-            <Users className="w-3.5 h-3.5 text-emerald-500" />
-            <span className="hidden sm:inline">Online Humans</span>
-            {activeHumans.length > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-500 text-white leading-tight tabular-nums">
-                {activeHumans.length}
-              </span>
-            )}
+            <Users className="w-3.5 h-3.5" style={{color: 'var(--v3-primary)'}} />
+            <span className="hidden sm:inline">Play Friend</span>
           </button>
 
           <button
@@ -1776,28 +2578,59 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
         </div>
       </header>
 
-      {/* Floating Incoming Challenge Banner */}
+      {/* Compact Rejoin Active Room Pill */}
+      {rejoinRoomId && !isMultiplayerGame && (
+        <div className="fixed bottom-20 right-3 sm:right-5 z-[55]">
+          <button
+            type="button"
+            onClick={() => void handleRejoinActiveRoom()}
+            className="min-h-[38px] px-3.5 rounded-full v3-primary-btn text-xs font-semibold shadow-xl inline-flex items-center gap-2"
+          >
+            <Swords className="w-3.5 h-3.5" />
+            <span>Rejoin Room {rejoinRoomId}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Move error toast (failed/rolled-back multiplayer move) */}
+      {moveErrorMsg && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[65] max-w-sm w-[calc(100%-2rem)]">
+          <div className="px-4 py-2.5 rounded-2xl bg-rose-600 text-white text-xs font-semibold shadow-2xl text-center">
+            {moveErrorMsg}
+          </div>
+        </div>
+      )}
+
+      {/* Compact Floating Incoming Challenge Toast (no layout shift, no pulsing) */}
       {incomingChallenges.length > 0 && (
-        <div className="w-full max-w-4xl mx-auto px-3 sm:px-6 pt-2">
-          <div className="p-3 rounded-2xl bg-emerald-600 text-white shadow-xl flex items-center justify-between gap-3 border border-emerald-400/30 animate-pulse">
+        <div className="fixed top-[calc(4rem+env(safe-area-inset-top))] right-3 sm:right-5 z-[60] w-[calc(100%-1.5rem)] max-w-sm">
+          <div
+            className="p-3 rounded-2xl shadow-2xl flex items-center justify-between gap-2.5 border"
+            style={{
+              backgroundColor: 'var(--v3-primary)',
+              color: 'var(--v3-primary-ink)',
+              borderColor: 'var(--v3-primary-border)',
+            }}
+          >
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
                 <Swords className="w-4 h-4" />
               </div>
               <div className="min-w-0 text-xs">
                 <span className="font-bold truncate block">
-                  Match challenge from {incomingChallenges[0].fromName} ({incomingChallenges[0].fromRating || 1200})
+                  {incomingChallenges[0].fromName} ({incomingChallenges[0].fromRating || 1200})
+                  {incomingChallenges.length > 1 ? ` +${incomingChallenges.length - 1}` : ''}
                 </span>
                 <span className="text-[11px] opacity-90 block">
-                  Time control: {incomingChallenges[0].timeControl?.label || '5 | 3'}
+                  Challenge · {incomingChallenges[0].timeControl?.label || '5 | 3'}
                 </span>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => handleAcceptChallenge(incomingChallenges[0])}
-                className="min-h-[32px] px-3 rounded-xl bg-white text-emerald-800 font-bold text-xs inline-flex items-center gap-1 hover:bg-slate-100 shadow"
+                className="min-h-[30px] px-2.5 rounded-xl bg-white text-emerald-800 font-bold text-xs inline-flex items-center gap-1 hover:bg-slate-100 shadow"
               >
                 <Check className="w-3.5 h-3.5" />
                 <span>Accept</span>
@@ -1805,10 +2638,10 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
               <button
                 type="button"
                 onClick={() => handleDeclineChallenge(incomingChallenges[0])}
-                className="min-h-[32px] px-2.5 rounded-xl bg-black/20 text-white font-semibold text-xs inline-flex items-center gap-1 hover:bg-black/30"
+                aria-label="Decline challenge"
+                className="min-h-[30px] px-2 rounded-xl bg-black/20 text-white font-semibold text-xs inline-flex items-center justify-center hover:bg-black/30"
               >
                 <X className="w-3.5 h-3.5" />
-                <span>Decline</span>
               </button>
             </div>
           </div>
@@ -1820,10 +2653,10 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
         className={`flex-1 min-h-0 w-full max-w-[1280px] mx-auto ${
           showBoardLayout
             ? theme.dockPosition === 'left'
-              ? 'px-2.5 sm:px-5 md:pl-[100px] md:pr-6 pt-2 sm:pt-3 pb-[calc(78px+env(safe-area-inset-bottom))] md:pb-4 flex items-center justify-center overflow-hidden'
+              ? 'px-2 sm:px-5 md:pl-[100px] md:pr-6 pt-2 sm:pt-3 pb-[calc(76px+env(safe-area-inset-bottom))] md:pb-4 flex flex-col lg:flex-row items-center justify-start lg:justify-center overflow-hidden'
               : theme.dockPosition === 'right'
-              ? 'px-2.5 sm:px-5 md:pr-[100px] md:pl-6 pt-2 sm:pt-3 pb-[calc(78px+env(safe-area-inset-bottom))] md:pb-4 flex items-center justify-center overflow-hidden'
-              : 'px-2.5 sm:px-5 pt-2 sm:pt-3 pb-[calc(78px+env(safe-area-inset-bottom))] lg:pb-[calc(84px+env(safe-area-inset-bottom))] flex items-center justify-center overflow-hidden'
+              ? 'px-2 sm:px-5 md:pr-[100px] md:pl-6 pt-2 sm:pt-3 pb-[calc(76px+env(safe-area-inset-bottom))] md:pb-4 flex flex-col lg:flex-row items-center justify-start lg:justify-center overflow-hidden'
+              : 'px-2 sm:px-5 pt-2 sm:pt-3 pb-[calc(76px+env(safe-area-inset-bottom))] lg:pb-[calc(82px+env(safe-area-inset-bottom))] flex flex-col lg:flex-row items-center justify-start lg:justify-center overflow-hidden'
             : theme.dockPosition === 'left'
             ? 'overflow-y-auto thin-scroll px-3 sm:px-5 md:pl-[100px] md:pr-6 pt-4 pb-24 md:pb-8'
             : theme.dockPosition === 'right'
@@ -1839,24 +2672,19 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                 settings={settings}
                 engineElo={settings.engineElo}
                 playerName={userProfile.username || 'You'}
+                onStatsChange={handleBlindfoldStatsChange}
               />
             </Suspense>
           </div>
         )}
 
         {activeTab === 'more' && moreTool === 'clock' && (
-          <div className="v3-surface rounded-3xl p-4 sm:p-5 max-w-3xl mx-auto space-y-3">
-            <button
-              type="button"
-              onClick={() => setMoreTool('menu')}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold hover:opacity-80"
-              style={{color: 'var(--v3-primary)'}}
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back to More</span>
-            </button>
+          <div className="v3-surface rounded-3xl p-4 sm:p-6 max-w-3xl mx-auto">
             <Suspense fallback={<PanelSuspenseFallback />}>
-              <ChessClockView soundEnabled={settings.soundEnabled} />
+              <ChessClockView
+                soundEnabled={settings.soundEnabled}
+                onBack={() => setMoreTool('menu')}
+              />
             </Suspense>
           </div>
         )}
@@ -2044,7 +2872,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
           const safeLineIdx = selectedLineIdx < engineLines.length ? selectedLineIdx : 0;
           const panelTitle =
             activeTab === 'play'
-              ? !isPlayingVsCpu || gameOverText
+              ? !isActiveMatch || gameOverText
                 ? 'New game'
                 : 'Moves'
               : activeTab === 'analyze'
@@ -2057,8 +2885,51 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
             <>
               {activeTab === 'play' && (
                 <>
-                  {!isPlayingVsCpu || gameOverText ? (
+                  {!isActiveMatch || gameOverText ? (
                     <div className="space-y-4">
+                      {gameOverText && moves.length > 0 && (
+                        <div className="p-3 rounded-2xl v3-surface-subtle space-y-2 border" style={{borderColor: 'var(--v3-border-subtle)'}}>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold" style={{color: 'var(--v3-primary)'}}>
+                              {gameOverText}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={handleCopyCurrentPgn}
+                                className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 v3-card v3-hover"
+                              >
+                                {copiedPgn ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                                <span>{copiedPgn ? 'Copied!' : 'Copy PGN'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveTab('analyze');
+                                  setAnalyzeSub('review');
+                                }}
+                                className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 v3-primary-btn"
+                              >
+                                <Sparkles className="w-3 h-3" />
+                                <span>Review</span>
+                              </button>
+                            </div>
+                          </div>
+                          {multiplayerRoom && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRematchRoom()}
+                              disabled={rematchBusy}
+                              className="w-full min-h-[34px] rounded-xl v3-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>
+                                {multiplayerRoom.rematchRoomId ? 'Join Rematch' : 'Offer Rematch (swap colors)'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                       <div className="flex items-center justify-between">
                         <h2 className="font-display text-base font-bold">New game</h2>
                         <span className="font-mono text-xs tabular-nums" style={{color: 'var(--v3-muted)'}}>
@@ -2119,31 +2990,63 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                         {customTcActive ? (
                           <div className="p-3 rounded-2xl v3-surface-subtle space-y-2.5">
                             <div className="flex items-center justify-between text-xs">
-                              <span style={{color: 'var(--v3-muted)'}}>Base time: {customBaseMinutes} min</span>
-                              <span className="font-mono font-bold tabular-nums">{customBaseMinutes}m + {customIncrementSeconds}s</span>
+                              <span style={{color: 'var(--v3-muted)'}}>
+                                Base time: {effectiveSetupTc.baseSeconds / 60} min
+                              </span>
+                              <span className="font-mono font-bold tabular-nums">
+                                {effectiveSetupTc.baseSeconds / 60}m + {effectiveSetupTc.incrementSeconds}s
+                              </span>
                             </div>
-                            <input
-                              type="range"
-                              min={1}
-                              max={60}
-                              value={customBaseMinutes}
-                              onChange={(e) => setCustomBaseMinutes(Number(e.target.value))}
-                              className="w-full"
-                              style={{accentColor: 'var(--v3-primary)'}}
-                            />
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="range"
+                                min={0}
+                                max={90}
+                                value={customBaseMinutes}
+                                onChange={(e) => setCustomBaseMinutes(Number(e.target.value))}
+                                className="flex-1"
+                                style={{accentColor: 'var(--v3-primary)'}}
+                              />
+                              <input
+                                type="number"
+                                min={0}
+                                max={180}
+                                value={customBaseMinutes}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  setCustomBaseMinutes(v === '' ? 0 : Math.max(0, Math.min(180, Math.floor(Number(v)) || 0)));
+                                }}
+                                aria-label="Custom base minutes"
+                                className="w-14 px-2 py-1 rounded-lg text-xs font-mono text-center bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700"
+                              />
+                            </div>
                             <div className="flex items-center justify-between text-xs">
                               <span style={{color: 'var(--v3-muted)'}}>Increment: +{customIncrementSeconds} sec</span>
-                              <span className="text-[10px] opacity-70">0–60s per move</span>
+                              <span className="text-[10px] opacity-70">0–120s per move</span>
                             </div>
-                            <input
-                              type="range"
-                              min={0}
-                              max={60}
-                              value={customIncrementSeconds}
-                              onChange={(e) => setCustomIncrementSeconds(Number(e.target.value))}
-                              className="w-full"
-                              style={{accentColor: 'var(--v3-primary)'}}
-                            />
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="range"
+                                min={0}
+                                max={60}
+                                value={customIncrementSeconds}
+                                onChange={(e) => setCustomIncrementSeconds(Number(e.target.value))}
+                                className="flex-1"
+                                style={{accentColor: 'var(--v3-primary)'}}
+                              />
+                              <input
+                                type="number"
+                                min={0}
+                                max={120}
+                                value={customIncrementSeconds}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  setCustomIncrementSeconds(v === '' ? 0 : Math.max(0, Math.min(120, Math.floor(Number(v)) || 0)));
+                                }}
+                                aria-label="Custom increment seconds"
+                                className="w-14 px-2 py-1 rounded-lg text-xs font-mono text-center bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700"
+                              />
+                            </div>
                           </div>
                         ) : (
                           <div className="grid grid-cols-3 gap-1.5">
@@ -2191,6 +3094,18 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                         </div>
                       )}
 
+                      {opponentType === 'pass_and_play' && (
+                        <label className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl v3-surface-subtle text-xs cursor-pointer">
+                          <span className="font-medium">Auto-flip board after each move</span>
+                          <input
+                            type="checkbox"
+                            checked={passAndPlayAutoFlip}
+                            onChange={(e) => setPassAndPlayAutoFlip(e.target.checked)}
+                            className="w-4 h-4 v3-range"
+                          />
+                        </label>
+                      )}
+
                       {opponentType !== 'pass_and_play' && (
                         <div>
                           <div className="text-xs font-medium mb-2" style={{color: 'var(--v3-muted)'}}>
@@ -2224,10 +3139,10 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                           <button
                             type="button"
                             onClick={() => setLobbyModalOpen(true)}
-                            className="w-full min-h-[46px] rounded-2xl text-sm font-semibold inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-colors"
+                            className="w-full min-h-[46px] rounded-2xl text-sm font-semibold inline-flex items-center justify-center gap-2 v3-primary-btn shadow-md"
                           >
                             <Users className="w-4 h-4" />
-                            <span>Open Online Lobby ({activeHumans.length} active)</span>
+                            <span>Open Online Lobby</span>
                           </button>
                         ) : (
                           <button
@@ -2252,31 +3167,119 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <div className="text-sm font-bold">{gameTitle}</div>
-                          <div className="text-[11px]" style={{color: 'var(--v3-muted)'}}>
-                            {isMultiplayerGame
-                              ? `Online match · Room ${multiplayerRoomId}`
-                              : opponentType === 'pass_and_play'
-                              ? 'Pass & Play (Local 2-Player)'
-                              : currentOpening?.name || 'Playing vs Stockfish'}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold truncate">{gameTitle}</div>
+                          <div className="text-[11px] flex items-center gap-1.5" style={{color: 'var(--v3-muted)'}}>
+                            {isMultiplayerGame ? (
+                              <>
+                                <Shield className="w-3 h-3 text-emerald-500 shrink-0" />
+                                <span className="truncate">
+                                  {multiplayerRoom?.status === 'waiting'
+                                    ? `Waiting for opponent · ${multiplayerRoomId}`
+                                    : `Fair play · Room ${multiplayerRoomId}`}
+                                </span>
+                              </>
+                            ) : opponentType === 'pass_and_play' ? (
+                              'Pass & Play (Local 2-Player)'
+                            ) : (
+                              currentOpening?.name || 'Playing vs Stockfish'
+                            )}
                           </div>
                         </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isMultiplayerGame && multiplayerRoomId && multiplayerRoom?.status === 'active' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (multiplayerRoom.drawOfferBy === myMultiplayerSide) {
+                                  void offerDrawInRoom(multiplayerRoomId, '');
+                                } else {
+                                  void offerDrawInRoom(multiplayerRoomId, myMultiplayerSide);
+                                }
+                              }}
+                              className="min-h-[34px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1 v3-surface-subtle"
+                              title="Offer or cancel draw"
+                            >
+                              <Handshake className="w-3.5 h-3.5" />
+                              <span>{multiplayerRoom.drawOfferBy === myMultiplayerSide ? 'Cancel' : 'Draw'}</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isMultiplayerGame && multiplayerRoomId) {
+                                if (multiplayerRoom?.status === 'waiting' || moves.length === 0) {
+                                  void abortMultiplayerRoom(multiplayerRoomId);
+                                  setGameOverText('Game aborted');
+                                  setIsMultiplayerGame(false);
+                                  setRejoinRoomId(null);
+                                  localStorage.removeItem('shatranj_active_room_id');
+                                } else {
+                                  void resignMultiplayerRoom(multiplayerRoomId, myMultiplayerSide);
+                                }
+                              } else {
+                                finalizeGame(
+                                  (isPassAndPlayGame ? currentChess.turn() : playerSide) === 'w' ? '0-1' : '1-0',
+                                  'Resigned'
+                                );
+                              }
+                            }}
+                            className="min-h-[34px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 v3-surface-subtle text-rose-500"
+                          >
+                            <Flag className="w-3.5 h-3.5" />
+                            <span>
+                              {isMultiplayerGame && (multiplayerRoom?.status === 'waiting' || moves.length === 0)
+                                ? 'Abort'
+                                : 'Resign'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Incoming draw offer prompt */}
+                      {isMultiplayerGame &&
+                        multiplayerRoomId &&
+                        multiplayerRoom?.status === 'active' &&
+                        multiplayerRoom.drawOfferBy &&
+                        multiplayerRoom.drawOfferBy !== myMultiplayerSide && (
+                          <div className="p-2.5 rounded-xl bg-amber-500/12 border border-amber-500/30 flex items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold">Opponent offered a draw</span>
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void acceptDrawInRoom(multiplayerRoomId)}
+                                className="px-2.5 py-1 rounded-lg v3-primary-btn font-semibold"
+                              >
+                                Accept
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void offerDrawInRoom(multiplayerRoomId, '')}
+                                className="px-2.5 py-1 rounded-lg v3-surface-subtle font-semibold"
+                              >
+                                Decline
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                      {/* Rematch button after multiplayer completion */}
+                      {gameOverText && multiplayerRoom && (
                         <button
                           type="button"
-                          onClick={() => {
-                            if (isMultiplayerGame && multiplayerRoomId) {
-                              void resignMultiplayerRoom(multiplayerRoomId, myMultiplayerSide, 'Resigned');
-                            }
-                            finalizeGame(playerSide === 'w' ? '0-1' : '1-0', 'Resigned');
-                          }}
-                          className="min-h-[34px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 v3-surface-subtle text-rose-500"
+                          onClick={() => void handleRematchRoom()}
+                          disabled={rematchBusy}
+                          className="w-full min-h-[38px] rounded-xl v3-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
                         >
-                          <Flag className="w-3.5 h-3.5" />
-                          <span>Resign</span>
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>
+                            {multiplayerRoom.rematchRoomId ? 'Join Rematch' : 'Offer Rematch (swap colors)'}
+                          </span>
                         </button>
-                      </div>
+                      )}
 
                       <div className="divide-y max-h-[300px] overflow-y-auto thin-scroll" style={{borderColor: 'var(--v3-border-subtle)'}}>
                         {moveRows.map((r) => (
@@ -2329,9 +3332,9 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                     </div>
                   )}
 
-                  {/* Sub-tabs (AI Play & Best Line controls live directly on the board bar) */}
-                  <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl v3-surface-subtle">
-                    {(['lines', 'moves', 'review'] as const).map((t) => (
+                  {/* Sub-tabs (AI & Best Line controls live directly on the board bar) */}
+                  <div className={`grid ${isMultiplayerGame ? 'grid-cols-3' : 'grid-cols-4'} gap-1 p-1 rounded-2xl v3-surface-subtle`}>
+                    {(isMultiplayerGame ? (['lines', 'moves', 'review'] as const) : (['lines', 'moves', 'review', 'coach'] as const)).map((t) => (
                       <button
                         key={t}
                         type="button"
@@ -2532,9 +3535,60 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                               );
                             })}
                           </div>
+                          {blunderPuzzles.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPuzzleMode('mistakes');
+                                setPuzzleIndex(0);
+                                setActiveTab('puzzles');
+                              }}
+                              className="w-full min-h-[38px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 transition-colors"
+                            >
+                              <Puzzle className="w-3.5 h-3.5" />
+                              <span>Practice {blunderPuzzles.length} mistake{blunderPuzzles.length === 1 ? '' : 's'}</span>
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
+                  )}
+
+                  {analyzeSub === 'coach' && !isMultiplayerGame && (
+                    <AiCoachPanel
+                      context={{
+                        fen: currentFen,
+                        pgn: buildCurrentPgn(),
+                        turn: currentChess.turn(),
+                        openingName: currentOpening?.name,
+                        lastMove:
+                          currentPly > 0 && moves[currentPly - 1]
+                            ? {
+                                ply: moves[currentPly - 1].ply,
+                                san: moves[currentPly - 1].san,
+                                uci: moves[currentPly - 1].uci,
+                                classification: moves[currentPly - 1].classification,
+                                evalBefore: moves[currentPly - 1].evalBefore
+                                  ? formatEval(moves[currentPly - 1].evalBefore)
+                                  : undefined,
+                                evalAfter: moves[currentPly - 1].evalAfter
+                                  ? formatEval(moves[currentPly - 1].evalAfter)
+                                  : undefined,
+                                bestMoveSan: moves[currentPly - 1].bestMoveSan,
+                                bestLinePvSan: moves[currentPly - 1].bestLinePvSan,
+                              }
+                            : undefined,
+                        engineLines: engineLines.slice(0, 3).map((l) => ({
+                          multipv: l.multipv,
+                          scoreText: formatEval(l.score),
+                          pvSan: l.pvSan,
+                        })),
+                        playerRating: playerRating.rating,
+                      }}
+                      savedGames={savedGames}
+                      blunderPuzzles={blunderPuzzles}
+                      isOnline={isOnline}
+                    />
                   )}
                 </div>
               )}
@@ -2582,6 +3636,17 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                     setActiveTab('more');
                     setMoreTool('editor');
                   }}
+                  savedGames={savedGames}
+                  onStartEndgameConversionDrill={(eg) => {
+                    setSelectedEndgame(eg);
+                    startNewGame({
+                      fen: eg.fen,
+                      side: eg.playerSide,
+                      elo: eg.recommendedElo,
+                      rated: false,
+                      title: `Conversion: ${eg.name}`,
+                    });
+                  }}
                 />
               )}
 
@@ -2593,7 +3658,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                   stats={puzzleStats}
                   loadingDaily={loadingDailyPuzzle}
                   isOnline={isOnline}
-                  totalPuzzleCount={allPuzzles.length}
+                  totalPuzzleCount={activePuzzlePool.length}
                   cachedOnlineCount={cachedPuzzles.length}
                   hintLevel={puzzleHintLevel}
                   hintText={
@@ -2608,9 +3673,66 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                   currentStepNumber={Math.floor(puzzleStep / 2) + 1}
                   totalSteps={Math.ceil(activePuzzle.solutionUci.length / 2)}
                   turnColor={initialPuzzleState.turnColor}
+                  puzzleMode={puzzleMode}
+                  onPuzzleModeChange={(mode) => {
+                    setPuzzleMode(mode);
+                    setPuzzleIndex(0);
+                  }}
+                  mistakeCount={blunderPuzzles.length}
+                  themeFilter={puzzleThemeFilter}
+                  onThemeFilterChange={(t) => {
+                    setPuzzleThemeFilter(t);
+                    setPuzzleIndex(0);
+                  }}
+                  woodpeckerState={woodpeckerState}
+                  woodpeckerElapsedMs={woodpeckerElapsedMs}
+                  onStartWoodpecker={(setSize) => {
+                    const pick = allPuzzles.slice(0, Math.min(setSize, allPuzzles.length)).map((p) => p.id);
+                    setWoodpeckerState({
+                      cycle: 1,
+                      setSize: pick.length,
+                      puzzleIds: pick,
+                      currentIndex: 0,
+                      solvedCount: 0,
+                      wrongCount: 0,
+                      cycleStartedAt: Date.now(),
+                      history: [],
+                    });
+                    setWoodpeckerElapsedMs(0);
+                    setPuzzleIndex(0);
+                  }}
+                  onNextWoodpeckerCycle={() => {
+                    setWoodpeckerState((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            cycle: prev.cycle + 1,
+                            currentIndex: 0,
+                            solvedCount: 0,
+                            wrongCount: 0,
+                            cycleStartedAt: Date.now(),
+                          }
+                        : prev
+                    );
+                    setWoodpeckerElapsedMs(0);
+                    setPuzzleIndex(0);
+                  }}
                   onHint={() => setPuzzleHintLevel((l) => (l < 2 ? ((l + 1) as 0 | 1 | 2) : 2))}
                   onShowSolution={() => setPuzzleHintLevel(2)}
-                  onNext={() => setPuzzleIndex((i) => i + 1)}
+                  onNext={() => {
+                    if (puzzleMode === 'woodpecker' && woodpeckerState) {
+                      setWoodpeckerState((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              currentIndex: Math.min(prev.puzzleIds.length, prev.currentIndex + 1),
+                            }
+                          : prev
+                      );
+                    } else {
+                      setPuzzleIndex((i) => i + 1);
+                    }
+                  }}
                   onRetry={() => {
                     setPuzzleFen(initialPuzzleState.fen);
                     setPuzzleStep(0);
@@ -2624,55 +3746,162 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
             </>
           );
 
+          const stageHeadline =
+            activeTab === 'play'
+              ? isMultiplayerGame
+                ? `${activeTc.label} · Online Match`
+                : isPassAndPlayGame
+                ? 'Pass & Play'
+                : currentOpening?.name || gameTitle || 'Play vs Stockfish'
+              : activeTab === 'analyze'
+              ? currentOpening?.name || gameTitle || 'Analysis Board'
+              : activeTab === 'puzzles'
+              ? activePuzzle.title
+              : currentOpening?.name || 'Openings & Endgames';
+
+          const stageSubline =
+            activeTab === 'play'
+              ? moves.length > 0
+                ? `Move ${Math.ceil(moves.length / 2)} · ${
+                    gameOverText || `${currentChess.turn() === 'w' ? 'White' : 'Black'} to move`
+                  }`
+                : `Rating ${playerRating.rating} · ${effectiveSetupTc.label} · Stockfish ${setupElo}`
+              : activeTab === 'analyze'
+              ? `${moves.length} ${moves.length === 1 ? 'move' : 'moves'}${
+                  latestEval ? ` · Eval ${formatEval(latestEval)}` : ''
+                }`
+              : activeTab === 'puzzles'
+              ? `Rating ${activePuzzle.rating} · Streak ${puzzleStats.streak} · Solved ${puzzleStats.solvedCount}`
+              : `${currentChess.turn() === 'w' ? 'White' : 'Black'} to move · Practice`;
+
           return (
-            <div className="w-full h-full flex items-center justify-center gap-5 xl:gap-6 min-h-0">
-              {/* Board Column: sized strictly to fit 100% cleanly within viewport alongside dock */}
+            <div className="w-full h-full flex flex-col lg:flex-row items-center justify-start lg:justify-center gap-2 lg:gap-6 min-h-0">
+              {/* Board Column: Stage Context Header anchored cleanly under top bar + balanced board stage */}
               <div
-                className={`min-w-0 w-full flex flex-col items-center gap-1.5 sm:gap-2 ${
+                className={`min-w-0 w-full flex-1 lg:flex-initial flex flex-col items-center justify-between lg:justify-center gap-1.5 sm:gap-2 min-h-0 ${
                   theme.dockPosition === 'bottom'
-                    ? activeTab === 'analyze'
-                      ? 'max-w-[min(100%,calc(100dvh-218px))] lg:max-w-[min(100%,calc(100dvh-228px))]'
-                      : 'max-w-[min(100%,calc(100dvh-256px))] lg:max-w-[min(100%,calc(100dvh-268px))]'
-                    : activeTab === 'analyze'
-                    ? 'max-w-[min(100%,calc(100dvh-218px))] md:max-w-[min(100%,calc(100dvh-160px))] lg:max-w-[min(100%,calc(100dvh-168px))]'
-                    : 'max-w-[min(100%,calc(100dvh-256px))] md:max-w-[min(100%,calc(100dvh-188px))] lg:max-w-[min(100%,calc(100dvh-196px))]'
+                    ? activeTab === 'analyze' || activeTab === 'puzzles'
+                      ? 'max-w-[min(100%,calc(100dvh-238px))] lg:max-w-[min(100%,calc(100dvh-248px))]'
+                      : 'max-w-[min(100%,calc(100dvh-268px))] lg:max-w-[min(100%,calc(100dvh-278px))]'
+                    : activeTab === 'analyze' || activeTab === 'puzzles'
+                    ? 'max-w-[min(100%,calc(100dvh-216px))] md:max-w-[min(100%,calc(100dvh-180px))] lg:max-w-[min(100%,calc(100dvh-192px))]'
+                    : 'max-w-[min(100%,calc(100dvh-250px))] md:max-w-[min(100%,calc(100dvh-204px))] lg:max-w-[min(100%,calc(100dvh-216px))]'
                 }`}
               >
-                {/* Top player bar */}
-                {activeTab !== 'puzzles' && (
-                  <div className="w-full px-1 flex items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-semibold truncate">
-                        {orientation === 'w' ? blackLabel : whiteLabel}
-                      </span>
-                      <span className="font-mono text-[11px] tabular-nums" style={{color: 'var(--v3-muted)'}}>
-                        {orientation === 'w'
-                          ? matDiffW < 0 ? `+${Math.abs(matDiffW)}` : ''
-                          : matDiffW > 0 ? `+${matDiffW}` : ''}
-                      </span>
-                      {(cpuThinking || analysisAiThinking) && (
-                        <span className="text-[11px] opacity-65">Thinking…</span>
-                      )}
+                {/* Compact Stage Context Strip right below Top Bar (zero empty top void) */}
+                <div className="w-full v3-surface-subtle rounded-2xl px-3 py-1.5 flex items-center justify-between gap-2.5 shrink-0">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate leading-tight">
+                      {stageHeadline}
                     </div>
-                    {isPlayingVsCpu && activeTc.baseSeconds > 0 && (
-                      <span className="font-mono text-sm font-bold tabular-nums">
-                        {formatClock(orientation === 'w' ? blackClockMs : whiteClockMs)}
-                      </span>
+                    <div className="text-[11px] v3-muted truncate tabular-nums leading-tight mt-0.5">
+                      {stageSubline}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {activeTab === 'play' && !isMultiplayerGame && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setMobileSheetOpen(true)}
+                          className="lg:hidden min-h-[34px] px-2.5 rounded-xl v3-card text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap hover:opacity-85"
+                        >
+                          <Sliders className="w-3.5 h-3.5" />
+                          <span>Setup</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startNewGame()}
+                          className="min-h-[34px] px-2.5 rounded-xl v3-primary-btn text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          <span>New</span>
+                        </button>
+                      </>
+                    )}
+                    {activeTab === 'analyze' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setImportOpen(true)}
+                          className="min-h-[34px] px-2.5 rounded-xl v3-card text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap hover:opacity-85"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Import</span>
+                        </button>
+                        {moves.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => openFreeAnalysis()}
+                            className="min-h-[34px] px-2.5 rounded-xl v3-card text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap hover:opacity-85"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Clear</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {activeTab === 'puzzles' && (
+                      <button
+                        type="button"
+                        onClick={() => setMobileSheetOpen(true)}
+                        className="lg:hidden min-h-[34px] px-2.5 rounded-xl v3-card text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap hover:opacity-85"
+                      >
+                        <Puzzle className="w-3.5 h-3.5" />
+                        <span>Themes</span>
+                      </button>
+                    )}
+                    {activeTab === 'practice' && (
+                      <button
+                        type="button"
+                        onClick={() => setMobileSheetOpen(true)}
+                        className="lg:hidden min-h-[34px] px-2.5 rounded-xl v3-card text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap hover:opacity-85"
+                      >
+                        <List className="w-3.5 h-3.5" />
+                        <span>Drills</span>
+                      </button>
                     )}
                   </div>
-                )}
+                </div>
+
+                {/* Inner Board Stack: centers comfortably in remaining space on mobile, tight stack on desktop */}
+                <div className="w-full flex-1 lg:flex-initial flex flex-col items-center justify-center gap-1.5 sm:gap-2 min-h-0">
+                  {/* Top player bar */}
+                  {activeTab !== 'puzzles' && (
+                    <div className="w-full px-1 flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-semibold truncate">
+                          {orientation === 'w' ? blackLabel : whiteLabel}
+                        </span>
+                        <span className="font-mono text-[11px] tabular-nums" style={{color: 'var(--v3-muted)'}}>
+                          {orientation === 'w'
+                            ? matDiffW < 0 ? `+${Math.abs(matDiffW)}` : ''
+                            : matDiffW > 0 ? `+${matDiffW}` : ''}
+                        </span>
+                        {(cpuThinking || analysisAiThinking) && (
+                          <span className="text-[11px] opacity-65">Thinking…</span>
+                        )}
+                      </div>
+                      {isActiveMatch && activeTc.baseSeconds > 0 && (
+                        <span className="font-mono text-sm font-bold tabular-nums">
+                          {formatClock(orientation === 'w' ? blackClockMs : whiteClockMs)}
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                 {/* Board Frame with generous Eval Bar spacing */}
                 <div className="w-full v3-surface rounded-3xl p-2 sm:p-2.5 flex items-stretch gap-3 sm:gap-3.5">
                   {activeTab === 'analyze' && (
                     <EvalBar score={latestEval} orientation={orientation} />
                   )}
-                  <div className="flex-1 min-w-0 aspect-square rounded-xl overflow-hidden">
+                  <div className="relative flex-1 min-w-0 aspect-square rounded-xl overflow-hidden">
                     {activeTab === 'puzzles' ? (
                       <ChessBoard
                         fen={puzzleFen}
                         orientation={initialPuzzleState.turnColor}
                         themeId={settings.boardTheme}
+                        isDark={darkMode}
                         interactive={puzzleStatus === 'playing'}
                         lastMove={puzzleLastMove}
                         hintMoveUci={
@@ -2685,19 +3914,45 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                         fen={currentFen}
                         orientation={orientation}
                         themeId={settings.boardTheme}
-                        interactive={activeTab === 'analyze' || activeTab === 'practice' || !gameOverText}
-                        movableColor={isPlayingVsCpu ? playerSide : undefined}
-                        allowPremove={isPlayingVsCpu}
+                        isDark={darkMode}
+                        interactive={
+                          activeTab === 'analyze' ||
+                          activeTab === 'practice' ||
+                          (!gameOverText && (!isMultiplayerGame || multiplayerRoom?.status === 'active'))
+                        }
+                        movableColor={
+                          isPlayingVsCpu ? playerSide : isMultiplayerGame ? myMultiplayerSide : undefined
+                        }
+                        allowPremove={
+                          isPlayingVsCpu ||
+                          (isMultiplayerGame && multiplayerRoom?.status === 'active' && !gameOverText)
+                        }
                         premoves={premoves}
                         onPremovesChange={setPremoves}
                         lastMove={lastMove}
                         lastMoveClassification={moves[currentPly - 1]?.classification}
                         showBadges={settings.showBadges}
-                        showEngineArrows={activeTab === 'analyze' && settings.showArrows}
-                        engineLines={activeTab === 'analyze' ? engineLines : undefined}
-                        hintMoveUci={hintUci}
+                        showEngineArrows={activeTab === 'analyze' && !isMultiplayerGame && settings.showArrows}
+                        engineLines={activeTab === 'analyze' && !isMultiplayerGame ? engineLines : undefined}
+                        hintMoveUci={isMultiplayerGame ? null : hintUci}
                         onMove={(from, to, promo) => commitMove(from, to, promo, false)}
                       />
+                    )}
+
+                    {/* Waiting-for-opponent lock overlay */}
+                    {isMultiplayerGame && multiplayerRoom?.status !== 'active' && !gameOverText && (
+                      <div className="absolute inset-0 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+                        <div className="rounded-2xl v3-modal px-5 py-4 text-center space-y-1.5 max-w-xs">
+                          <div className="text-sm font-bold">Waiting for opponent…</div>
+                          <div className="text-xs v3-muted">
+                            Share code{' '}
+                            <span className="font-mono font-bold" style={{color: 'var(--v3-primary)'}}>
+                              {multiplayerRoomId}
+                            </span>{' '}
+                            — the board unlocks automatically when they join.
+                          </div>
+                        </div>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -2720,7 +3975,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                         </span>
                       )}
                     </div>
-                    {isPlayingVsCpu && activeTc.baseSeconds > 0 && (
+                    {isActiveMatch && activeTc.baseSeconds > 0 && (
                       <span className="font-mono text-sm font-bold tabular-nums">
                         {formatClock(orientation === 'w' ? whiteClockMs : blackClockMs)}
                       </span>
@@ -2742,49 +3997,69 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                         >
                           <List className="w-4 h-4" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = !autoAiAnalyze;
-                            setAutoAiAnalyze(next);
-                            setAnalysisWaitForAi(next && !currentChess.isGameOver());
-                          }}
-                          title="Toggle automatic AI reply in Analysis"
-                          className="min-h-[40px] px-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-                          style={
-                            autoAiAnalyze
-                              ? {
-                                  backgroundColor: 'var(--v3-secondary)',
-                                  color: 'var(--v3-secondary-ink)',
+                        {!isMultiplayerGame ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = !autoAiAnalyze;
+                                setAutoAiAnalyze(next);
+                                setAnalysisWaitForAi(next && !currentChess.isGameOver());
+                              }}
+                              title="Toggle automatic AI reply in Analysis"
+                              className="min-h-[40px] px-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                              style={
+                                autoAiAnalyze
+                                  ? {
+                                      backgroundColor: 'var(--v3-secondary)',
+                                      color: 'var(--v3-secondary-ink)',
+                                    }
+                                  : {
+                                      backgroundColor: 'var(--v3-surface-subtle)',
+                                      color: 'var(--v3-text)',
+                                    }
+                              }
+                            >
+                              {autoAiAnalyze ? 'AI On' : 'AI'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (engineLines[safeLineIdx]) {
+                                  handleLoadEngineLine(engineLines[safeLineIdx]);
                                 }
-                              : {
-                                  backgroundColor: 'var(--v3-surface-subtle)',
-                                  color: 'var(--v3-text)',
-                                }
-                          }
-                        >
-                          {autoAiAnalyze ? `AI On · ${settings.engineElo}` : 'AI Play'}
-                        </button>
+                              }}
+                              disabled={!engineLines[safeLineIdx]}
+                              className="min-h-[40px] px-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 v3-primary-btn disabled:opacity-40"
+                            >
+                              {safeLineIdx === 0 ? 'Best line' : `Line #${safeLineIdx + 1}`}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleRequestHint}
+                              aria-label="Hint"
+                              title="Show best move hint"
+                              className="min-h-[40px] min-w-[36px] rounded-xl inline-flex items-center justify-center hover:opacity-80 shrink-0"
+                            >
+                              <Lightbulb className="w-4 h-4" style={{color: 'var(--v3-primary)'}} />
+                            </button>
+                          </>
+                        ) : (
+                          <span className="min-h-[40px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 v3-surface-subtle shrink-0">
+                            <Shield className="w-3.5 h-3.5" />
+                            <span>Fair play</span>
+                          </span>
+                        )}
                         <button
                           type="button"
-                          onClick={() => {
-                            if (engineLines[safeLineIdx]) {
-                              handleLoadEngineLine(engineLines[safeLineIdx]);
-                            }
-                          }}
-                          disabled={!engineLines[safeLineIdx]}
-                          className="min-h-[40px] px-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 v3-primary-btn disabled:opacity-40"
+                          onClick={handleCopyCurrentPgn}
+                          disabled={moves.length === 0}
+                          aria-label="Copy PGN"
+                          title={copiedPgn ? 'Copied PGN!' : 'Copy PGN'}
+                          className="min-h-[40px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1 hover:opacity-80 shrink-0 disabled:opacity-35"
                         >
-                          {safeLineIdx === 0 ? 'Best line' : `Line #${safeLineIdx + 1}`}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleRequestHint}
-                          aria-label="Hint"
-                          title="Show best move hint"
-                          className="min-h-[40px] min-w-[36px] rounded-xl inline-flex items-center justify-center hover:opacity-80 shrink-0"
-                        >
-                          <Lightbulb className="w-4 h-4" style={{color: 'var(--v3-primary)'}} />
+                          {copiedPgn ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span className="hidden sm:inline">{copiedPgn ? 'Copied!' : 'PGN'}</span>
                         </button>
                         <button
                           type="button"
@@ -2807,15 +4082,17 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                           <List className="w-4 h-4" />
                           <span>{panelTitle}</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={handleRequestHint}
-                          aria-label="Hint"
-                          title="Show best move hint"
-                          className="min-h-[40px] min-w-[38px] rounded-xl inline-flex items-center justify-center hover:opacity-80 shrink-0"
-                        >
-                          <Lightbulb className="w-4 h-4" style={{color: 'var(--v3-primary)'}} />
-                        </button>
+                        {!isMultiplayerGame && (
+                          <button
+                            type="button"
+                            onClick={handleRequestHint}
+                            aria-label="Hint"
+                            title="Show best move hint"
+                            className="min-h-[40px] min-w-[38px] rounded-xl inline-flex items-center justify-center hover:opacity-80 shrink-0"
+                          >
+                            <Lightbulb className="w-4 h-4" style={{color: 'var(--v3-primary)'}} />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
@@ -2825,7 +4102,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                         >
                           <RefreshCw className="w-4 h-4" />
                         </button>
-                        {isPlayingVsCpu && (
+                        {(isPlayingVsCpu || isPassAndPlayGame) && (
                           <button
                             type="button"
                             onClick={handleUndo}
@@ -2922,6 +4199,7 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                       </button>
                     </div>
                   )}
+                  </div>
                 </div>
               </div>
 
@@ -3005,11 +4283,16 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       />
 
       {/* Theme Studio Popover */}
-      <ThemeStudioPopover open={themeStudioOpen} onClose={() => setThemeStudioOpen(false)} />
+      <ThemeStudioPopover
+        open={themeStudioOpen}
+        onClose={() => setThemeStudioOpen(false)}
+        boardTheme={settings.boardTheme}
+        onChangeBoardTheme={(id) => setSettings((prev) => ({...prev, boardTheme: id}))}
+      />
 
       {/* Import PGN / FEN Modal */}
       {importOpen && (
-        <div className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
           <div className="w-full max-w-md rounded-3xl p-5 v3-surface space-y-3" style={{boxShadow: 'var(--v3-dock-shadow)'}}>
             <div className="flex items-center justify-between">
               <h2 className="font-display text-base font-bold">Import PGN or FEN</h2>
@@ -3107,11 +4390,28 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
           onClose={() => setMyProfileOpen(false)}
           onEditProfile={() => setProfileEditorOpen(true)}
           onLoadGame={loadSavedGame}
-          onDeleteGame={(id) => setSavedGames((prev) => prev.filter((g) => g.id !== id))}
+          onDeleteGame={(id) => {
+            const target = savedGames.find((g) => g.id === id);
+            if (target?.pgn) {
+              try {
+                const parsed = new Chess();
+                parsed.loadPgn(target.pgn);
+                const startFen = (parsed.header().FEN as string) || START_FEN;
+                void deleteCachedReview(buildReviewCacheKey(target.pgn, startFen));
+              } catch {
+                // ignore
+              }
+            }
+            setSavedGames((prev) => prev.filter((g) => g.id !== id));
+            if (cloudUserId && isOnline) void deleteGameFromCloud(cloudUserId, id);
+          }}
           onClearAllGames={() => {
             setSavedGames([]);
             savePartialGame(null);
             setPartialGame(null);
+            syncedGameIdsRef.current.clear();
+            void clearCachedReviews();
+            if (cloudUserId && isOnline) void deleteAllGamesFromCloud(cloudUserId);
           }}
           onResumePartial={() => {
             if (!partialGame) return;
@@ -3176,45 +4476,50 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
           setLoginModalOpen(true);
         }}
         onEnterRoom={enterMultiplayerRoomGame}
+        onChallengeSent={(chId, toName) => {
+          setPendingChallengeId(chId);
+          setPendingChallengeLabel(toName);
+        }}
+        pendingChallengeId={pendingChallengeId}
+        pendingChallengeLabel={pendingChallengeLabel}
+        onClearPendingChallenge={() => {
+          setPendingChallengeId(null);
+          setPendingChallengeLabel(null);
+        }}
         onClose={() => setLobbyModalOpen(false)}
+        myDisplayName={userProfile.username || firebaseUser?.displayName || 'Player'}
         myRating={playerRating.rating}
+        myRd={playerRating.rd}
+        initialJoinCode={inviteJoinCode}
       />
 
       <LoginModal
         open={loginModalOpen}
         currentUser={firebaseUser}
+        syncing={syncingCloud}
+        lastSyncAt={lastSyncAt}
+        onSyncNow={() => void handleManualSyncNow()}
         onLoginSuccess={(u) => {
           setFirebaseUser(u);
           setIsLoggedIn(true);
           localStorage.setItem('shatranj_auth_logged_in', 'true');
           const nextProfile = {
             ...userProfile,
-            username: u.displayName || userProfile.username || 'Player',
-            avatarDataUrl: u.photoURL || userProfile.avatarDataUrl,
+            username: userProfile.username?.trim() ? userProfile.username : u.displayName || 'Player',
+            avatarDataUrl: userProfile.avatarDataUrl || u.photoURL || undefined,
             setupCompleted: true,
           };
           setUserProfile(nextProfile);
-          void recordUserPresence(u, 'online', {playerRating, profile: nextProfile});
-          void fetchUserDataFromCloud(u.uid).then((cloudData) => {
-            if (cloudData) {
-              if (cloudData.savedGames) setSavedGames(cloudData.savedGames);
-              if (cloudData.playerRating) setPlayerRating(cloudData.playerRating);
-              if (cloudData.puzzleStats) setPuzzleStats(cloudData.puzzleStats);
-              if (cloudData.profile) setUserProfile(cloudData.profile);
-            } else {
-              void saveUserDataToCloud(u.uid, {
-                profile: nextProfile,
-                playerRating,
-                puzzleStats,
-                savedGames,
-                followedPlayers,
-              });
-            }
+          void recordUserPresence(u, 'online', {
+            displayName: nextProfile.username || u.displayName || 'Player',
+            rating: playerRating.rating,
+            rd: playerRating.rd,
           });
         }}
         onLogout={() => {
           setFirebaseUser(null);
           setIsLoggedIn(false);
+          hasFetchedCloudForUidRef.current = null;
           localStorage.removeItem('shatranj_auth_logged_in');
         }}
         onClose={() => setLoginModalOpen(false)}

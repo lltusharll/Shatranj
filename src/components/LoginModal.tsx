@@ -1,11 +1,14 @@
 import React, {useState} from 'react';
-import {Cloud, LogOut, User, X, CheckCircle2, AlertCircle, Sparkles} from 'lucide-react';
+import {Cloud, LogOut, X, CheckCircle2, AlertCircle, Sparkles, RefreshCw} from 'lucide-react';
 import {signInWithGoogle, signOutFromGoogle} from '../chess/firebaseSync';
 import {User as FirebaseUser} from 'firebase/auth';
 
 interface LoginModalProps {
   open: boolean;
   currentUser: FirebaseUser | null;
+  syncing?: boolean;
+  lastSyncAt?: string | null;
+  onSyncNow?: () => void;
   onLoginSuccess: (user: FirebaseUser) => void;
   onLogout: () => void;
   onClose: () => void;
@@ -14,6 +17,9 @@ interface LoginModalProps {
 export const LoginModal: React.FC<LoginModalProps> = ({
   open,
   currentUser,
+  syncing = false,
+  lastSyncAt,
+  onSyncNow,
   onLoginSuccess,
   onLogout,
   onClose,
@@ -23,7 +29,36 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   if (!open) return null;
 
+  const formatLastSync = (iso?: string | null) => {
+    if (!iso) return 'Not synced yet';
+    try {
+      return new Date(iso).toLocaleString([], {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return 'Recently';
+    }
+  };
+
+  const formatAuthError = (err: any): string => {
+    const code = err?.code || '';
+    if (code === 'auth/unauthorized-domain') {
+      return `This domain (${window.location.hostname}) is not authorized in Firebase Auth. Add it under Firebase Console → Authentication → Settings → Authorized domains.`;
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'Network error while contacting Google Sign-In. Check your internet connection and try again.';
+    }
+    if (code === 'auth/popup-blocked') {
+      return 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
+    }
+    return err?.message || 'Google Sign-In failed. Please try again.';
+  };
+
   const handleGoogleSignIn = async () => {
+    if (loading) return;
     setLoading(true);
     setError(null);
     try {
@@ -34,14 +69,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       }
     } catch (err: any) {
       console.error(err);
-      setError(err?.message || 'Google Sign-In failed. Please try again.');
+      setError(formatAuthError(err));
     } finally {
       setLoading(false);
     }
   };
 
   const handleSignOut = async () => {
+    if (loading) return;
     setLoading(true);
+    setError(null);
     try {
       await signOutFromGoogle();
       onLogout();
@@ -53,20 +90,26 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }
   };
 
+  const handleSafeClose = () => {
+    if (loading) return;
+    setError(null);
+    onClose();
+  };
+
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
-      onClick={onClose}
+      className="fixed inset-0 z-[70] flex items-center justify-center p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] bg-black/60 backdrop-blur-sm"
+      onClick={handleSafeClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#111722] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 p-6 space-y-5 shadow-2xl relative"
+        className="w-full max-w-sm rounded-3xl v3-modal p-6 space-y-5 relative"
       >
         <button
           type="button"
-          onClick={onClose}
+          onClick={handleSafeClose}
           aria-label="Close"
-          className="absolute right-4 top-4 p-1.5 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          className="absolute right-4 top-4 p-1.5 rounded-xl v3-muted v3-hover transition-colors"
         >
           <X className="w-4 h-4" />
         </button>
@@ -78,55 +121,83 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 <img
                   src={currentUser.photoURL}
                   alt={currentUser.displayName || 'User'}
-                  className="w-16 h-16 rounded-full mx-auto object-cover border-2 border-emerald-500 shadow-md"
+                  className="w-16 h-16 rounded-full mx-auto object-cover border-2 shadow-md"
+                  style={{borderColor: 'var(--v3-primary)'}}
                 />
               ) : (
-                <div className="w-16 h-16 rounded-full mx-auto bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-bold text-xl flex items-center justify-center border border-emerald-500/30">
+                <div
+                  className="w-16 h-16 rounded-full mx-auto font-bold text-xl flex items-center justify-center v3-accent-soft"
+                  style={{color: 'var(--v3-primary)'}}
+                >
                   {currentUser.displayName ? currentUser.displayName[0].toUpperCase() : 'U'}
                 </div>
               )}
-              <span className="absolute bottom-0 right-0 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white dark:border-[#111722]" />
+              <span
+                className="absolute bottom-0 right-0 w-4 h-4 rounded-full border-2"
+                style={{backgroundColor: 'var(--v3-primary)', borderColor: 'var(--v3-drawer-bg)'}}
+              />
             </div>
 
             <div>
               <h2 className="font-display text-base font-bold">
                 {currentUser.displayName || 'Chess Player'}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-xs mx-auto">
+              <p className="text-xs v3-muted truncate max-w-xs mx-auto">
                 {currentUser.email}
               </p>
             </div>
 
-            <div className="p-3 rounded-2xl bg-emerald-500/8 border border-emerald-500/20 text-xs text-emerald-800 dark:text-emerald-300 text-left flex items-start gap-2.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+            <div className="p-3 rounded-2xl v3-accent-soft text-xs text-left flex items-start gap-2.5">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" style={{color: 'var(--v3-primary)'}} />
               <div className="space-y-0.5">
                 <span className="font-semibold block">Cloud Account Connected</span>
                 <span className="text-[11px] opacity-85 block">
-                  Your stats, ratings, and games sync automatically across devices. You appear as an active player in the online lobby.
+                  Last synced: {formatLastSync(lastSyncAt)}
+                </span>
+                <span className="text-[11px] opacity-75 block">
+                  Ratings, games, puzzles, blindfold stats &amp; settings merge safely across devices.
                 </span>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleSignOut}
-              disabled={loading}
-              className="w-full min-h-[42px] rounded-xl border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sign out</span>
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              {onSyncNow && (
+                <button
+                  type="button"
+                  onClick={onSyncNow}
+                  disabled={syncing || loading}
+                  className="min-h-[42px] rounded-xl v3-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                  <span>{syncing ? 'Syncing…' : 'Sync Now'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleSignOut}
+                disabled={loading}
+                className={`min-h-[42px] rounded-xl border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 ${
+                  onSyncNow ? '' : 'col-span-2'
+                }`}
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign out</span>
+              </button>
+            </div>
           </div>
         ) : (
           <div className="space-y-4 pt-1 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center">
+            <div
+              className="w-12 h-12 rounded-2xl v3-accent-soft mx-auto flex items-center justify-center"
+              style={{color: 'var(--v3-primary)'}}
+            >
               <Cloud className="w-6 h-6" />
             </div>
 
             <div className="space-y-1">
               <h2 className="font-display text-lg font-bold">Sign in with Google</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed px-2">
-                Connect your account to sync games across devices, challenge other humans online, and keep your ratings safe.
+              <p className="text-xs v3-muted leading-relaxed px-2">
+                Connect your account to sync games across devices, challenge friends online, and keep your Glicko-2 rating safe.
               </p>
             </div>
 
@@ -141,9 +212,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               type="button"
               onClick={handleGoogleSignIn}
               disabled={loading}
-              className="w-full min-h-[46px] rounded-2xl bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/80 font-medium text-xs flex items-center justify-center gap-3 transition-colors shadow-sm disabled:opacity-50"
+              className="w-full min-h-[46px] rounded-2xl v3-card hover:opacity-90 font-medium text-xs flex items-center justify-center gap-3 transition-opacity shadow-sm disabled:opacity-50"
             >
-              {/* Google official 'G' SVG icon */}
               <svg className="w-4 h-4" viewBox="0 0 24 24">
                 <path
                   fill="#4285F4"
@@ -165,8 +235,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               <span>{loading ? 'Signing in with Google…' : 'Continue with Google'}</span>
             </button>
 
-            <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400 pt-1">
-              <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
+            <div className="flex items-center justify-center gap-1.5 text-[11px] v3-muted pt-1">
+              <Sparkles className="w-3.5 h-3.5" style={{color: 'var(--v3-primary)'}} />
               <span>One-click Google authentication · No passwords to remember</span>
             </div>
           </div>

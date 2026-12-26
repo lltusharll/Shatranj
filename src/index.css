@@ -153,3 +153,55 @@
   box-shadow: 0 0 0 3px var(--v3-primary-soft);
 }
 
+.v3-drawer {
+  background-color: var(--v3-drawer-bg);
+  color: var(--v3-text);
+  border-color: var(--v3-border);
+  backdrop-filter: blur(var(--v3-dock-blur)) saturate(var(--v3-saturate));
+  -webkit-backdrop-filter: blur(var(--v3-dock-blur)) saturate(var(--v3-saturate));
+}
+
+.v3-modal {
+  background-color: var(--v3-drawer-bg);
+  color: var(--v3-text);
+  border: 1px solid var(--v3-border);
+  backdrop-filter: blur(var(--v3-dock-blur)) saturate(var(--v3-saturate));
+  -webkit-backdrop-filter: blur(var(--v3-dock-blur)) saturate(var(--v3-saturate));
+  box-shadow: var(--v3-dock-shadow);
+}
+
+.v3-card {
+  background-color: var(--v3-surface-subtle);
+  border: 1px solid var(--v3-border-subtle);
+  color: var(--v3-text);
+}
+
+.v3-border {
+  border-color: var(--v3-border);
+}
+
+.v3-border-subtle {
+  border-color: var(--v3-border-subtle);
+}
+
+.v3-muted {
+  color: var(--v3-muted);
+}
+
+.v3-accent-text {
+  color: var(--v3-primary);
+}
+
+.v3-accent-soft {
+  background-color: var(--v3-primary-soft);
+  border: 1px solid var(--v3-primary-border);
+  color: var(--v3-text);
+}
+
+.v3-hover:hover {
+  background-color: var(--v3-surface-subtle);
+}
+
+.v3-range {
+  accent-color: var(--v3-primary);
+}

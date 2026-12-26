@@ -6,7 +6,6 @@ import {
   ChevronRight,
   ExternalLink,
   Loader2,
-  Newspaper,
   Plus,
   RefreshCw,
   WifiOff,
@@ -25,7 +24,7 @@ import {getFederationInfo, getFullTitleLabel} from '../chess/countries';
 import {FollowedPlayer, SavedGame} from '../chess/types';
 import {PlayerAvatar} from './PlayerAvatar';
 
-type ProfileTab = 'matches' | 'stats' | 'upcoming' | 'news';
+type ProfileTab = 'matches' | 'stats' | 'upcoming';
 
 interface PlayerProfileViewProps {
   /** Player seed (from Top 25, Followed list, Live FIDE, or search) */
@@ -149,22 +148,25 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg h-full bg-white dark:bg-[#0f151e] text-slate-900 dark:text-slate-100 border-l border-slate-200/80 dark:border-slate-800/80 flex flex-col shadow-2xl overflow-hidden"
+        className="w-full max-w-lg h-full v3-drawer border-l flex flex-col shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top bar */}
-        <header className="h-13 px-3 sm:px-4 flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 shrink-0">
+        <header
+          className="px-3 sm:px-4 flex items-center justify-between gap-2 border-b v3-border-subtle shrink-0 pt-[env(safe-area-inset-top)]"
+          style={{minHeight: 'calc(52px + env(safe-area-inset-top))'}}
+        >
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[38px] px-2 -ml-2 rounded-lg inline-flex items-center gap-1.5 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="min-h-[38px] px-2 -ml-2 rounded-lg inline-flex items-center gap-1.5 text-sm font-semibold v3-hover transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Back</span>
           </button>
 
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[11px] text-slate-400 truncate">
+            <span className="text-[11px] v3-muted truncate">
               {!isOnline ? 'Offline · cached' : formatUpdatedAt(profile.updatedAt)}
             </span>
             <button
@@ -172,7 +174,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
               onClick={() => void refreshProfile(true)}
               disabled={!isOnline || loading}
               title="Refresh player profile"
-              className="min-h-[36px] min-w-[36px] rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors"
+              className="min-h-[36px] min-w-[36px] rounded-lg inline-flex items-center justify-center v3-muted v3-hover disabled:opacity-40 transition-colors"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
             </button>
@@ -180,7 +182,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
         </header>
 
         {/* Scrollable body */}
-        <div className="flex-1 overflow-y-auto thin-scroll px-4 py-4 space-y-5">
+        <div className="flex-1 overflow-y-auto thin-scroll px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-5">
           {/* Hero identity */}
           <div className="flex items-start gap-3.5">
             <PlayerAvatar
@@ -198,7 +200,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
             <div className="flex-1 min-w-0 space-y-1">
               <div className="flex items-center gap-2 flex-wrap">
                 {profile.title && (
-                  <span className="font-mono text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                  <span className="font-mono text-[11px] font-bold v3-accent-text">
                     {profile.title}
                   </span>
                 )}
@@ -208,7 +210,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                 {fed && <span className="text-base leading-none" title={fed.name}>{fed.flag}</span>}
               </div>
 
-              <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap tabular-nums">
+              <div className="text-xs v3-muted flex items-center gap-1.5 flex-wrap tabular-nums">
                 {fullTitle && <span>{fullTitle}</span>}
                 {profile.rank && (
                   <>
@@ -268,8 +270,8 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                   onClick={() => onToggleFollow(profileToFollowedPlayer(profile))}
                   className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
                     followed
-                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-rose-500/10 hover:text-rose-600'
-                      : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                      ? 'v3-card hover:bg-rose-500/10 hover:text-rose-500'
+                      : 'v3-primary-btn'
                   }`}
                 >
                   {followed ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
@@ -280,7 +282,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                     href={profile.chessCom.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-h-[34px] px-2.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 transition-colors"
+                    className="min-h-[34px] px-2.5 rounded-lg text-xs font-medium v3-card hover:opacity-85 inline-flex items-center gap-1 transition-opacity"
                   >
                     <span>Chess.com</span>
                     <ExternalLink className="w-3 h-3 opacity-60" />
@@ -291,7 +293,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                     href={profile.lichess.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-h-[34px] px-2.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 transition-colors"
+                    className="min-h-[34px] px-2.5 rounded-lg text-xs font-medium v3-card hover:opacity-85 inline-flex items-center gap-1 transition-opacity"
                   >
                     <span>Lichess</span>
                     <ExternalLink className="w-3 h-3 opacity-60" />
@@ -317,9 +319,9 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
             ].map((item) => (
               <div
                 key={item.label}
-                className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-100 dark:border-slate-800/80"
+                className="p-3 rounded-xl v3-card"
               >
-                <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                <div className="text-[10.5px] v3-muted truncate">
                   {item.label}
                 </div>
                 <div className="font-mono text-lg font-bold tabular-nums mt-0.5">
@@ -330,24 +332,24 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
           </div>
 
           {/* Section tabs */}
-          <div className="flex items-center gap-5 border-b border-slate-100 dark:border-slate-800/80 overflow-x-auto thin-scroll">
+          <div className="flex items-center gap-5 border-b v3-border-subtle overflow-x-auto thin-scroll">
             {(
               [
                 {id: 'matches', label: `Matches${totalRecentGames > 0 ? ` (${totalRecentGames})` : ''}`},
                 {id: 'stats', label: 'Stats'},
                 {id: 'upcoming', label: 'Upcoming'},
-                {id: 'news', label: 'News'},
               ] as const
             ).map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setActiveTab(t.id)}
-                className={`pb-2.5 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors shrink-0 ${
+                className="pb-2.5 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors shrink-0"
+                style={
                   activeTab === t.id
-                    ? 'border-emerald-500 text-slate-900 dark:text-white'
-                    : 'border-transparent text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
-                }`}
+                    ? {borderColor: 'var(--v3-primary)', color: 'var(--v3-text)'}
+                    : {borderColor: 'transparent', color: 'var(--v3-muted)'}
+                }
               >
                 {t.label}
               </button>
@@ -358,8 +360,8 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
           {activeTab === 'matches' && (
             <div className="space-y-5">
               {loading && totalRecentGames === 0 && (
-                <div className="py-8 flex items-center justify-center gap-2 text-xs text-slate-500">
-                  <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
+                <div className="py-8 flex items-center justify-center gap-2 text-xs v3-muted">
+                  <Loader2 className="w-4 h-4 animate-spin v3-accent-text" />
                   <span>Loading recent matches…</span>
                 </div>
               )}
@@ -367,10 +369,10 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
               {hasCc && profile.chessCom!.recentGames.length > 0 && (
                 <section className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    <h3 className="text-xs font-bold">
                       Chess.com · Last {profile.chessCom!.recentGames.length}
                     </h3>
-                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                    <span className="font-mono text-[11px] v3-muted tabular-nums">
                       {profile.chessCom!.record.wins}W · {profile.chessCom!.record.draws}D · {profile.chessCom!.record.losses}L
                     </span>
                   </div>
@@ -383,14 +385,14 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                             ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                             : f === 'L'
                             ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                            : 'bg-slate-200/70 dark:bg-slate-800 text-slate-500'
+                            : 'v3-card v3-muted'
                         }`}
                       >
                         {f}
                       </span>
                     ))}
                   </div>
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  <div className="divide-y v3-border-subtle">
                     {profile.chessCom!.recentGames.map((g) => {
                       const res = renderResultForPlayer(g);
                       return (
@@ -401,7 +403,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                             onLoadGame(g);
                             onClose();
                           }}
-                          className="w-full py-2.5 flex items-center gap-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 rounded-lg px-1 -mx-1 transition-colors"
+                          className="w-full py-2.5 flex items-center gap-2.5 text-left v3-hover rounded-lg px-1 -mx-1 transition-colors"
                         >
                           <span
                             className={`w-6 h-6 rounded-md text-[10px] font-mono font-bold inline-flex items-center justify-center shrink-0 ${res.cls}`}
@@ -412,11 +414,11 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                             <div className="text-[13px] font-semibold truncate">
                               {g.white} <span className="opacity-45 font-normal">vs</span> {g.black}
                             </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                            <div className="text-[11px] v3-muted truncate tabular-nums">
                               {g.date} · {g.moveCount} moves{g.openingName ? ` · ${g.openingName}` : ''}
                             </div>
                           </div>
-                          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                          <ChevronRight className="w-4 h-4 v3-muted shrink-0" />
                         </button>
                       );
                     })}
@@ -427,10 +429,10 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
               {hasLi && profile.lichess!.recentGames.length > 0 && (
                 <section className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    <h3 className="text-xs font-bold">
                       Lichess · Last {profile.lichess!.recentGames.length}
                     </h3>
-                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                    <span className="font-mono text-[11px] v3-muted tabular-nums">
                       {profile.lichess!.record.wins}W · {profile.lichess!.record.draws}D · {profile.lichess!.record.losses}L
                     </span>
                   </div>
@@ -443,14 +445,14 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                             ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                             : f === 'L'
                             ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                            : 'bg-slate-200/70 dark:bg-slate-800 text-slate-500'
+                            : 'v3-card v3-muted'
                         }`}
                       >
                         {f}
                       </span>
                     ))}
                   </div>
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  <div className="divide-y v3-border-subtle">
                     {profile.lichess!.recentGames.map((g) => {
                       const res = renderResultForPlayer(g);
                       return (
@@ -461,7 +463,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                             onLoadGame(g);
                             onClose();
                           }}
-                          className="w-full py-2.5 flex items-center gap-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 rounded-lg px-1 -mx-1 transition-colors"
+                          className="w-full py-2.5 flex items-center gap-2.5 text-left v3-hover rounded-lg px-1 -mx-1 transition-colors"
                         >
                           <span
                             className={`w-6 h-6 rounded-md text-[10px] font-mono font-bold inline-flex items-center justify-center shrink-0 ${res.cls}`}
@@ -472,11 +474,11 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                             <div className="text-[13px] font-semibold truncate">
                               {g.white} <span className="opacity-45 font-normal">vs</span> {g.black}
                             </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                            <div className="text-[11px] v3-muted truncate tabular-nums">
                               {g.date} · {g.moveCount} moves{g.openingName ? ` · ${g.openingName}` : ''}
                             </div>
                           </div>
-                          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                          <ChevronRight className="w-4 h-4 v3-muted shrink-0" />
                         </button>
                       );
                     })}
@@ -485,7 +487,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
               )}
 
               {!loading && totalRecentGames === 0 && (
-                <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400 space-y-1">
+                <div className="py-10 text-center text-xs v3-muted space-y-1">
                   <p>No cached online games available for {profile.displayName}.</p>
                   {!profile.chessComUsername && !profile.lichessUsername && (
                     <p className="opacity-75">Link a Chess.com or Lichess handle from Following to track online games.</p>
@@ -501,11 +503,11 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
               {hasCc && (
                 <section className="space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                    <h3 className="text-xs font-bold">
                       Chess.com (@{profile.chessCom!.username})
                     </h3>
                     {profile.chessCom!.followers > 0 && (
-                      <span className="text-[11px] text-slate-400 tabular-nums">
+                      <span className="text-[11px] v3-muted tabular-nums">
                         {profile.chessCom!.followers.toLocaleString()} followers
                       </span>
                     )}
@@ -514,29 +516,29 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                     {profile.chessCom!.ratings.map((r) => (
                       <div
                         key={r.label}
-                        className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-100 dark:border-slate-800/80 space-y-0.5"
+                        className="p-3 rounded-xl v3-card space-y-0.5"
                       >
-                        <div className="flex items-center justify-between text-[11px] text-slate-500">
+                        <div className="flex items-center justify-between text-[11px] v3-muted">
                           <span>{r.label}</span>
                           {r.best ? <span className="font-mono tabular-nums">Peak {r.best}</span> : null}
                         </div>
                         <div className="font-mono text-lg font-bold tabular-nums">{r.rating ?? '—'}</div>
-                        <div className="text-[10.5px] font-mono text-slate-400 tabular-nums">
+                        <div className="text-[10.5px] font-mono v3-muted tabular-nums">
                           {r.wins.toLocaleString()}W / {r.draws.toLocaleString()}D / {r.losses.toLocaleString()}L
                         </div>
                       </div>
                     ))}
                   </div>
                   {(profile.chessCom!.tacticsBest || profile.chessCom!.puzzleRushBest) && (
-                    <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 tabular-nums px-1">
+                    <div className="flex items-center gap-4 text-xs v3-muted tabular-nums px-1">
                       {profile.chessCom!.tacticsBest && (
                         <span>
-                          Puzzles peak: <strong className="font-mono text-slate-900 dark:text-white">{profile.chessCom!.tacticsBest}</strong>
+                          Puzzles peak: <strong className="font-mono" style={{color: 'var(--v3-text)'}}>{profile.chessCom!.tacticsBest}</strong>
                         </span>
                       )}
                       {profile.chessCom!.puzzleRushBest && (
                         <span>
-                          Rush best: <strong className="font-mono text-slate-900 dark:text-white">{profile.chessCom!.puzzleRushBest}</strong>
+                          Rush best: <strong className="font-mono" style={{color: 'var(--v3-text)'}}>{profile.chessCom!.puzzleRushBest}</strong>
                         </span>
                       )}
                     </div>
@@ -547,7 +549,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
               {hasLi && (
                 <section className="space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                    <h3 className="text-xs font-bold">
                       Lichess (@{profile.lichess!.username})
                     </h3>
                   </div>
@@ -555,14 +557,14 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                     {profile.lichess!.perfs.map((p) => (
                       <div
                         key={p.label}
-                        className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-100 dark:border-slate-800/80 space-y-0.5"
+                        className="p-3 rounded-xl v3-card space-y-0.5"
                       >
-                        <div className="flex items-center justify-between text-[11px] text-slate-500">
+                        <div className="flex items-center justify-between text-[11px] v3-muted">
                           <span>{p.label}</span>
                           {p.rd !== undefined ? <span className="font-mono tabular-nums">±{p.rd}</span> : null}
                         </div>
                         <div className="font-mono text-lg font-bold tabular-nums">{p.rating}</div>
-                        <div className="text-[10.5px] font-mono text-slate-400 tabular-nums">
+                        <div className="text-[10.5px] font-mono v3-muted tabular-nums">
                           {p.games.toLocaleString()} games
                         </div>
                       </div>
@@ -572,7 +574,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
               )}
 
               {!hasCc && !hasLi && !loading && (
-                <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                <div className="py-10 text-center text-xs v3-muted">
                   {isOnline
                     ? 'No Chess.com or Lichess rating stats found for this player yet.'
                     : 'Offline — connect to fetch online Chess.com & Lichess rating breakdowns.'}
@@ -585,32 +587,32 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
           {activeTab === 'upcoming' && (
             <div className="space-y-2.5">
               {loading && profile.upcomingMatches.length === 0 ? (
-                <div className="py-8 flex items-center justify-center gap-2 text-xs text-slate-500">
-                  <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
+                <div className="py-8 flex items-center justify-center gap-2 text-xs v3-muted">
+                  <Loader2 className="w-4 h-4 animate-spin" style={{color: 'var(--v3-primary)'}} />
                   <span>Checking upcoming rounds…</span>
                 </div>
               ) : profile.upcomingMatches.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                <div className="py-10 text-center text-xs v3-muted">
                   No upcoming tournaments or live rounds found right now.
                 </div>
               ) : (
                 profile.upcomingMatches.map((m) => (
                   <div
                     key={m.id}
-                    className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-100 dark:border-slate-800/80 flex items-start justify-between gap-2.5"
+                    className="p-3 rounded-xl v3-card flex items-start justify-between gap-2.5"
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-2 text-[10.5px] font-semibold">
-                        <CalendarClock className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                        <span className={m.status === 'live' ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'}>
+                        <CalendarClock className="w-3.5 h-3.5 shrink-0" style={{color: 'var(--v3-primary)'}} />
+                        <span className={m.status === 'live' ? 'text-rose-500' : 'v3-accent-text'}>
                           {m.status === 'live' ? 'LIVE' : formatMatchTime(m.startsAt)}
                         </span>
-                        <span className="text-slate-400 font-normal">
+                        <span className="v3-muted font-normal">
                           {m.platform}{m.timeControl ? ` · ${m.timeControl}` : ''}
                         </span>
                       </div>
                       <div className="text-[13px] font-semibold leading-snug">{m.title}</div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{m.subtitle}</div>
+                      <div className="text-[11px] v3-muted truncate">{m.subtitle}</div>
                     </div>
                     {m.url && (
                       <a
@@ -618,50 +620,12 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                         target="_blank"
                         rel="noopener noreferrer"
                         aria-label="Open tournament"
-                        className="p-2 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800 shrink-0"
+                        className="p-2 rounded-lg v3-muted v3-hover shrink-0"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
                     )}
                   </div>
-                ))
-              )}
-            </div>
-          )}
-
-          {/* TAB: News */}
-          {activeTab === 'news' && (
-            <div className="space-y-2.5">
-              {loading && profile.news.length === 0 ? (
-                <div className="py-8 flex items-center justify-center gap-2 text-xs text-slate-500">
-                  <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
-                  <span>Loading news…</span>
-                </div>
-              ) : profile.news.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                  No recent news articles cached for {profile.displayName}.
-                </div>
-              ) : (
-                profile.news.map((a) => (
-                  <a
-                    key={a.id}
-                    href={a.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-100 dark:border-slate-800/80 hover:border-emerald-500/40 transition-colors space-y-1"
-                  >
-                    <div className="flex items-center gap-1.5 text-[10.5px] text-slate-400">
-                      <Newspaper className="w-3 h-3 text-emerald-500 shrink-0" />
-                      <span className="font-semibold text-emerald-600 dark:text-emerald-400">{a.source}</span>
-                      {a.publishedAt && <span>· {a.publishedAt.slice(0, 10)}</span>}
-                    </div>
-                    <div className="text-[13px] font-semibold leading-snug">{a.title}</div>
-                    {a.summary && (
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed">
-                        {a.summary}
-                      </p>
-                    )}
-                  </a>
                 ))
               )}
             </div>

@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {Check, ChevronRight, Plus, Search, X} from 'lucide-react';
+import {Check, ChevronRight, Plus} from 'lucide-react';
 import {
   FIDE_SNAPSHOT_LABEL,
   FIDE_TOP_25_OPEN,
@@ -25,8 +25,6 @@ interface V3TopPlayersPanelProps {
   isOnline: boolean;
   onOpenPlayerProfile: (player: FollowedPlayer) => void;
 }
-
-type SortKey = 'rank' | 'classical' | 'rapid' | 'blitz' | 'age';
 
 const CURRENT_YEAR = new Date().getFullYear();
 
@@ -76,10 +74,6 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
   onOpenPlayerProfile,
 }) => {
   const [category, setCategory] = useState<TopPlayerCategory>('open');
-  const [query, setQuery] = useState('');
-  const [countryFilter, setCountryFilter] = useState<string>('ALL');
-  const [titleFilter, setTitleFilter] = useState<string>('ALL');
-  const [sortBy, setSortBy] = useState<SortKey>('rank');
   const [liveMap, setLiveMap] = useState<Record<string, LiveFideProfile | null>>({});
   const [cacheSnapshot, setCacheSnapshot] = useState<Record<string, FullPlayerProfile>>(() =>
     loadAllCachedProfiles()
@@ -132,7 +126,7 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
     return cacheSnapshot[key] ?? null;
   };
 
-  // Country & Title facets present in the current Top 25
+  // Country counts present in the current Top 25 (for top nation summary)
   const federations = useMemo(() => {
     const counts = new Map<string, number>();
     for (const p of list) {
@@ -141,14 +135,6 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
     return Array.from(counts.entries())
       .map(([code, count]) => ({code, count, info: getFederationInfo(code)}))
       .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
-  }, [list]);
-
-  const titles = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of list) {
-      if (p.title) set.add(p.title);
-    }
-    return ['ALL', ...Array.from(set).sort()];
   }, [list]);
 
   const enriched = useMemo(() => {
@@ -182,29 +168,11 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [list, liveMap, cacheSnapshot]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const rows = enriched.filter((row) => {
-      if (countryFilter !== 'ALL' && row.fedCode !== countryFilter) return false;
-      if (titleFilter !== 'ALL' && row.title !== titleFilter) return false;
-      if (!q) return true;
-      return (
-        row.player.name.toLowerCase().includes(q) ||
-        row.fedCode.toLowerCase().includes(q) ||
-        (row.fed?.name ?? '').toLowerCase().includes(q) ||
-        String(row.player.rank) === q
-      );
-    });
-
-    rows.sort((a, b) => {
-      if (sortBy === 'classical') return b.classical - a.classical;
-      if (sortBy === 'rapid') return (b.rapid ?? -1) - (a.rapid ?? -1);
-      if (sortBy === 'blitz') return (b.blitz ?? -1) - (a.blitz ?? -1);
-      if (sortBy === 'age') return a.age - b.age;
-      return a.player.rank - b.player.rank;
-    });
-    return rows;
-  }, [countryFilter, enriched, query, sortBy, titleFilter]);
+  // Keep official FIDE ranking order without filters
+  const rankedPlayers = useMemo(
+    () => [...enriched].sort((a, b) => a.player.rank - b.player.rank),
+    [enriched]
+  );
 
   const summary = useMemo(() => {
     const avg = Math.round(enriched.reduce((s, r) => s + r.classical, 0) / enriched.length);
@@ -223,8 +191,6 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
       followedPlayers
     );
 
-  const hasFilters = countryFilter !== 'ALL' || titleFilter !== 'ALL' || query.trim() !== '';
-
   return (
     <div className="space-y-3">
       {/* Category & summary header */}
@@ -241,11 +207,7 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => {
-                  setCategory(tab.id);
-                  setCountryFilter('ALL');
-                  setTitleFilter('ALL');
-                }}
+                onClick={() => setCategory(tab.id)}
                 className="min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap"
                 style={
                   active
@@ -286,106 +248,9 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
         </div>
       </div>
 
-      {/* Interactive Search + Country + Sort + Title filter bar */}
-      <div className="space-y-2">
-        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] gap-2">
-          <div className="relative">
-            <Search
-              className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              style={{color: 'var(--v3-muted)'}}
-            />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search player, nation, or rank…"
-              className="w-full min-h-[38px] pl-9 pr-8 rounded-xl text-xs v3-input"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                aria-label="Clear search"
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1"
-                style={{color: 'var(--v3-muted)'}}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          <select
-            value={countryFilter}
-            onChange={(e) => setCountryFilter(e.target.value)}
-            aria-label="Filter by country"
-            className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium v3-input"
-          >
-            <option value="ALL">All nations ({federations.length})</option>
-            {federations.map((f) => (
-              <option key={f.code} value={f.code}>
-                {f.info?.flag ?? ''} {f.info?.name ?? f.code} ({f.count})
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortKey)}
-            aria-label="Sort players"
-            className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium v3-input"
-          >
-            <option value="rank">Sort: Rank</option>
-            <option value="classical">Sort: Classical</option>
-            <option value="rapid">Sort: Rapid</option>
-            <option value="blitz">Sort: Blitz</option>
-            <option value="age">Sort: Youngest</option>
-          </select>
-        </div>
-
-        <div className="flex items-center gap-1 overflow-x-auto thin-scroll">
-          {titles.map((t) => {
-            const active = titleFilter === t;
-            return (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTitleFilter(t)}
-                className="min-h-[28px] px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
-                style={
-                  active
-                    ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                    : {backgroundColor: 'var(--v3-surface-subtle)', color: 'var(--v3-muted)'}
-                }
-              >
-                {t === 'ALL' ? 'All titles' : t}
-              </button>
-            );
-          })}
-          {hasFilters && (
-            <button
-              type="button"
-              onClick={() => {
-                setQuery('');
-                setCountryFilter('ALL');
-                setTitleFilter('ALL');
-              }}
-              className="ml-auto text-[11px] font-semibold underline shrink-0 px-2"
-              style={{color: 'var(--v3-primary)'}}
-            >
-              Reset
-            </button>
-          )}
-        </div>
-      </div>
-
       {/* Enriched Player Cards */}
-      {filtered.length === 0 ? (
-        <div className="py-10 text-center text-xs rounded-2xl v3-surface-subtle" style={{color: 'var(--v3-muted)'}}>
-          No players match those filters.
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-2">
-          {filtered.map((row) => {
+      <div className="grid grid-cols-1 gap-2">
+        {rankedPlayers.map((row) => {
             const p = row.player;
             const followed = isFollowed(p);
             const totalRecent = row.record ? row.record.wins + row.record.draws + row.record.losses : 0;
@@ -529,9 +394,8 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
                 )}
               </div>
             );
-          })}
-        </div>
-      )}
+        })}
+      </div>
     </div>
   );
 };

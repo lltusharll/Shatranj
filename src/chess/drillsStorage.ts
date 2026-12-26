@@ -1,0 +1,83 @@
+export interface WoodpeckerState {
+  cycle: number;
+  setSize: number;
+  puzzleIds: string[];
+  currentIndex: number;
+  solvedCount: number;
+  wrongCount: number;
+  cycleStartedAt: number;
+  bestCycleMs?: number;
+  history: Array<{cycle: number; elapsedMs: number; accuracy: number; completedAt: string}>;
+}
+
+export interface RepertoireMasteryEntry {
+  openingId: string;
+  attempts: number;
+  perfectRuns: number;
+  lastPracticedAt: string;
+  /** Days until next spaced-repetition review */
+  intervalDays: number;
+  nextDueAt: string;
+}
+
+const WOODPECKER_KEY = 'shatranj_woodpecker_v1';
+const REPERTOIRE_KEY = 'shatranj_repertoire_mastery_v1';
+
+export function loadWoodpeckerState(): WoodpeckerState | null {
+  try {
+    const raw = localStorage.getItem(WOODPECKER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WoodpeckerState;
+    return Array.isArray(parsed.puzzleIds) && parsed.puzzleIds.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveWoodpeckerState(state: WoodpeckerState | null): void {
+  try {
+    if (!state) localStorage.removeItem(WOODPECKER_KEY);
+    else localStorage.setItem(WOODPECKER_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadRepertoireMastery(): Record<string, RepertoireMasteryEntry> {
+  try {
+    const raw = localStorage.getItem(REPERTOIRE_KEY);
+    if (!raw) return {};
+    return (JSON.parse(raw) as Record<string, RepertoireMasteryEntry>) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveRepertoireMastery(map: Record<string, RepertoireMasteryEntry>): void {
+  try {
+    localStorage.setItem(REPERTOIRE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export function recordRepertoireAttempt(
+  openingId: string,
+  perfect: boolean
+): Record<string, RepertoireMasteryEntry> {
+  const map = loadRepertoireMastery();
+  const prev = map[openingId];
+  const nextInterval = perfect ? Math.min(30, prev ? Math.max(1, prev.intervalDays * 2) : 1) : 1;
+  const now = new Date();
+  const due = new Date(now.getTime() + nextInterval * 86400_000);
+  map[openingId] = {
+    openingId,
+    attempts: (prev?.attempts ?? 0) + 1,
+    perfectRuns: (prev?.perfectRuns ?? 0) + (perfect ? 1 : 0),
+    lastPracticedAt: now.toISOString(),
+    intervalDays: nextInterval,
+    nextDueAt: due.toISOString(),
+  };
+  saveRepertoireMastery(map);
+  return map;
+}

@@ -14,7 +14,16 @@ export type MoveClassification =
   | 'miss'
   | 'blunder';
 
-export type BoardThemeId = 'slate' | 'emerald' | 'walnut' | 'ocean';
+export type BoardThemeId =
+  | 'match'
+  | 'emerald'
+  | 'walnut'
+  | 'slate'
+  | 'ocean'
+  | 'indigo'
+  | 'sandstone'
+  | 'olive'
+  | 'rosewood';
 
 export interface BoardTheme {
   id: BoardThemeId;
@@ -26,30 +35,46 @@ export interface BoardTheme {
   selected: string;
   coordLight: string;
   coordDark: string;
+  darkPalette?: {
+    light: string;
+    dark: string;
+    lastLight: string;
+    lastDark: string;
+    coordLight: string;
+    coordDark: string;
+  };
 }
 
 export const BOARD_THEMES: Record<BoardThemeId, BoardTheme> = {
-  slate: {
-    id: 'slate',
-    name: 'Studio Slate',
-    light: '#dee3ea',
-    dark: '#7b8fa6',
-    lastLight: '#cdd8b1',
-    lastDark: '#92a878',
-    selected: 'rgba(16, 185, 129, 0.42)',
-    coordLight: '#475569',
-    coordDark: '#f1f5f9',
+  match: {
+    id: 'match',
+    name: 'Match Theme',
+    light: 'var(--board-light, #e6ebe7)',
+    dark: 'var(--board-dark, #4f7a65)',
+    lastLight: 'var(--board-last-light, #d8d5c2)',
+    lastDark: 'var(--board-last-dark, #7c8462)',
+    selected: 'var(--board-selected, rgba(79, 122, 101, 0.45))',
+    coordLight: 'var(--board-coord-light, #3a5a4a)',
+    coordDark: 'var(--board-coord-dark, #eef3ef)',
   },
   emerald: {
     id: 'emerald',
     name: 'Classic Green',
-    light: '#ebecd0',
-    dark: '#739552',
-    lastLight: '#f5f682',
-    lastDark: '#b9ca43',
-    selected: 'rgba(246, 246, 105, 0.55)',
-    coordLight: '#5a783d',
-    coordDark: '#ebecd0',
+    light: '#eeeed2',
+    dark: '#769656',
+    lastLight: '#f6f682',
+    lastDark: '#baca44',
+    selected: 'rgba(246, 246, 105, 0.52)',
+    coordLight: '#56703c',
+    coordDark: '#eeeed2',
+    darkPalette: {
+      light: '#b4bea6',
+      dark: '#526d42',
+      lastLight: '#c9d17b',
+      lastDark: '#7b8f42',
+      coordLight: '#28381e',
+      coordDark: '#e4ecd8',
+    },
   },
   walnut: {
     id: 'walnut',
@@ -59,21 +84,141 @@ export const BOARD_THEMES: Record<BoardThemeId, BoardTheme> = {
     lastLight: '#f7e58d',
     lastDark: '#c9b452',
     selected: 'rgba(20, 140, 90, 0.38)',
-    coordLight: '#8c6239',
-    coordDark: '#f0d9b5',
+    coordLight: '#7c5634',
+    coordDark: '#f5e6cc',
+    darkPalette: {
+      light: '#c2ab8e',
+      dark: '#79573c',
+      lastLight: '#d4ba72',
+      lastDark: '#9c8241',
+      coordLight: '#3c291b',
+      coordDark: '#eee0cd',
+    },
+  },
+  slate: {
+    id: 'slate',
+    name: 'Obsidian Slate',
+    light: '#e2e6ec',
+    dark: '#64748b',
+    lastLight: '#cfd9b8',
+    lastDark: '#869c77',
+    selected: 'rgba(16, 185, 129, 0.4)',
+    coordLight: '#475569',
+    coordDark: '#f1f5f9',
+    darkPalette: {
+      light: '#a4b0c0',
+      dark: '#4a5769',
+      lastLight: '#a6ba9b',
+      lastDark: '#637c66',
+      coordLight: '#202936',
+      coordDark: '#dce4ef',
+    },
   },
   ocean: {
     id: 'ocean',
-    name: 'Arctic Ice',
-    light: '#e8eef5',
-    dark: '#5d84a8',
-    lastLight: '#b9dceb',
-    lastDark: '#69a5c7',
+    name: 'Arctic Blue',
+    light: '#e6eef5',
+    dark: '#4e799e',
+    lastLight: '#bfe0ee',
+    lastDark: '#639ec0',
     selected: 'rgba(14, 165, 233, 0.42)',
-    coordLight: '#3c5e7d',
-    coordDark: '#e8eef5',
+    coordLight: '#355978',
+    coordDark: '#eef4fa',
+    darkPalette: {
+      light: '#a2b7ca',
+      dark: '#3d6180',
+      lastLight: '#9cc1d6',
+      lastDark: '#5280a1',
+      coordLight: '#1c3042',
+      coordDark: '#ddeaf5',
+    },
+  },
+  indigo: {
+    id: 'indigo',
+    name: 'Royal Indigo',
+    light: '#e8eaf2',
+    dark: '#586592',
+    lastLight: '#d4d6ee',
+    lastDark: '#7a83b2',
+    selected: 'rgba(99, 102, 241, 0.38)',
+    coordLight: '#414c70',
+    coordDark: '#f0f2f8',
+    darkPalette: {
+      light: '#a8afc9',
+      dark: '#454e75',
+      lastLight: '#b0b5db',
+      lastDark: '#5e6694',
+      coordLight: '#21263d',
+      coordDark: '#e1e4f3',
+    },
+  },
+  sandstone: {
+    id: 'sandstone',
+    name: 'Sandstone Clay',
+    light: '#f2e6d8',
+    dark: '#a67458',
+    lastLight: '#f2d9a8',
+    lastDark: '#c49a5d',
+    selected: 'rgba(194, 118, 66, 0.4)',
+    coordLight: '#754e38',
+    coordDark: '#f6ede3',
+    darkPalette: {
+      light: '#c4ae9c',
+      dark: '#78523e',
+      lastLight: '#d4b581',
+      lastDark: '#997449',
+      coordLight: '#3d271c',
+      coordDark: '#efe2d8',
+    },
+  },
+  olive: {
+    id: 'olive',
+    name: 'Sage Linen',
+    light: '#ecefe4',
+    dark: '#748466',
+    lastLight: '#e3e4b2',
+    lastDark: '#9fa86a',
+    selected: 'rgba(116, 132, 102, 0.45)',
+    coordLight: '#505e44',
+    coordDark: '#f1f4ea',
+    darkPalette: {
+      light: '#b2bba7',
+      dark: '#58664b',
+      lastLight: '#c4c887',
+      lastDark: '#7d884f',
+      coordLight: '#2a3222',
+      coordDark: '#e4e9dc',
+    },
+  },
+  rosewood: {
+    id: 'rosewood',
+    name: 'Rosewood',
+    light: '#efe3e1',
+    dark: '#8f5e5c',
+    lastLight: '#ebd0b8',
+    lastDark: '#b38172',
+    selected: 'rgba(180, 96, 92, 0.4)',
+    coordLight: '#69403e',
+    coordDark: '#f5ecea',
+    darkPalette: {
+      light: '#bfa6a4',
+      dark: '#6d4543',
+      lastLight: '#cfa990',
+      lastDark: '#946256',
+      coordLight: '#38201f',
+      coordDark: '#efe1e0',
+    },
   },
 };
+
+export function resolveBoardTheme(themeId: BoardThemeId, isDark: boolean): BoardTheme {
+  const base = BOARD_THEMES[themeId] ?? BOARD_THEMES.slate;
+  if (!isDark || !base.darkPalette) return base;
+  return {
+    ...base,
+    ...base.darkPalette,
+  };
+}
 
 export interface EvalScore {
   /** Score in centipawns from WHITE's perspective. Null when mate is found. */
@@ -193,7 +338,7 @@ export const DEFAULT_SETTINGS: EngineSettings = {
   showBadges: true,
   autoAnalyze: true,
   soundEnabled: true,
-  boardTheme: 'slate',
+  boardTheme: 'match',
   darkMode: true,
   showLiveTournaments: true,
   timeControl: TIME_CONTROL_PRESETS[0],

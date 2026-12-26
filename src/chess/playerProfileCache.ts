@@ -15,7 +15,7 @@ import {
 } from './playerLookup';
 import {FollowedPlayer, SavedGame} from './types';
 
-export const PLAYER_PROFILES_CACHE_KEY = 'shatranj_player_profiles_cache_v1';
+export const PLAYER_PROFILES_CACHE_KEY = 'shatranj_player_profiles_cache_v2';
 const PRELOAD_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const FULL_REFRESH_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
@@ -344,7 +344,14 @@ export async function fetchAndCacheFullProfile(
   const skipSocialAndFide = Boolean(options?.personal || options?.light);
 
   const [fideRes, ccBundleRes, ccGamesRes, liBundleRes, feedRes, bcRes] = await Promise.allSettled([
-    options?.personal ? Promise.resolve(null) : fetchLiveFideProfileByName(base.displayName),
+    options?.personal
+      ? Promise.resolve(null)
+      : fetchLiveFideProfileByName(base.displayName, {
+          federation: base.federation,
+          birthYear: base.birthYear,
+          title: base.title,
+          expectedRating: base.fide.standard,
+        }),
     ccUser ? fetchChessComPlayerBundle(ccUser) : Promise.resolve(null),
     ccUser ? fetchPlayerRecentChessComGames(ccUser, targetGames) : Promise.resolve([] as SavedGame[]),
     liUser ? fetchLichessPlayerBundle(liUser, targetGames) : Promise.resolve(null),

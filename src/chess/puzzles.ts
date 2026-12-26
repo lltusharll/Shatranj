@@ -82,14 +82,14 @@ export const CURATED_PUZZLE_LIST: PuzzleItem[] = [
     source: 'curated',
   },
   {
-    id: 'cp-fools-attack',
-    fen: 'r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 3 4',
-    solutionUci: ['f3f7'],
-    rating: 650,
-    themes: ['mateIn1', 'attackingF7'],
-    title: 'Classic f7 Strike',
+    id: 'cp-endgame-skewer',
+    fen: 'r3k3/8/8/8/8/8/8/4K2R w - - 0 1',
+    solutionUci: ['h1h8', 'e8d7', 'h8a8'],
+    rating: 890,
+    themes: ['endgame', 'skewer'],
+    title: 'Rook Endgame Skewer',
     explanation:
-      'The bishop on c4 defends f7, allowing Qxf7# for an immediate checkmate.',
+      'Rh8+ skewers the Black king on e8 and the undefended rook on a8 along the 8th rank. Once the king steps aside, Rxa8 wins the rook.',
     source: 'curated',
   },
   {

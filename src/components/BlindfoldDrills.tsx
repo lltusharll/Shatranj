@@ -19,11 +19,14 @@ import {
   loadBlindfoldStats,
   saveBlindfoldStats,
 } from '../chess/storage';
-import {BOARD_THEMES, Color, PieceSymbol} from '../chess/types';
+import {BoardThemeId, Color, PieceSymbol, resolveBoardTheme} from '../chess/types';
+import {useIsDarkMode} from '../chess/useIsDarkMode';
 import {ChessPiece} from './ChessPieces';
 
 interface BlindfoldDrillsProps {
   soundEnabled: boolean;
+  boardTheme?: BoardThemeId;
+  onStatsChange?: () => void;
 }
 
 type DrillMode = 'rush' | 'memory' | 'quiz' | 'techniques';
@@ -39,7 +42,7 @@ const PIECE_NAMES: Record<PieceSymbol, string> = {
   k: 'king',
 };
 
-export const BlindfoldDrills: React.FC<BlindfoldDrillsProps> = ({soundEnabled}) => {
+export const BlindfoldDrills: React.FC<BlindfoldDrillsProps> = ({soundEnabled, boardTheme = 'slate', onStatsChange}) => {
   const [mode, setMode] = useState<DrillMode>('rush');
   const [orientation, setOrientation] = useState<Color>('w');
   const [hideCoords, setHideCoords] = useState<boolean>(false);
@@ -71,7 +74,8 @@ export const BlindfoldDrills: React.FC<BlindfoldDrillsProps> = ({soundEnabled}) 
   // Persist stats whenever updated
   useEffect(() => {
     saveBlindfoldStats(stats);
-  }, [stats]);
+    onStatsChange?.();
+  }, [stats, onStatsChange]);
 
   const appendSession = (prev: BlindfoldStats, entry: Omit<BlindfoldSessionEntry, 'date'>) => [
     {date: new Date().toISOString().slice(0, 10), ...entry},
@@ -214,9 +218,10 @@ export const BlindfoldDrills: React.FC<BlindfoldDrillsProps> = ({soundEnabled}) 
     });
   };
 
+  const isDark = useIsDarkMode();
   const orderedFiles = orientation === 'w' ? FILES : [...FILES].reverse();
   const orderedRanks = orientation === 'w' ? RANKS : [...RANKS].reverse();
-  const theme = BOARD_THEMES.slate;
+  const theme = resolveBoardTheme(boardTheme, isDark);
 
   const renderInteractiveBoard = (
     onSquareClick: (sq: Square) => void,

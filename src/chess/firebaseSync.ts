@@ -3,6 +3,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  getRedirectResult,
   signOut,
   onAuthStateChanged,
   User as FirebaseUser,
@@ -11,24 +12,65 @@ import {
   getFirestore,
   doc,
   getDoc,
+  getDocs,
   getDocFromServer,
   setDoc,
   updateDoc,
+  deleteDoc,
   collection,
   query,
   where,
   limit,
   onSnapshot,
   orderBy,
-  serverTimestamp,
+  runTransaction,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import type {SavedGame} from './types';
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
-export const db = getFirestore(app, (firebaseConfig as any).firestoreDatabaseId);
+const dbId = (firebaseConfig as {firestoreDatabaseId?: string}).firestoreDatabaseId;
+export const db = dbId ? getFirestore(app, dbId) : getFirestore(app);
 export const auth = getAuth(app);
 
-// Verify Firestore connection at boot
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): FirestoreErrorInfo {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    operationType,
+    path,
+    authInfo: {
+      userId: auth.currentUser?.uid ?? null,
+      email: auth.currentUser?.email ?? null,
+    },
+  };
+  console.warn('Firestore Error:', JSON.stringify(errInfo));
+  return errInfo;
+}
+
+// Verify Firestore connection once at boot
 async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
@@ -43,11 +85,27 @@ void testConnection();
 export interface ActiveHumanPlayer {
   uid: string;
   displayName: string;
-  email?: string;
   photoURL?: string;
   status: 'online' | 'in-game' | 'offline';
   lastActive: string;
-  rating?: number;
+  rating: number;
+  rd: number;
+}
+
+export interface RoomTimeControl {
+  baseMinutes: number;
+  incrementSeconds: number;
+  label: string;
+}
+
+export interface RoomMoveEntry {
+  ply: number;
+  san: string;
+  uci: string;
+  from: string;
+  to: string;
+  promotion?: string;
+  color: 'w' | 'b';
 }
 
 export interface MultiplayerRoom {
@@ -55,29 +113,23 @@ export interface MultiplayerRoom {
   whiteUid: string;
   whiteName: string;
   whitePhoto?: string;
-  blackUid?: string;
+  whiteRating?: number;
+  whiteRd?: number;
+  blackUid: string;
   blackName?: string;
   blackPhoto?: string;
-  timeControl: {
-    baseMinutes: number;
-    incrementSeconds: number;
-    label: string;
-  };
+  blackRating?: number;
+  blackRd?: number;
+  timeControl: RoomTimeControl;
   status: 'waiting' | 'active' | 'completed' | 'aborted';
   fen: string;
-  moves: Array<{
-    ply: number;
-    san: string;
-    uci: string;
-    from: string;
-    to: string;
-    promotion?: string;
-    color: 'w' | 'b';
-  }>;
+  moves: RoomMoveEntry[];
   turn: 'w' | 'b';
   whiteTimeMs: number;
   blackTimeMs: number;
   lastMoveTimestamp: number;
+  drawOfferBy?: '' | 'w' | 'b';
+  rematchRoomId?: string;
   winner?: string;
   reason?: string;
   createdAt: string;
@@ -90,47 +142,155 @@ export interface DirectChallenge {
   fromName: string;
   fromPhoto?: string;
   fromRating?: number;
+  fromRd?: number;
   toUid: string;
   toName: string;
-  timeControl: {
-    baseMinutes: number;
-    incrementSeconds: number;
-    label: string;
-  };
-  status: 'pending' | 'accepted' | 'declined';
+  timeControl: RoomTimeControl;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled';
   roomId?: string;
   createdAt: string;
 }
 
-// ---- Authentication (Google Only) ----
-export async function signInWithGoogle(): Promise<FirebaseUser | null> {
+export interface CloudUserBundle {
+  userId: string;
+  uid?: string;
+  email?: string;
+  profile?: any;
+  settings?: any;
+  playerRating?: any;
+  puzzleStats?: any;
+  blindfoldStats?: any;
+  followedPlayers?: any[];
+  legacySavedGames?: SavedGame[];
+  savedGames: SavedGame[];
+  activeRoomId?: string;
+  updatedAt?: string;
+}
+
+const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateRoomCode(len = 6): string {
+  let out = '';
+  for (let i = 0; i < len; i++) {
+    out += ROOM_ALPHABET[Math.floor(Math.random() * ROOM_ALPHABET.length)];
+  }
+  return out;
+}
+
+function stripUndefined<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function clampStr(v: unknown, maxLen: number): string {
+  if (typeof v !== 'string') return '';
+  return v.slice(0, maxLen);
+}
+
+function clampNum(v: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function sanitizeTimeControl(tc: RoomTimeControl): RoomTimeControl {
+  const baseMinutes = Math.round(clampNum(tc?.baseMinutes, 0, 180, 5));
+  const incrementSeconds = Math.round(clampNum(tc?.incrementSeconds, 0, 120, 3));
+  const label = clampStr(tc?.label || `${baseMinutes} | ${incrementSeconds}`, 40);
+  return {baseMinutes, incrementSeconds, label};
+}
+
+function sanitizeProfileForCloud(profile: any): any {
+  if (!profile || typeof profile !== 'object') return undefined;
+  const copy: Record<string, unknown> = {...profile};
+  // Never store large base64 images inside Firestore user documents
+  if (typeof copy.avatarDataUrl === 'string' && copy.avatarDataUrl.startsWith('data:') && copy.avatarDataUrl.length > 20000) {
+    delete copy.avatarDataUrl;
+  }
+  if (typeof copy.username === 'string') copy.username = copy.username.slice(0, 80);
+  if (typeof copy.bio === 'string') copy.bio = copy.bio.slice(0, 500);
+  return stripUndefined(copy);
+}
+
+function sanitizePhotoUrl(url: unknown): string {
+  if (typeof url !== 'string') return '';
+  if (url.startsWith('data:')) return ''; // Never put base64 avatars into presence or game rooms
+  return url.slice(0, 500);
+}
+
+export function toSafeGameDocId(rawId: string): string {
+  const cleaned = rawId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  return cleaned || `game-${Date.now()}`;
+}
+
+function sanitizeSavedGameForCloud(game: SavedGame): Record<string, unknown> {
+  const id = toSafeGameDocId(game.id);
+  const docObj: Record<string, unknown> = {
+    id,
+    title: clampStr(game.title || `${game.white} vs ${game.black}`, 160),
+    white: clampStr(game.white || 'White', 100),
+    black: clampStr(game.black || 'Black', 100),
+    result: clampStr(game.result || '*', 16),
+    date: clampStr(game.date || new Date().toISOString().slice(0, 10), 32),
+    pgn: clampStr(game.pgn || '', 16000),
+    moveCount: clampNum(game.moveCount, 0, 1000, 0),
+    source: clampStr(game.source || 'local', 24),
+    updatedAt: new Date().toISOString(),
+  };
+  if (game.resultReason) docObj.resultReason = clampStr(game.resultReason, 80);
+  if (game.openingName) docObj.openingName = clampStr(game.openingName, 160);
+  if (game.playerColor === 'w' || game.playerColor === 'b') docObj.playerColor = game.playerColor;
+  if (typeof game.engineElo === 'number') docObj.engineElo = clampNum(game.engineElo, 100, 4000, 1200);
+  const g = game as SavedGame & {accuracyWhite?: number; accuracyBlack?: number; fen?: string};
+  if (typeof g.accuracyWhite === 'number') docObj.accuracyWhite = clampNum(g.accuracyWhite, 0, 100, 0);
+  if (typeof g.accuracyBlack === 'number') docObj.accuracyBlack = clampNum(g.accuracyBlack, 0, 100, 0);
+  if (g.fen) docObj.fen = clampStr(g.fen, 120);
+  return stripUndefined(docObj);
+}
+
+// ---- Authentication (Google Only — Web Popup First) ----
+export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null> {
   try {
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({prompt: 'select_account'});
-    const res = await signInWithPopup(auth, provider);
-    if (res.user) {
-      await recordUserPresence(res.user, 'online');
+    const res = await getRedirectResult(auth);
+    if (res?.user) {
       return res.user;
     }
     return null;
-  } catch (err: any) {
-    if (err?.code !== 'auth/popup-closed-by-user') {
-      console.error('Google sign-in error:', err);
-      throw err;
-    }
+  } catch (err) {
+    console.warn('Google redirect result error:', err);
     return null;
+  }
+}
+
+export async function signInWithGoogle(): Promise<FirebaseUser | null> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({prompt: 'select_account'});
+  try {
+    const res = await signInWithPopup(auth, provider);
+    return res.user ?? null;
+  } catch (err: any) {
+    if (err?.code === 'auth/popup-closed-by-user') {
+      return null;
+    }
+    if (err?.code === 'auth/popup-blocked') {
+      const blockedErr = new Error(
+        'Popup was blocked by your browser. Please allow popups for this site and click Sign in with Google again.'
+      ) as Error & {code?: string};
+      blockedErr.code = 'auth/popup-blocked';
+      throw blockedErr;
+    }
+    console.error('Google sign-in error:', err);
+    throw err;
   }
 }
 
 export async function signOutFromGoogle(): Promise<void> {
   if (auth.currentUser) {
     try {
-      await updateDoc(doc(db, 'users', auth.currentUser.uid), {
+      await updateDoc(doc(db, 'presence', auth.currentUser.uid), {
         status: 'offline',
         lastActive: new Date().toISOString(),
       });
     } catch {
-      // ignore
+      // ignore if presence doc does not exist yet
     }
   }
   await signOut(auth);
@@ -140,209 +300,373 @@ export function subscribeToAuth(callback: (user: FirebaseUser | null) => void) {
   return onAuthStateChanged(auth, callback);
 }
 
-// ---- Presence & Active Humans ----
+// ---- Lightweight Public Presence (NO email, NO savedGames, NO base64 avatar) ----
 export async function recordUserPresence(
   user: FirebaseUser,
   status: 'online' | 'in-game' | 'offline' = 'online',
-  extra?: {playerRating?: any; profile?: any}
+  extra?: {displayName?: string; rating?: number; rd?: number}
 ): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
+  const path = `presence/${user.uid}`;
   try {
-    const ref = doc(db, 'users', user.uid);
-    const data: any = {
-      userId: user.uid,
+    const payload = stripUndefined({
       uid: user.uid,
-      displayName: user.displayName || 'Chess Player',
-      email: user.email || '',
-      photoURL: user.photoURL || '',
+      displayName: clampStr(extra?.displayName || user.displayName || 'Chess Player', 80),
+      photoURL: sanitizePhotoUrl(user.photoURL),
+      rating: clampNum(extra?.rating, 400, 3500, 700),
+      rd: clampNum(extra?.rd, 30, 400, 350),
       status,
       lastActive: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    if (extra?.playerRating) data.playerRating = extra.playerRating;
-    if (extra?.profile) data.profile = extra.profile;
-
-    await setDoc(ref, data, {merge: true});
+    });
+    await setDoc(doc(db, 'presence', user.uid), payload);
   } catch (err) {
-    console.error('Failed to record user presence:', err);
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
-export function subscribeToActiveHumans(
-  myUid: string,
-  callback: (players: ActiveHumanPlayer[]) => void
-) {
-  const usersRef = collection(db, 'users');
-  // Query users ordered by updatedAt / lastActive
-  const q = query(usersRef, orderBy('lastActive', 'desc'), limit(30));
-
-  return onSnapshot(q, (snapshot) => {
+/**
+ * Quota-friendly one-shot fetch of recently active human players.
+ * Called only when the Online Lobby modal opens or user clicks Refresh
+ * (avoids continuous background listeners and 45s polling heartbeats).
+ */
+export async function fetchActiveHumans(myUid: string): Promise<ActiveHumanPlayer[]> {
+  if (!auth.currentUser) return [];
+  const path = 'presence';
+  try {
+    const q = query(collection(db, 'presence'), orderBy('lastActive', 'desc'), limit(25));
+    const snapshot = await getDocs(q);
     const now = Date.now();
-    const fifteenMins = 15 * 60 * 1000;
+    const thirtyMins = 30 * 60 * 1000;
     const players: ActiveHumanPlayer[] = [];
 
     snapshot.forEach((d) => {
       const data = d.data() as any;
-      if (data.uid === myUid) return; // skip self
+      const uid = data.uid || d.id;
+      if (uid === myUid) return;
+      if (data.status === 'offline') return;
       const lastActiveMs = data.lastActive ? new Date(data.lastActive).getTime() : 0;
-      // Consider active if updated in the last 15 mins and status is not offline
-      if (now - lastActiveMs < fifteenMins && data.status !== 'offline') {
+      if (now - lastActiveMs < thirtyMins) {
         players.push({
-          uid: data.uid || d.id,
-          displayName: data.displayName || data.username || 'Player',
-          email: data.email,
-          photoURL: data.photoURL,
-          status: data.status || 'online',
-          lastActive: data.lastActive,
-          rating: data.playerRating?.rating || 1200,
+          uid,
+          displayName: clampStr(data.displayName || 'Player', 80),
+          photoURL: sanitizePhotoUrl(data.photoURL),
+          status: data.status === 'in-game' ? 'in-game' : 'online',
+          lastActive: data.lastActive || '',
+          rating: clampNum(data.rating, 400, 3500, 700),
+          rd: clampNum(data.rd, 30, 400, 350),
         });
       }
     });
 
-    callback(players);
-  });
+    return players;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return [];
+  }
 }
 
-// ---- Stats Cross-Device Sync ----
+// ---- Private Cross-Device Sync (/users/{uid} + /users/{uid}/games/{gameId}) ----
 export async function saveUserDataToCloud(
   uid: string,
   data: {
+    email?: string;
     profile: any;
+    settings?: any;
     playerRating: any;
     puzzleStats: any;
-    savedGames: any[];
+    blindfoldStats?: any;
     followedPlayers: any[];
+    activeRoomId?: string;
   }
 ): Promise<void> {
-  // Guard: User must be signed in to Firebase Auth to save to Firestore
-  if (!auth.currentUser) {
-    return;
-  }
   const cleanUid = uid.trim();
-  if (!cleanUid) return;
+  if (!cleanUid || !auth.currentUser || auth.currentUser.uid !== cleanUid) return;
+  const path = `users/${cleanUid}`;
   try {
-    const ref = doc(db, 'users', cleanUid);
+    const payload = stripUndefined({
+      userId: cleanUid,
+      uid: cleanUid,
+      email: data.email ? clampStr(data.email, 160) : undefined,
+      profile: sanitizeProfileForCloud(data.profile),
+      settings: data.settings,
+      playerRating: data.playerRating,
+      puzzleStats: data.puzzleStats,
+      blindfoldStats: data.blindfoldStats,
+      followedPlayers: Array.isArray(data.followedPlayers) ? data.followedPlayers.slice(0, 200) : [],
+      activeRoomId: data.activeRoomId !== undefined ? clampStr(data.activeRoomId, 16) : undefined,
+      updatedAt: new Date().toISOString(),
+    });
+    await setDoc(doc(db, 'users', cleanUid), payload, {merge: true});
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function saveGameToCloud(uid: string, game: SavedGame): Promise<void> {
+  const cleanUid = uid.trim();
+  if (!cleanUid || !auth.currentUser || auth.currentUser.uid !== cleanUid || !game?.id || !game?.pgn) return;
+  const docObj = sanitizeSavedGameForCloud(game);
+  const gameDocId = String(docObj.id);
+  const path = `users/${cleanUid}/games/${gameDocId}`;
+  try {
+    await setDoc(doc(db, 'users', cleanUid, 'games', gameDocId), docObj);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteGameFromCloud(uid: string, gameId: string): Promise<void> {
+  const cleanUid = uid.trim();
+  if (!cleanUid || !auth.currentUser || auth.currentUser.uid !== cleanUid || !gameId) return;
+  const gameDocId = toSafeGameDocId(gameId);
+  const path = `users/${cleanUid}/games/${gameDocId}`;
+  try {
+    await deleteDoc(doc(db, 'users', cleanUid, 'games', gameDocId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteAllGamesFromCloud(uid: string): Promise<void> {
+  const cleanUid = uid.trim();
+  if (!cleanUid || !auth.currentUser || auth.currentUser.uid !== cleanUid) return;
+  const colPath = `users/${cleanUid}/games`;
+  try {
+    const snap = await getDocs(query(collection(db, 'users', cleanUid, 'games'), limit(200)));
+    await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+    // Also clear any legacy inline savedGames array on /users/{uid}
     await setDoc(
-      ref,
+      doc(db, 'users', cleanUid),
+      {userId: cleanUid, savedGames: [], updatedAt: new Date().toISOString()},
+      {merge: true}
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, colPath);
+  }
+}
+
+export async function fetchUserDataFromCloud(uid: string): Promise<CloudUserBundle | null> {
+  const cleanUid = uid.trim();
+  if (!cleanUid || !auth.currentUser || auth.currentUser.uid !== cleanUid) return null;
+  const userPath = `users/${cleanUid}`;
+  try {
+    const userSnap = await getDoc(doc(db, 'users', cleanUid));
+    const userData = userSnap.exists() ? (userSnap.data() as any) : null;
+
+    // Also fetch saved games subcollection (newest 200)
+    let subGames: SavedGame[] = [];
+    try {
+      const gq = query(
+        collection(db, 'users', cleanUid, 'games'),
+        orderBy('date', 'desc'),
+        limit(200)
+      );
+      const gamesSnap = await getDocs(gq);
+      subGames = gamesSnap.docs.map((d) => d.data() as SavedGame);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, `${userPath}/games`);
+    }
+
+    if (!userData && subGames.length === 0) return null;
+
+    const legacyGames: SavedGame[] = Array.isArray(userData?.savedGames) ? userData.savedGames : [];
+    const byId = new Map<string, SavedGame>();
+    for (const g of legacyGames) {
+      if (g?.id) byId.set(toSafeGameDocId(g.id), {...g, id: toSafeGameDocId(g.id)});
+    }
+    for (const g of subGames) {
+      if (g?.id) byId.set(g.id, g);
+    }
+
+    return {
+      userId: cleanUid,
+      uid: userData?.uid,
+      email: userData?.email,
+      profile: userData?.profile,
+      settings: userData?.settings,
+      playerRating: userData?.playerRating,
+      puzzleStats: userData?.puzzleStats,
+      blindfoldStats: userData?.blindfoldStats,
+      followedPlayers: Array.isArray(userData?.followedPlayers) ? userData.followedPlayers : undefined,
+      legacySavedGames: legacyGames,
+      savedGames: Array.from(byId.values()),
+      activeRoomId: typeof userData?.activeRoomId === 'string' ? userData.activeRoomId : '',
+      updatedAt: userData?.updatedAt,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, userPath);
+    return null;
+  }
+}
+
+export async function setActiveRoomIdInCloud(uid: string, roomId: string): Promise<void> {
+  const cleanUid = uid.trim();
+  if (!cleanUid || !auth.currentUser || auth.currentUser.uid !== cleanUid) return;
+  try {
+    await setDoc(
+      doc(db, 'users', cleanUid),
       {
         userId: cleanUid,
-        uid: cleanUid,
-        ...data,
+        activeRoomId: clampStr(roomId, 16),
         updatedAt: new Date().toISOString(),
       },
       {merge: true}
     );
-  } catch (err) {
-    console.warn('Cloud save skipped/failed:', err);
+  } catch {
+    // non-critical
   }
 }
 
-export async function fetchUserDataFromCloud(uid: string): Promise<any | null> {
-  const cleanUid = uid.trim();
-  if (!cleanUid) return null;
-  try {
-    const ref = doc(db, 'users', cleanUid);
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      return snap.data();
-    }
-    return null;
-  } catch (err) {
-    console.warn('Cloud fetch failed:', err);
-    return null;
-  }
-}
-
-// ---- Live Multiplayer Rooms ----
+// ---- Live Multiplayer Rooms (Transactional & Race-Safe) ----
 export async function createMultiplayerRoom(params: {
   creator: FirebaseUser;
-  timeControl: {baseMinutes: number; incrementSeconds: number; label: string};
+  creatorDisplayName?: string;
+  creatorRating?: number;
+  creatorRd?: number;
+  timeControl: RoomTimeControl;
   creatorSide?: 'w' | 'b' | 'random';
-}): Promise<string> {
-  const code = Math.random().toString(36).substring(2, 8).toUpperCase();
-  const roomRef = doc(db, 'gameRooms', code);
-  const side =
+}): Promise<{roomId: string; side: 'w' | 'b'}> {
+  const tc = sanitizeTimeControl(params.timeControl);
+  const side: 'w' | 'b' =
     params.creatorSide === 'random'
       ? Math.random() < 0.5
         ? 'w'
         : 'b'
       : params.creatorSide || 'w';
+  const baseMs = tc.baseMinutes * 60 * 1000;
+  const nowIso = new Date().toISOString();
+  const creatorName = clampStr(params.creatorDisplayName || params.creator.displayName || (side === 'w' ? 'White' : 'Black'), 80);
+  const creatorPhoto = sanitizePhotoUrl(params.creator.photoURL);
+  const creatorRating = clampNum(params.creatorRating, 400, 3500, 700);
+  const creatorRd = clampNum(params.creatorRd, 30, 400, 350);
 
-  const baseMs = params.timeControl.baseMinutes * 60 * 1000;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = generateRoomCode(6);
+    const roomRef = doc(db, 'gameRooms', code);
+    const created = await runTransaction(db, async (tx) => {
+      const existingSnap = await tx.get(roomRef);
+      if (existingSnap.exists()) return false;
 
-  const room: MultiplayerRoom = {
-    roomId: code,
-    whiteUid: side === 'w' ? params.creator.uid : '',
-    whiteName: side === 'w' ? params.creator.displayName || 'White' : '',
-    whitePhoto: side === 'w' ? params.creator.photoURL || '' : '',
-    blackUid: side === 'b' ? params.creator.uid : '',
-    blackName: side === 'b' ? params.creator.displayName || 'Black' : '',
-    blackPhoto: side === 'b' ? params.creator.photoURL || '' : '',
-    timeControl: params.timeControl,
-    status: 'waiting',
-    fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
-    moves: [],
-    turn: 'w',
-    whiteTimeMs: baseMs,
-    blackTimeMs: baseMs,
-    lastMoveTimestamp: Date.now(),
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  };
+      const room: MultiplayerRoom = {
+        roomId: code,
+        whiteUid: side === 'w' ? params.creator.uid : '',
+        whiteName: side === 'w' ? creatorName : '',
+        whitePhoto: side === 'w' ? creatorPhoto : '',
+        whiteRating: side === 'w' ? creatorRating : 1200,
+        whiteRd: side === 'w' ? creatorRd : 350,
+        blackUid: side === 'b' ? params.creator.uid : '',
+        blackName: side === 'b' ? creatorName : '',
+        blackPhoto: side === 'b' ? creatorPhoto : '',
+        blackRating: side === 'b' ? creatorRating : 1200,
+        blackRd: side === 'b' ? creatorRd : 350,
+        timeControl: tc,
+        status: 'waiting',
+        fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        moves: [],
+        turn: 'w',
+        whiteTimeMs: baseMs,
+        blackTimeMs: baseMs,
+        lastMoveTimestamp: Date.now(),
+        drawOfferBy: '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      tx.set(roomRef, room);
+      return true;
+    });
 
-  await setDoc(roomRef, room);
-  return code;
+    if (created) {
+      return {roomId: code, side};
+    }
+  }
+  throw new Error('Could not allocate a unique room code. Please try again.');
 }
 
-export async function joinMultiplayerRoom(roomId: string, user: FirebaseUser): Promise<boolean> {
+export async function joinMultiplayerRoom(
+  roomId: string,
+  user: FirebaseUser,
+  extra?: {displayName?: string; rating?: number; rd?: number}
+): Promise<{
+  side: 'w' | 'b';
+  timeControl: RoomTimeControl;
+  status: MultiplayerRoom['status'];
+} | null> {
   const code = roomId.trim().toUpperCase();
+  if (!/^[A-Z0-9]{4,16}$/.test(code)) return null;
   const roomRef = doc(db, 'gameRooms', code);
-  const snap = await getDoc(roomRef);
-  if (!snap.exists()) return false;
+  const joinName = clampStr(extra?.displayName || user.displayName || 'Player', 80);
+  const joinPhoto = sanitizePhotoUrl(user.photoURL);
+  const joinRating = clampNum(extra?.rating, 400, 3500, 700);
+  const joinRd = clampNum(extra?.rd, 30, 400, 350);
 
-  const data = snap.data() as MultiplayerRoom;
-  if (data.status === 'completed' || data.status === 'aborted') return false;
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return null;
 
-  // If user is already white or black
-  if (data.whiteUid === user.uid || data.blackUid === user.uid) {
-    return true;
-  }
+    const data = snap.data() as MultiplayerRoom;
+    const tc = data.timeControl || {baseMinutes: 5, incrementSeconds: 3, label: '5 | 3'};
 
-  // If slot available
-  if (!data.whiteUid) {
-    await updateDoc(roomRef, {
-      whiteUid: user.uid,
-      whiteName: user.displayName || 'White',
-      whitePhoto: user.photoURL || '',
-      status: 'active',
-      lastMoveTimestamp: Date.now(),
-      updatedAt: new Date().toISOString(),
-    });
-    return true;
-  } else if (!data.blackUid) {
-    await updateDoc(roomRef, {
-      blackUid: user.uid,
-      blackName: user.displayName || 'Black',
-      blackPhoto: user.photoURL || '',
-      status: 'active',
-      lastMoveTimestamp: Date.now(),
-      updatedAt: new Date().toISOString(),
-    });
-    return true;
-  }
+    if (data.status === 'completed' || data.status === 'aborted') {
+      return null;
+    }
 
-  return false;
+    // Already seated — allow rejoin
+    if (data.whiteUid === user.uid) {
+      return {side: 'w' as const, timeControl: tc, status: data.status};
+    }
+    if (data.blackUid === user.uid) {
+      return {side: 'b' as const, timeControl: tc, status: data.status};
+    }
+
+    if (data.status !== 'waiting') return null;
+
+    if (!data.whiteUid) {
+      tx.update(roomRef, {
+        whiteUid: user.uid,
+        whiteName: joinName,
+        whitePhoto: joinPhoto,
+        whiteRating: joinRating,
+        whiteRd: joinRd,
+        status: 'active',
+        lastMoveTimestamp: Date.now(),
+        updatedAt: new Date().toISOString(),
+      });
+      return {side: 'w' as const, timeControl: tc, status: 'active' as const};
+    }
+    if (!data.blackUid) {
+      tx.update(roomRef, {
+        blackUid: user.uid,
+        blackName: joinName,
+        blackPhoto: joinPhoto,
+        blackRating: joinRating,
+        blackRd: joinRd,
+        status: 'active',
+        lastMoveTimestamp: Date.now(),
+        updatedAt: new Date().toISOString(),
+      });
+      return {side: 'b' as const, timeControl: tc, status: 'active' as const};
+    }
+
+    return null;
+  });
 }
 
 export function subscribeToRoom(roomId: string, callback: (room: MultiplayerRoom | null) => void) {
   const code = roomId.trim().toUpperCase();
   const roomRef = doc(db, 'gameRooms', code);
-  return onSnapshot(roomRef, (snap) => {
-    if (snap.exists()) {
-      callback(snap.data() as MultiplayerRoom);
-    } else {
-      callback(null);
+  return onSnapshot(
+    roomRef,
+    (snap) => {
+      if (snap.exists()) {
+        callback(snap.data() as MultiplayerRoom);
+      } else {
+        callback(null);
+      }
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.GET, `gameRooms/${code}`);
     }
-  });
+  );
 }
 
 export async function makeMultiplayerMove(
@@ -363,79 +687,191 @@ export async function makeMultiplayerMove(
     winner?: string;
     reason?: string;
   }
-): Promise<void> {
+): Promise<boolean> {
   const code = roomId.trim().toUpperCase();
   const roomRef = doc(db, 'gameRooms', code);
-  const updatePayload: any = {
-    fen: moveData.nextFen,
-    turn: moveData.nextTurn,
-    whiteTimeMs: moveData.whiteTimeMs,
-    blackTimeMs: moveData.blackTimeMs,
-    lastMoveTimestamp: Date.now(),
-    updatedAt: new Date().toISOString(),
-  };
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return false;
+      const cur = snap.data() as MultiplayerRoom;
+      if (cur.status !== 'active') return false;
+      if (cur.turn !== moveData.color) return false;
+      const existingMoves = Array.isArray(cur.moves) ? cur.moves : [];
+      if (existingMoves.length !== moveData.ply - 1) return false;
 
-  if (moveData.isGameOver) {
-    updatePayload.status = 'completed';
-    updatePayload.winner = moveData.winner || '1/2-1/2';
-    updatePayload.reason = moveData.reason || 'Game over';
+      const moveEntry: RoomMoveEntry = {
+        ply: moveData.ply,
+        san: moveData.san,
+        uci: moveData.uci,
+        from: moveData.from,
+        to: moveData.to,
+        color: moveData.color,
+      };
+      if (moveData.promotion) {
+        moveEntry.promotion = moveData.promotion;
+      }
+
+      const updatePayload: Record<string, unknown> = {
+        fen: moveData.nextFen,
+        turn: moveData.nextTurn,
+        moves: [...existingMoves, moveEntry],
+        whiteTimeMs: clampNum(moveData.whiteTimeMs, 0, 10800000, cur.whiteTimeMs),
+        blackTimeMs: clampNum(moveData.blackTimeMs, 0, 10800000, cur.blackTimeMs),
+        lastMoveTimestamp: Date.now(),
+        drawOfferBy: '',
+        updatedAt: new Date().toISOString(),
+      };
+
+      if (moveData.isGameOver) {
+        updatePayload.status = 'completed';
+        updatePayload.winner = moveData.winner || '1/2-1/2';
+        updatePayload.reason = clampStr(moveData.reason || 'Game over', 100);
+      }
+
+      tx.update(roomRef, updatePayload);
+      return true;
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `gameRooms/${code}`);
+    return false;
   }
-
-  const snap = await getDoc(roomRef);
-  if (snap.exists()) {
-    const cur = snap.data() as MultiplayerRoom;
-    updatePayload.moves = [...cur.moves, {
-      ply: moveData.ply,
-      san: moveData.san,
-      uci: moveData.uci,
-      from: moveData.from,
-      to: moveData.to,
-      promotion: moveData.promotion,
-      color: moveData.color,
-    }];
-  }
-
-  await updateDoc(roomRef, updatePayload);
 }
 
 export async function resignMultiplayerRoom(
   roomId: string,
-  resigningSideOrUid: string,
-  reason: string = 'Resignation'
+  resigningSideOrUid: string
 ): Promise<void> {
   const code = roomId.trim().toUpperCase();
   const roomRef = doc(db, 'gameRooms', code);
-  const snap = await getDoc(roomRef);
-  if (!snap.exists()) return;
-  const room = snap.data() as MultiplayerRoom;
-  const isWhite = room.whiteUid === resigningSideOrUid || resigningSideOrUid === 'w';
-  const winner = isWhite ? '0-1' : '1-0';
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const room = snap.data() as MultiplayerRoom;
+      if (room.status === 'completed' || room.status === 'aborted') return;
+      const isWhite = room.whiteUid === resigningSideOrUid || resigningSideOrUid === 'w';
+      const winner = isWhite ? '0-1' : '1-0';
+      tx.update(roomRef, {
+        status: 'completed',
+        winner,
+        reason: `${isWhite ? 'White' : 'Black'} resigned`,
+        updatedAt: new Date().toISOString(),
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `gameRooms/${code}`);
+  }
+}
 
-  await updateDoc(roomRef, {
-    status: 'completed',
-    winner,
-    reason: `${isWhite ? 'White' : 'Black'} resigned (${reason})`,
-    updatedAt: new Date().toISOString(),
-  });
+export async function timeoutMultiplayerRoom(
+  roomId: string,
+  flaggedSide: 'w' | 'b'
+): Promise<void> {
+  const code = roomId.trim().toUpperCase();
+  const roomRef = doc(db, 'gameRooms', code);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const room = snap.data() as MultiplayerRoom;
+      if (room.status !== 'active') return;
+      const winner = flaggedSide === 'w' ? '0-1' : '1-0';
+      tx.update(roomRef, {
+        status: 'completed',
+        winner,
+        reason: `${flaggedSide === 'w' ? 'White' : 'Black'} ran out of time`,
+        whiteTimeMs: flaggedSide === 'w' ? 0 : room.whiteTimeMs,
+        blackTimeMs: flaggedSide === 'b' ? 0 : room.blackTimeMs,
+        updatedAt: new Date().toISOString(),
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `gameRooms/${code}`);
+  }
+}
+
+export async function abortMultiplayerRoom(roomId: string): Promise<void> {
+  const code = roomId.trim().toUpperCase();
+  const roomRef = doc(db, 'gameRooms', code);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const room = snap.data() as MultiplayerRoom;
+      if (room.status === 'completed' || room.status === 'aborted') return;
+      tx.update(roomRef, {
+        status: 'aborted',
+        winner: '*',
+        reason: 'Game aborted',
+        updatedAt: new Date().toISOString(),
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `gameRooms/${code}`);
+  }
+}
+
+export async function offerDrawInRoom(roomId: string, side: 'w' | 'b' | ''): Promise<void> {
+  const code = roomId.trim().toUpperCase();
+  const roomRef = doc(db, 'gameRooms', code);
+  try {
+    await updateDoc(roomRef, {
+      drawOfferBy: side,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `gameRooms/${code}`);
+  }
+}
+
+export async function acceptDrawInRoom(roomId: string): Promise<void> {
+  const code = roomId.trim().toUpperCase();
+  const roomRef = doc(db, 'gameRooms', code);
+  try {
+    await updateDoc(roomRef, {
+      status: 'completed',
+      winner: '1/2-1/2',
+      reason: 'Draw by agreement',
+      drawOfferBy: '',
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `gameRooms/${code}`);
+  }
+}
+
+export async function setRoomRematchId(roomId: string, rematchRoomId: string): Promise<void> {
+  const code = roomId.trim().toUpperCase();
+  const roomRef = doc(db, 'gameRooms', code);
+  try {
+    await updateDoc(roomRef, {
+      rematchRoomId: rematchRoomId.trim().toUpperCase(),
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `gameRooms/${code}`);
+  }
 }
 
 // ---- Direct Challenges ----
 export async function sendDirectChallenge(
   fromUser: FirebaseUser,
   toPlayer: ActiveHumanPlayer,
-  timeControl: {baseMinutes: number; incrementSeconds: number; label: string},
-  fromRating?: number
+  timeControl: RoomTimeControl,
+  fromMeta?: {displayName?: string; rating?: number; rd?: number}
 ): Promise<string> {
   const challengeRef = doc(collection(db, 'challenges'));
   const challenge: DirectChallenge = {
     id: challengeRef.id,
     fromUid: fromUser.uid,
-    fromName: fromUser.displayName || 'Challenger',
-    fromPhoto: fromUser.photoURL || '',
-    fromRating: fromRating || 1200,
+    fromName: clampStr(fromMeta?.displayName || fromUser.displayName || 'Challenger', 80),
+    fromPhoto: sanitizePhotoUrl(fromUser.photoURL),
+    fromRating: clampNum(fromMeta?.rating, 400, 3500, 700),
+    fromRd: clampNum(fromMeta?.rd, 30, 400, 350),
     toUid: toPlayer.uid,
-    toName: toPlayer.displayName,
-    timeControl,
+    toName: clampStr(toPlayer.displayName || 'Opponent', 80),
+    timeControl: sanitizeTimeControl(timeControl),
     status: 'pending',
     createdAt: new Date().toISOString(),
   };
@@ -447,61 +883,102 @@ export function subscribeToIncomingChallenges(
   myUid: string,
   callback: (challenges: DirectChallenge[]) => void
 ) {
-  const challengesRef = collection(db, 'challenges');
   const q = query(
-    challengesRef,
+    collection(db, 'challenges'),
     where('toUid', '==', myUid),
     where('status', '==', 'pending'),
     limit(10)
   );
 
-  return onSnapshot(q, (snapshot) => {
-    const list: DirectChallenge[] = [];
-    snapshot.forEach((d) => {
-      list.push(d.data() as DirectChallenge);
-    });
-    callback(list);
-  });
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: DirectChallenge[] = [];
+      snapshot.forEach((d) => {
+        list.push(d.data() as DirectChallenge);
+      });
+      callback(list);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'challenges');
+      callback([]);
+    }
+  );
 }
 
 export async function acceptDirectChallenge(
   challenge: DirectChallenge,
-  currentUser: FirebaseUser
+  currentUser: FirebaseUser,
+  accepterMeta?: {displayName?: string; rating?: number; rd?: number}
 ): Promise<string> {
-  // Create a room for the match
-  const roomId = await createMultiplayerRoom({
-    creator: currentUser,
-    timeControl: challenge.timeControl,
-    creatorSide: 'b', // challenger gets White, receiver gets Black
-  });
+  const tc = sanitizeTimeControl(challenge.timeControl);
+  const baseMs = tc.baseMinutes * 60 * 1000;
+  const nowIso = new Date().toISOString();
+  const blackName = clampStr(accepterMeta?.displayName || currentUser.displayName || 'Opponent', 80);
+  const blackPhoto = sanitizePhotoUrl(currentUser.photoURL);
+  const blackRating = clampNum(accepterMeta?.rating, 400, 3500, 700);
+  const blackRd = clampNum(accepterMeta?.rd, 30, 400, 350);
 
-  const roomRef = doc(db, 'gameRooms', roomId);
-  await updateDoc(roomRef, {
-    whiteUid: challenge.fromUid,
-    whiteName: challenge.fromName,
-    whitePhoto: challenge.fromPhoto || '',
-    blackUid: currentUser.uid,
-    blackName: currentUser.displayName || 'Opponent',
-    blackPhoto: currentUser.photoURL || '',
-    status: 'active',
-    lastMoveTimestamp: Date.now(),
-    updatedAt: new Date().toISOString(),
-  });
+  let allocatedRoomId = '';
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = generateRoomCode(6);
+    const roomRef = doc(db, 'gameRooms', code);
+    const ok = await runTransaction(db, async (tx) => {
+      const existingSnap = await tx.get(roomRef);
+      if (existingSnap.exists()) return false;
+      const room: MultiplayerRoom = {
+        roomId: code,
+        whiteUid: challenge.fromUid,
+        whiteName: clampStr(challenge.fromName || 'White', 80),
+        whitePhoto: sanitizePhotoUrl(challenge.fromPhoto),
+        whiteRating: clampNum(challenge.fromRating, 400, 3500, 700),
+        whiteRd: clampNum(challenge.fromRd, 30, 400, 350),
+        blackUid: currentUser.uid,
+        blackName,
+        blackPhoto,
+        blackRating,
+        blackRd,
+        timeControl: tc,
+        status: 'active',
+        fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        moves: [],
+        turn: 'w',
+        whiteTimeMs: baseMs,
+        blackTimeMs: baseMs,
+        lastMoveTimestamp: Date.now(),
+        drawOfferBy: '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      tx.set(roomRef, room);
+      return true;
+    });
+    if (ok) {
+      allocatedRoomId = code;
+      break;
+    }
+  }
+  if (!allocatedRoomId) {
+    throw new Error('Could not create challenge room. Please try again.');
+  }
 
-  // Mark challenge accepted and write roomId
-  const cRef = doc(db, 'challenges', challenge.id);
-  await updateDoc(cRef, {
+  await updateDoc(doc(db, 'challenges', challenge.id), {
     status: 'accepted',
-    roomId,
+    roomId: allocatedRoomId,
   });
 
-  return roomId;
+  return allocatedRoomId;
 }
 
 export async function declineDirectChallenge(challengeId: string): Promise<void> {
-  const cRef = doc(db, 'challenges', challengeId);
-  await updateDoc(cRef, {
+  await updateDoc(doc(db, 'challenges', challengeId), {
     status: 'declined',
+  });
+}
+
+export async function cancelDirectChallenge(challengeId: string): Promise<void> {
+  await updateDoc(doc(db, 'challenges', challengeId), {
+    status: 'cancelled',
   });
 }
 
@@ -510,11 +987,17 @@ export function subscribeToChallengeStatus(
   callback: (challenge: DirectChallenge | null) => void
 ) {
   const cRef = doc(db, 'challenges', challengeId);
-  return onSnapshot(cRef, (snap) => {
-    if (snap.exists()) {
-      callback(snap.data() as DirectChallenge);
-    } else {
-      callback(null);
+  return onSnapshot(
+    cRef,
+    (snap) => {
+      if (snap.exists()) {
+        callback(snap.data() as DirectChallenge);
+      } else {
+        callback(null);
+      }
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.GET, `challenges/${challengeId}`);
     }
-  });
+  );
 }
