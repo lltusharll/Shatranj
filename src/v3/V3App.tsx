@@ -471,7 +471,6 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
   const [setupElo, setSetupElo] = useState<number>(settings.engineElo);
   const [selectedBotId, setSelectedBotId] = useState<string>('magnus');
   const [opponentEngineMode, setOpponentEngineMode] = useState<'bot' | 'slider'>('bot');
-  const [opponentEngineMode, setOpponentEngineMode] = useState<'bot' | 'slider'>('bot');
   const [botSelectModalOpen, setBotSelectModalOpen] = useState<boolean>(false);
   const activeBot = useMemo(
     () => BOT_PROFILES.find((b) => b.id === selectedBotId) ?? BOT_PROFILES[0],
@@ -1946,12 +1945,17 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
     let cancelled = false;
     setCoachChecking(true);
     const fullStrength = {...settings, limitByElo: false, engineSkill: 20};
-    Promise.all([
-      sharedEngine.evaluateOnce(lastMv.fenBefore, 10, 2, fullStrength),
-      sharedEngine.evaluateOnce(lastMv.fenAfter, 10, 1, fullStrength),
-    ])
-      .then(([beforeLines, afterLines]) => {
-        if (cancelled) return;
+    sharedEngine
+      .evaluateOnce(lastMv.fenBefore, 8, 2, fullStrength)
+      .then(async (beforeLines) => {
+        if (cancelled) return null;
+        const afterLines = await sharedEngine.evaluateOnce(lastMv.fenAfter, 8, 1, fullStrength);
+        if (cancelled) return null;
+        return [beforeLines, afterLines] as const;
+      })
+      .then((res) => {
+        if (!res || cancelled) return;
+        const [beforeLines, afterLines] = res;
         const evalBefore = beforeLines[0]?.score;
         const evalAfter = afterLines[0]?.score;
         const bestMoveUci = beforeLines[0]?.pvUci?.[0] ?? lastMv.uci;
@@ -2413,7 +2417,6 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
       setBlackClockMs(chosenTc.baseSeconds * 1000);
       setGameRated(defaultRated);
 
-      const me = firebaseUser?.displayName || userProfile.username || 'You';
       const me = firebaseUser?.displayName || userProfile.username || 'You';
       const opponentDisplayName =
         opponentEngineMode === 'bot'
@@ -5220,64 +5223,25 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                         </div>
                       </div>
                     )}
-                  </div>
-                </div>
 
-                {/* Always-visible Incoming Draw Offer / Draw Status Banner on Board Stage */}
-                {activeTab === 'play' &&
-                  isMultiplayerGame &&
-                  multiplayerRoomId &&
-                  multiplayerRoom?.status === 'active' &&
-                  multiplayerRoom.drawOfferBy &&
-                  multiplayerRoom.drawOfferBy !== myMultiplayerSide && (
-                    <div className="w-full px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-between gap-2 text-xs shrink-0">
-                      <span className="font-semibold truncate">Opponent offered a draw</span>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => void acceptDrawInRoom(multiplayerRoomId)}
-                          className="min-h-[28px] px-2.5 rounded-lg v3-primary-btn font-semibold whitespace-nowrap"
-                        >
-                          Accept
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void offerDrawInRoom(multiplayerRoomId, '')}
-                          className="min-h-[28px] px-2.5 rounded-lg v3-surface-subtle font-semibold whitespace-nowrap"
-                        >
-                          Decline
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                {activeTab === 'play' && drawOfferStatusMsg && (
-                  <div className="w-full px-3 py-1 rounded-xl v3-surface-subtle text-[11px] font-medium text-center shrink-0">
-                    {drawOfferStatusMsg}
-                  </div>
-                )}
-
-                {/* Play with Coach Live Mentor Nudge Banner */}
-                {activeTab === 'play' && isPlayingVsCpu && coachEnabled && (coachChecking || coachNudge) && (
-                  <div className="w-full px-3 py-2 rounded-2xl border v3-surface space-y-1.5 shrink-0" style={{borderColor: coachNudge?.severity === 'blunder' ? 'rgba(239,68,68,0.45)' : 'var(--v3-primary-border)'}}>
-                    {coachChecking ? (
-                      <div className="text-xs font-medium flex items-center gap-2">
-                        <Sparkles className="w-3.5 h-3.5 animate-pulse" style={{color: 'var(--v3-primary)'}} />
-                        <span>Coach is checking {moves[moves.length - 1]?.san ?? 'your move'}…</span>
-                      </div>
-                    ) : coachNudge ? (
-                      <>
+                    {/* Play with Coach Live Mentor Nudge Overlay (positioned cleanly over board without pushing or distorting layout) */}
+                    {activeTab === 'play' && isPlayingVsCpu && coachEnabled && coachNudge && (
+                      <div
+                        className="absolute inset-x-2 bottom-2 z-30 p-3 sm:p-3.5 rounded-2xl v3-modal border shadow-2xl backdrop-blur-md space-y-2 animate-in fade-in slide-in-from-bottom-2"
+                        style={{borderColor: coachNudge.severity === 'blunder' ? 'rgba(239,68,68,0.5)' : 'var(--v3-primary-border)'}}
+                      >
                         <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className={`font-bold capitalize ${coachNudge.severity === 'blunder' ? 'text-rose-500' : 'text-amber-500'}`}>
-                            Coach: {coachNudge.severity} ({coachNudge.evalBeforeStr} → {coachNudge.evalAfterStr})
+                          <span className={`font-bold capitalize flex items-center gap-1.5 ${coachNudge.severity === 'blunder' ? 'text-rose-500' : 'text-amber-500'}`}>
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>Coach Warning: {coachNudge.severity} ({coachNudge.evalBeforeStr} → {coachNudge.evalAfterStr})</span>
                           </span>
-                          <span className="font-mono text-[11px]" style={{color: 'var(--v3-muted)'}}>
+                          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded v3-card">
                             {coachNudge.userSan}
                           </span>
                         </div>
-                        <p className="text-xs leading-snug opacity-90">{coachNudge.summary}</p>
+                        <p className="text-xs leading-snug opacity-95">{coachNudge.summary}</p>
                         {coachNudge.aiReply && (
-                          <div className="p-2 rounded-xl v3-surface-subtle text-[11.5px] leading-relaxed">
+                          <div className="p-2 rounded-xl v3-surface-subtle text-[11.5px] leading-relaxed max-h-[100px] overflow-y-auto thin-scroll">
                             {coachNudge.aiReply}
                           </div>
                         )}
@@ -5324,8 +5288,42 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                             Continue
                           </button>
                         </div>
-                      </>
-                    ) : null}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Always-visible Incoming Draw Offer / Draw Status Banner on Board Stage */}
+                {activeTab === 'play' &&
+                  isMultiplayerGame &&
+                  multiplayerRoomId &&
+                  multiplayerRoom?.status === 'active' &&
+                  multiplayerRoom.drawOfferBy &&
+                  multiplayerRoom.drawOfferBy !== myMultiplayerSide && (
+                    <div className="w-full px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-between gap-2 text-xs shrink-0">
+                      <span className="font-semibold truncate">Opponent offered a draw</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void acceptDrawInRoom(multiplayerRoomId)}
+                          className="min-h-[28px] px-2.5 rounded-lg v3-primary-btn font-semibold whitespace-nowrap"
+                        >
+                          Accept
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void offerDrawInRoom(multiplayerRoomId, '')}
+                          className="min-h-[28px] px-2.5 rounded-lg v3-surface-subtle font-semibold whitespace-nowrap"
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                {activeTab === 'play' && drawOfferStatusMsg && (
+                  <div className="w-full px-3 py-1 rounded-xl v3-surface-subtle text-[11px] font-medium text-center shrink-0">
+                    {drawOfferStatusMsg}
                   </div>
                 )}
 
@@ -5341,6 +5339,12 @@ const V3Workspace: React.FC<V3WorkspaceProps> = ({settings, setSettings}) => {
                           ? matDiffW > 0 ? `+${matDiffW}` : ''
                           : matDiffW < 0 ? `+${Math.abs(matDiffW)}` : ''}
                       </span>
+                      {activeTab === 'play' && isPlayingVsCpu && coachEnabled && coachChecking && (
+                        <span className="text-[11px] font-medium flex items-center gap-1.5" style={{color: 'var(--v3-primary)'}}>
+                          <Sparkles className="w-3.5 h-3.5 animate-pulse" />
+                          <span>Coach checking…</span>
+                        </span>
+                      )}
                       {activeTab === 'play' && gameOverText && (
                         <span className="font-semibold" style={{color: 'var(--v3-primary)'}}>
                           · {gameOverText}

@@ -283,6 +283,7 @@ export class ChessEngineManager {
   private statusListener: ((status: EngineStatus) => void) | null = null;
   private lastLines: EngineLine[] = [];
   private cloudAllowed = true;
+  private evalQueue: Promise<unknown> = Promise.resolve();
 
   setCloudAllowed(allowed: boolean) {
     this.cloudAllowed = allowed;
@@ -614,9 +615,17 @@ export class ChessEngineManager {
   }
 
   /**
-   * Single-shot MultiPV evaluation (used during Full Game Review).
+   * Single-shot MultiPV evaluation (used during Full Game Review and Coach checking).
+   * Automatically serialized via evalQueue so simultaneous evaluations never collide.
    */
   async evaluateOnce(fen: string, depth: number, multiPv: number, settings: EngineSettings): Promise<EngineLine[]> {
+    const run = () => this.executeEvaluateOnce(fen, depth, multiPv, settings);
+    const promise = this.evalQueue.then(run, run);
+    this.evalQueue = promise.catch(() => {});
+    return promise;
+  }
+
+  private async executeEvaluateOnce(fen: string, depth: number, multiPv: number, settings: EngineSettings): Promise<EngineLine[]> {
     const chess = new Chess(fen);
     if (chess.isGameOver()) {
       return [
