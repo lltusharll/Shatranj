@@ -9,6 +9,15 @@ import {ClassificationBadge} from './ClassificationBadge';
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 
+export type AnnotationColor = 'orange' | 'green' | 'red' | 'blue';
+
+export const ANNOTATION_COLOR_HEX: Record<AnnotationColor, {arrow: string; square: string; label: string}> = {
+  orange: {arrow: '#f97316', square: 'rgba(249, 115, 22, 0.44)', label: 'Orange'},
+  green: {arrow: '#10b981', square: 'rgba(16, 185, 129, 0.44)', label: 'Green'},
+  red: {arrow: '#ef4444', square: 'rgba(239, 68, 68, 0.44)', label: 'Red'},
+  blue: {arrow: '#3b82f6', square: 'rgba(59, 130, 246, 0.44)', label: 'Blue'},
+};
+
 export interface BoardArrow {
   from: string;
   to: string;
@@ -42,6 +51,13 @@ interface ChessBoardProps {
   showEngineArrows?: boolean;
   engineLines?: EngineLine[];
   hintMoveUci?: string | null;
+  /** Enable single-tap/drag board drawing with penColor */
+  penMode?: boolean;
+  penColor?: AnnotationColor;
+  clearAnnotationsSignal?: number;
+  externalArrows?: BoardArrow[];
+  externalHighlights?: Array<{square: Square; color: AnnotationColor}>;
+  onInspectSquare?: (sq: Square) => void;
   onMove: (from: Square, to: Square, promotion?: PieceSymbol) => boolean;
 }
 
@@ -59,6 +75,7 @@ interface DragState {
 interface UserArrow {
   from: Square;
   to: Square;
+  color: AnnotationColor;
 }
 
 type BoardPieceMap = Map<Square, {type: PieceSymbol; color: Color}>;
@@ -129,6 +146,12 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   showEngineArrows = true,
   engineLines = [],
   hintMoveUci,
+  penMode = false,
+  penColor = 'orange',
+  clearAnnotationsSignal = 0,
+  externalArrows = [],
+  externalHighlights = [],
+  onInspectSquare,
   onMove,
 }) => {
   const boardRef = useRef<HTMLDivElement | null>(null);
@@ -143,10 +166,21 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     openedAt: number;
   } | null>(null);
 
-  // User right-click arrows & square highlights
+  // User custom multi-color arrows & square highlights (right-click, two-finger touch, or Pen mode)
   const [userArrows, setUserArrows] = useState<UserArrow[]>([]);
-  const [userHighlights, setUserHighlights] = useState<Set<Square>>(new Set());
-  const rightDragStart = useRef<Square | null>(null);
+  const [userHighlights, setUserHighlights] = useState<Map<Square, AnnotationColor>>(() => new Map());
+  const [drawPreview, setDrawPreview] = useState<{from: Square; to: Square; color: AnnotationColor} | null>(null);
+  const drawSessionRef = useRef<{pointerId: number; from: Square; color: AnnotationColor; kind: 'right' | 'pen' | 'twofinger'} | null>(null);
+  const activeTouchPointers = useRef<Map<number, Square>>(new Map());
+  const suppressMovePointers = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    if (clearAnnotationsSignal > 0) {
+      setUserArrows([]);
+      setUserHighlights(new Map());
+      setDrawPreview(null);
+    }
+  }, [clearAnnotationsSignal]);
 
   const detectedDark = useIsDarkMode();
   const isDark = isDarkProp ?? detectedDark;
@@ -347,7 +381,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         onPremovesChange?.([...premoves, {from, to}]);
         setSelectedSq(null);
         setUserArrows([]);
-        setUserHighlights(new Set());
+        setUserHighlights(new Map());
         return true;
       }
 
@@ -366,7 +400,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       if (ok) {
         setSelectedSq(null);
         setUserArrows([]);
-        setUserHighlights(new Set());
+        setUserHighlights(new Map());
       }
       return ok;
     },
@@ -385,33 +419,96 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     [chess, interactive, isPremoveTurn, movableColor, premoves.length, projectedPieces]
   );
 
+  const resolveModifierColor = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>): AnnotationColor => {
+      if (e.shiftKey) return 'green';
+      if (e.ctrlKey || e.metaKey) return 'red';
+      if (e.altKey) return 'blue';
+      return penColor;
+    },
+    [penColor]
+  );
+
+  const commitAnnotation = useCallback((from: Square, to: Square, color: AnnotationColor) => {
+    if (from === to) {
+      setUserHighlights((prev) => {
+        const next = new Map(prev);
+        if (next.get(to) === color) next.delete(to);
+        else next.set(to, color);
+        return next;
+      });
+    } else {
+      setUserArrows((prev) => {
+        const exact = prev.find((a) => a.from === from && a.to === to && a.color === color);
+        if (exact) return prev.filter((a) => !(a.from === from && a.to === to));
+        const filtered = prev.filter((a) => !(a.from === from && a.to === to));
+        return [...filtered, {from, to, color}];
+      });
+    }
+  }, []);
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>, sq: Square) => {
-    // Right button: cancel all queued premoves if any, or draw arrow / highlight
+    if (e.pointerType === 'touch') {
+      activeTouchPointers.current.set(e.pointerId, sq);
+    }
+
+    // Two-finger touch annotation gesture: cancel piece drag/selection immediately and draw with 2nd finger
+    if (e.pointerType === 'touch' && activeTouchPointers.current.size === 2 && !penMode) {
+      for (const id of activeTouchPointers.current.keys()) {
+        suppressMovePointers.current.add(id);
+      }
+      setDrag(null);
+      setSelectedSq(null);
+      setHoverSq(null);
+      drawSessionRef.current = {pointerId: e.pointerId, from: sq, color: penColor, kind: 'twofinger'};
+      setDrawPreview({from: sq, to: sq, color: penColor});
+      boardRef.current?.setPointerCapture?.(e.pointerId);
+      return;
+    }
+
+    // Pen toggle mode (single finger touch or left click draws arrows/highlights)
+    if (penMode && e.button !== 2) {
+      const color = resolveModifierColor(e);
+      drawSessionRef.current = {pointerId: e.pointerId, from: sq, color, kind: 'pen'};
+      setDrawPreview({from: sq, to: sq, color});
+      setDrag(null);
+      setSelectedSq(null);
+      boardRef.current?.setPointerCapture?.(e.pointerId);
+      return;
+    }
+
+    // Right button: cancel all queued premoves if any, or draw arrow / highlight with modifier color
     if (e.button === 2) {
       if (premoves.length > 0) {
         onPremovesChange?.([]);
         setSelectedSq(null);
         return;
       }
-      rightDragStart.current = sq;
+      const color = resolveModifierColor(e);
+      drawSessionRef.current = {pointerId: e.pointerId, from: sq, color, kind: 'right'};
+      setDrawPreview({from: sq, to: sq, color});
       return;
     }
 
-    // Clear right-click annotations on left click
-    if (userArrows.length > 0 || userHighlights.size > 0) {
-      setUserArrows([]);
-      setUserHighlights(new Set());
+    // Clear custom annotations on regular left click (only when single pointer)
+    if (e.pointerType !== 'touch' || activeTouchPointers.current.size === 1) {
+      if (userArrows.length > 0 || userHighlights.size > 0) {
+        setUserArrows([]);
+        setUserHighlights(new Map());
+      }
     }
 
-    if (!interactive) return;
+    if (!interactive) {
+      if (!drawSessionRef.current && activeTouchPointers.current.size <= 1) {
+        onInspectSquare?.(sq);
+      }
+      return;
+    }
 
     const clickedPiece = isPremoveTurn ? projectedPieces.get(sq) : chess.get(sq);
     const isOwnPiece = Boolean(clickedPiece && (!movableColor || clickedPiece.color === movableColor));
 
-    // If a piece is already selected and user clicks a target square
-    // (on premove turn, clicking another own piece switches selection cleanly; dragging onto own piece still recaptures!)
     if (selectedSq && selectedSq !== sq && legalTargets.has(sq) && !(isPremoveTurn && isOwnPiece)) {
-      // Prevent trailing synthetic click on touch devices from hitting/dismissing a newly opened promotion picker
       e.preventDefault();
       attemptMove(selectedSq, sq);
       return;
@@ -443,7 +540,17 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (drawSessionRef.current && drawSessionRef.current.pointerId === e.pointerId) {
+      const sq = sqFromPoint(e.clientX, e.clientY);
+      if (sq) {
+        const s = drawSessionRef.current;
+        setDrawPreview((prev) => (prev && prev.to === sq ? prev : {from: s.from, to: sq, color: s.color}));
+      }
+      return;
+    }
+
     if (!drag) return;
+    if (suppressMovePointers.current.has(e.pointerId)) return;
     const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
     const sq = sqFromPoint(e.clientX, e.clientY);
     setHoverSq(sq);
@@ -460,26 +567,26 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button === 2) {
-      const start = rightDragStart.current;
-      rightDragStart.current = null;
+    if (e.pointerType === 'touch') {
+      activeTouchPointers.current.delete(e.pointerId);
+    }
+
+    if (drawSessionRef.current && drawSessionRef.current.pointerId === e.pointerId) {
+      const sess = drawSessionRef.current;
+      drawSessionRef.current = null;
+      setDrawPreview(null);
       const end = sqFromPoint(e.clientX, e.clientY);
-      if (start && end) {
-        if (start === end) {
-          setUserHighlights((prev) => {
-            const next = new Set(prev);
-            if (next.has(end)) next.delete(end);
-            else next.add(end);
-            return next;
-          });
-        } else {
-          setUserArrows((prev) => {
-            const exists = prev.find((a) => a.from === start && a.to === end);
-            if (exists) return prev.filter((a) => !(a.from === start && a.to === end));
-            return [...prev, {from: start, to: end}];
-          });
-        }
+      if (end) {
+        commitAnnotation(sess.from, end, sess.color);
       }
+      suppressMovePointers.current.delete(e.pointerId);
+      return;
+    }
+
+    if (suppressMovePointers.current.has(e.pointerId)) {
+      suppressMovePointers.current.delete(e.pointerId);
+      setDrag(null);
+      setHoverSq(null);
       return;
     }
 
@@ -498,7 +605,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     }
   };
 
-  // Combine engine arrows + hint arrow + user right-click arrows
+  // Combine engine arrows + hint arrow + external arrows + user arrows + live drag preview
   const arrows = useMemo<BoardArrow[]>(() => {
     const out: BoardArrow[] = [];
     if (hintMoveUci && hintMoveUci.length >= 4) {
@@ -514,7 +621,6 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       for (let i = maxArrows - 1; i >= 0; i--) {
         const uci = engineLines[i]?.pvUci?.[0];
         if (!uci || uci.length < 4) continue;
-        // Skip duplicate arrow if same origin/target as a stronger line
         if (out.some((a) => a.from === uci.slice(0, 2) && a.to === uci.slice(2, 4))) continue;
         out.push({
           from: uci.slice(0, 2),
@@ -524,11 +630,22 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         });
       }
     }
+    for (const ea of externalArrows) {
+      out.push(ea);
+    }
     for (const ua of userArrows) {
-      out.push({from: ua.from, to: ua.to, color: '#f97316', opacity: 0.82});
+      out.push({from: ua.from, to: ua.to, color: ANNOTATION_COLOR_HEX[ua.color].arrow, opacity: 0.84});
+    }
+    if (drawPreview && drawPreview.from !== drawPreview.to) {
+      out.push({
+        from: drawPreview.from,
+        to: drawPreview.to,
+        color: ANNOTATION_COLOR_HEX[drawPreview.color].arrow,
+        opacity: 0.68,
+      });
     }
     return out;
-  }, [engineLines, hintMoveUci, showEngineArrows, userArrows]);
+  }, [drawPreview, engineLines, externalArrows, hintMoveUci, showEngineArrows, userArrows]);
 
   const promoPieces: PieceSymbol[] = ['q', 'r', 'b', 'n'];
 
@@ -538,7 +655,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       ref={boardRef}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={() => {
+      onPointerCancel={(e) => {
+        activeTouchPointers.current.delete(e.pointerId);
+        suppressMovePointers.current.delete(e.pointerId);
+        if (drawSessionRef.current?.pointerId === e.pointerId) {
+          drawSessionRef.current = null;
+          setDrawPreview(null);
+        }
         setDrag(null);
         setHoverSq(null);
       }}
@@ -560,7 +683,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             const premoveStep = premoveDestIndex.get(sq);
             const isHover = drag?.started && hoverSq === sq;
             const isCheck = checkKingSq === sq;
-            const isUserHighlight = userHighlights.has(sq);
+            const userHighlightColor = userHighlights.get(sq);
+            const extHighlight = externalHighlights.find((h) => h.square === sq);
             const legal = legalTargets.get(sq);
             const isBeingDragged = drag?.started && drag.from === sq;
             const showBadgeHere =
@@ -598,9 +722,20 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   <div className="absolute inset-0 pointer-events-none" style={{backgroundColor: theme.selected}} />
                 )}
 
-                {/* User right-click square highlight */}
-                {isUserHighlight && (
-                  <div className="absolute inset-0 bg-amber-500/45 pointer-events-none" />
+                {/* External highlight (e.g., quiz/coach key square) */}
+                {extHighlight && !userHighlightColor && (
+                  <div
+                    className="absolute inset-0 pointer-events-none"
+                    style={{backgroundColor: ANNOTATION_COLOR_HEX[extHighlight.color].square}}
+                  />
+                )}
+
+                {/* User multi-color square highlight */}
+                {userHighlightColor && (
+                  <div
+                    className="absolute inset-0 pointer-events-none"
+                    style={{backgroundColor: ANNOTATION_COLOR_HEX[userHighlightColor].square}}
+                  />
                 )}
 
                 {/* Drag hover ring */}

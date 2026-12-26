@@ -1,8 +1,8 @@
 import React from 'react';
-import {Compass, EyeOff, List, Newspaper, Puzzle, Sparkles, Swords} from 'lucide-react';
+import {EyeOff, GraduationCap, List, Newspaper, Puzzle, Sparkles, Swords} from 'lucide-react';
 import {V3DockPosition} from './v3Theme';
 
-export type V3Tab = 'play' | 'analyze' | 'blindfold' | 'practice' | 'puzzles' | 'feed' | 'more';
+export type V3Tab = 'play' | 'analyze' | 'blindfold' | 'training' | 'puzzles' | 'feed' | 'more';
 
 interface V3DockProps {
   activeTab: V3Tab;
@@ -30,7 +30,7 @@ export const V3Dock: React.FC<V3DockProps> = ({
     {id: 'play', label: 'Play', icon: <Swords className="w-[18px] h-[18px]" />},
     {id: 'analyze', label: 'Analyze', icon: <Sparkles className="w-[18px] h-[18px]" />},
     {id: 'blindfold', label: 'Blindfold', icon: <EyeOff className="w-[18px] h-[18px]" />},
-    {id: 'practice', label: 'Practice', icon: <Compass className="w-[18px] h-[18px]" />},
+    {id: 'training', label: 'Training', icon: <GraduationCap className="w-[18px] h-[18px]" />},
     {id: 'puzzles', label: 'Puzzles', icon: <Puzzle className="w-[18px] h-[18px]" />},
     {id: 'feed', label: 'Feed', icon: <Newspaper className="w-[18px] h-[18px]" />},
     {id: 'more', label: 'More', icon: <List className="w-[18px] h-[18px]" />},

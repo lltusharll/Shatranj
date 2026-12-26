@@ -99,6 +99,7 @@ interface BoardEditorViewProps {
   onBack: () => void;
   onPlayPosition: (fen: string, playerSide: Color, engineEloOverride?: number) => void;
   onAnalyzePosition: (fen: string, orientation: Color) => void;
+  onUseInPlay?: (fen: string, playerSide: Color, engineEloOverride?: number) => void;
 }
 
 export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
@@ -108,6 +109,7 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
   onBack,
   onPlayPosition,
   onAnalyzePosition,
+  onUseInPlay,
 }) => {
   const initParsed = useMemo(
     () => parseFenPlacement(initialFen || `${START_PLACEMENT} w KQkq - 0 1`),
@@ -615,7 +617,7 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
             </div>
 
             {/* Launch Buttons */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className={`grid grid-cols-1 ${onUseInPlay ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-2`}>
               <button
                 type="button"
                 disabled={!validation.valid}
@@ -627,6 +629,19 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
                 <Play className="w-3.5 h-3.5" />
                 Play vs Stockfish
               </button>
+              {onUseInPlay && (
+                <button
+                  type="button"
+                  disabled={!validation.valid}
+                  onClick={() =>
+                    onUseInPlay(liveFen, playerSide, useCustomElo ? customElo : undefined)
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] rounded-lg v3-secondary-btn disabled:opacity-45 text-xs font-semibold transition-colors"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  Load into Play
+                </button>
+              )}
               <button
                 type="button"
                 disabled={!validation.valid}

@@ -28,7 +28,8 @@ export type V3PracticeSubTab = 'openings' | 'endgames';
 
 interface V3PracticePanelProps {
   subTab: V3PracticeSubTab;
-  onSubTabChange: (tab: V3PracticeSubTab) => void;
+  onSubTabChange?: (tab: V3PracticeSubTab) => void;
+  embeddedInPlay?: boolean;
   defaultOpponentElo: number;
   isStartPosition: boolean;
   moves: AnalyzedMove[];
@@ -42,7 +43,7 @@ interface V3PracticePanelProps {
   onResetPracticeBoard: () => void;
   onPlayCurrentPosition: (playerSide: Color, engineEloOverride?: number, isRated?: boolean) => void;
   onAnalyzeCurrentPosition: () => void;
-  onOpenBoardEditor: () => void;
+  onOpenBoardEditor?: () => void;
   savedGames?: SavedGame[];
   onStartEndgameConversionDrill?: (eg: EndgameItem) => void;
 }
@@ -73,6 +74,7 @@ function formatSanStep(san: string, plyZeroBased: number): string {
 export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
   subTab,
   onSubTabChange,
+  embeddedInPlay = false,
   defaultOpponentElo,
   isStartPosition,
   moves,
@@ -238,45 +240,49 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
   };
 
   return (
-    <div className="space-y-3.5">
-      {/* Segmented header */}
-      <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl v3-surface-subtle">
-        <button
-          type="button"
-          onClick={() => onSubTabChange('openings')}
-          className="min-h-[36px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-          style={
-            subTab === 'openings'
-              ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-              : {color: 'var(--v3-muted)'}
-          }
-        >
-          <BookOpen className="w-3.5 h-3.5" />
-          <span>Openings</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onSubTabChange('endgames')}
-          className="min-h-[36px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-          style={
-            subTab === 'endgames'
-              ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-              : {color: 'var(--v3-muted)'}
-          }
-        >
-          <Crown className="w-3.5 h-3.5" />
-          <span>Endgames</span>
-        </button>
-        <button
-          type="button"
-          onClick={onOpenBoardEditor}
-          className="min-h-[36px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-          style={{color: 'var(--v3-primary)'}}
-        >
-          <Grid className="w-3.5 h-3.5" />
-          <span>Custom</span>
-        </button>
-      </div>
+    <div className="space-y-3">
+      {/* Segmented header (hidden when Play renders its own Standard/Openings/Endgames/Custom selector) */}
+      {!embeddedInPlay && (
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl v3-surface-subtle">
+          <button
+            type="button"
+            onClick={() => onSubTabChange?.('openings')}
+            className="min-h-[36px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+            style={
+              subTab === 'openings'
+                ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
+                : {color: 'var(--v3-muted)'}
+            }
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Openings</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSubTabChange?.('endgames')}
+            className="min-h-[36px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+            style={
+              subTab === 'endgames'
+                ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
+                : {color: 'var(--v3-muted)'}
+            }
+          >
+            <Crown className="w-3.5 h-3.5" />
+            <span>Endgames</span>
+          </button>
+          {onOpenBoardEditor && (
+            <button
+              type="button"
+              onClick={onOpenBoardEditor}
+              className="min-h-[36px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+              style={{color: 'var(--v3-primary)'}}
+            >
+              <Grid className="w-3.5 h-3.5" />
+              <span>Custom</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Openings mode: mirrors Endgames with a clean category bar + scrollable list of opening titles */}
       {subTab === 'openings' && (
@@ -409,12 +415,25 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                 border: '1px solid var(--v3-primary-border)',
               }}
             >
-              <div>
-                <div className="text-[13px] font-bold">
-                  {selectedOpening.eco} · {selectedOpening.name}
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[13px] font-bold">
+                    {selectedOpening.eco} · {selectedOpening.name}
+                  </div>
+                  {selectedOpening.summary && (
+                    <p className="text-[11.5px] mt-0.5 leading-snug opacity-80">{selectedOpening.summary}</p>
+                  )}
                 </div>
-                {selectedOpening.summary && (
-                  <p className="text-[11.5px] mt-0.5 leading-snug opacity-80">{selectedOpening.summary}</p>
+                {embeddedInPlay && (
+                  <button
+                    type="button"
+                    onClick={onAnalyzeCurrentPosition}
+                    title="Inspect in Analysis"
+                    className="min-h-[28px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 v3-secondary-btn shrink-0"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>Analyze</span>
+                  </button>
                 )}
               </div>
 
@@ -451,74 +470,86 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1 p-0.5 rounded-xl v3-surface-subtle">
-                  {(['w', 'b'] as const).map((c) => (
+              {embeddedInPlay ? (
+                <div className="text-[11px] font-medium opacity-75">
+                  Loaded on board — press Start below to play from move {currentPly === 0 ? '0' : currentPly}.
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1 p-0.5 rounded-xl v3-surface-subtle">
+                      {(['w', 'b'] as const).map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setSideChoice(c)}
+                          className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold"
+                          style={
+                            sideChoice === c
+                              ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
+                              : {color: 'var(--v3-muted)'}
+                          }
+                        >
+                          {c === 'w' ? 'White' : 'Black'}
+                        </button>
+                      ))}
+                    </div>
                     <button
-                      key={c}
                       type="button"
-                      onClick={() => setSideChoice(c)}
-                      className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold"
-                      style={
-                        sideChoice === c
-                          ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                          : {color: 'var(--v3-muted)'}
-                      }
+                      onClick={() => setCustomStrength((v) => !v)}
+                      className="min-h-[30px] px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 v3-surface-subtle"
                     >
-                      {c === 'w' ? 'White' : 'Black'}
+                      <SlidersHorizontal className="w-3 h-3" />
+                      <span>{customStrength ? `${chosenElo} Elo` : `${defaultOpponentElo} Elo`}</span>
                     </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCustomStrength((v) => !v)}
-                  className="min-h-[30px] px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 v3-surface-subtle"
-                >
-                  <SlidersHorizontal className="w-3 h-3" />
-                  <span>{customStrength ? `${chosenElo} Elo` : `${defaultOpponentElo} Elo`}</span>
-                </button>
-              </div>
+                  </div>
 
-              {customStrength && (
-                <div className="space-y-1">
-                  <input
-                    type="range"
-                    min={700}
-                    max={2800}
-                    step={50}
-                    value={chosenElo}
-                    onChange={(e) => setChosenElo(Number(e.target.value))}
-                    className="w-full"
-                    style={{accentColor: 'var(--v3-primary)'}}
-                  />
-                </div>
+                  {customStrength && (
+                    <div className="space-y-1">
+                      <input
+                        type="range"
+                        min={700}
+                        max={2800}
+                        step={50}
+                        value={chosenElo}
+                        onChange={(e) => setChosenElo(Number(e.target.value))}
+                        className="w-full"
+                        style={{accentColor: 'var(--v3-primary)'}}
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onPlayCurrentPosition(sideChoice, customStrength ? chosenElo : undefined, true)
+                      }
+                      className="flex-1 min-h-[40px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 v3-primary-btn"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>Play vs Stockfish</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onAnalyzeCurrentPosition}
+                      className="min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 v3-secondary-btn"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Analyze</span>
+                    </button>
+                  </div>
+                </>
               )}
-
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onPlayCurrentPosition(sideChoice, customStrength ? chosenElo : undefined, true)
-                  }
-                  className="flex-1 min-h-[40px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 v3-primary-btn"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  <span>Play vs Stockfish</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onAnalyzeCurrentPosition}
-                  className="min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 v3-secondary-btn"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Analyze</span>
-                </button>
-              </div>
             </div>
           )}
 
           {/* Clean list of Opening Titles (mirrors Endgames layout) */}
-          <div className="space-y-1.5 max-h-[340px] overflow-y-auto thin-scroll pr-0.5">
+          <div
+            className={`space-y-1.5 ${
+              embeddedInPlay ? 'max-h-[220px]' : 'max-h-[340px]'
+            } overflow-y-auto thin-scroll pr-0.5`}
+          >
             {matchingOpenings.length === 0 ? (
               <div className="py-8 text-center space-y-2">
                 <p className="text-xs" style={{color: 'var(--v3-muted)'}}>
@@ -705,32 +736,56 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                 border: '1px solid var(--v3-primary-border)',
               }}
             >
-              <div className="text-[13px] font-bold">{selectedEndgame.name}</div>
-              <p className="text-[11.5px] opacity-80 leading-snug">
-                {selectedEndgame.playerSide === 'w' ? 'White' : 'Black'} to {selectedEndgame.goal} ·{' '}
-                {selectedEndgame.description}
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => onPlayCurrentPosition(sideChoice, chosenElo, false)}
-                  className="flex-1 min-h-[40px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 v3-primary-btn"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  <span>Practice vs Stockfish ({chosenElo})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onAnalyzeCurrentPosition}
-                  className="min-h-[40px] px-3.5 rounded-xl text-xs font-semibold v3-secondary-btn"
-                >
-                  Analyze
-                </button>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[13px] font-bold">{selectedEndgame.name}</div>
+                  <p className="text-[11.5px] opacity-80 leading-snug mt-0.5">
+                    {selectedEndgame.playerSide === 'w' ? 'White' : 'Black'} to {selectedEndgame.goal} ·{' '}
+                    {selectedEndgame.description}
+                  </p>
+                </div>
+                {embeddedInPlay && (
+                  <button
+                    type="button"
+                    onClick={onAnalyzeCurrentPosition}
+                    className="min-h-[28px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 v3-secondary-btn shrink-0"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>Analyze</span>
+                  </button>
+                )}
               </div>
+              {embeddedInPlay ? (
+                <div className="text-[11px] font-medium opacity-75">
+                  Loaded on board (~{selectedEndgame.recommendedElo} Elo suggested) — press Start below.
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onPlayCurrentPosition(sideChoice, chosenElo, false)}
+                    className="flex-1 min-h-[40px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 v3-primary-btn"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>Practice vs Stockfish ({chosenElo})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onAnalyzeCurrentPosition}
+                    className="min-h-[40px] px-3.5 rounded-xl text-xs font-semibold v3-secondary-btn"
+                  >
+                    Analyze
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
-          <div className="space-y-1.5 max-h-[380px] overflow-y-auto thin-scroll pr-0.5">
+          <div
+            className={`space-y-1.5 ${
+              embeddedInPlay ? 'max-h-[240px]' : 'max-h-[380px]'
+            } overflow-y-auto thin-scroll pr-0.5`}
+          >
             {filteredEndgames.map((eg) => {
               const active = selectedEndgame?.id === eg.id;
               return (
