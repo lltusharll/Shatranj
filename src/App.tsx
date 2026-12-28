@@ -212,6 +212,9 @@ const GamesPanel = lazy(() =>
   import('./components/GamesPanel').then((m) => ({default: m.GamesPanel}))
 );
 import {BotSelectModal} from './components/BotSelectModal';
+import {QuickStartModal} from './components/QuickStartModal';
+import {SwipeableSheet} from './components/SwipeableSheet';
+import {MobileTabSwipeWrapper} from './components/MobileTabSwipeWrapper';
 
 type AnalyzeSub = 'lines' | 'moves' | 'review';
 type MoreTool = 'menu' | 'clock' | 'editor' | 'players';
@@ -358,13 +361,26 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const [selectedProfilePlayer, setSelectedProfilePlayer] = useState<FollowedPlayer | null>(null);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [lobbyModalOpen, setLobbyModalOpen] = useState(false);
+  const [quickStartOpen, setQuickStartOpen] = useState<boolean>(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        const p = new URLSearchParams(window.location.search);
+        if (p.get('room')) return false;
+      }
+    } catch {
+      // fallback
+    }
+    return true;
+  });
 
   // Android hardware back button support for Capacitor APK
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     let removeListener: (() => Promise<void>) | null = null;
     void CapApp.addListener('backButton', ({canGoBack}) => {
-      if (profileEditorOpen) {
+      if (quickStartOpen) {
+        setQuickStartOpen(false);
+      } else if (profileEditorOpen) {
         setProfileEditorOpen(false);
       } else if (myProfileOpen) {
         setMyProfileOpen(false);
@@ -406,6 +422,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     moreTool,
     myProfileOpen,
     profileEditorOpen,
+    quickStartOpen,
     selectedProfilePlayer,
     settingsOpen,
     themeStudioOpen,
@@ -710,8 +727,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
   useEffect(() => {
     sharedEngine.setCloudAllowed(isOnline);
-    preloadTop25Profiles(isOnline).catch(() => {});
-  }, [isOnline]);
+    if (isOnline && (activeTab === 'feed' || (activeTab === 'more' && moreTool === 'players'))) {
+      preloadTop25Profiles(true).catch(() => {});
+    }
+  }, [activeTab, isOnline, moreTool]);
 
   useEffect(() => {
     saveUserProfile(userProfile);
@@ -1973,7 +1992,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (profileEditorOpen) {
+        if (quickStartOpen) {
+          e.preventDefault();
+          setQuickStartOpen(false);
+        } else if (profileEditorOpen) {
           e.preventDefault();
           setProfileEditorOpen(false);
         } else if (myProfileOpen) {
@@ -2041,6 +2063,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     moves.length,
     myProfileOpen,
     profileEditorOpen,
+    quickStartOpen,
     selectedProfilePlayer,
     settingsOpen,
     themeStudioOpen,
@@ -2972,6 +2995,9 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       elo?: number;
       rated?: boolean;
       title?: string;
+      timeControl?: TimeControlConfig;
+      botId?: string;
+      opponentMode?: 'bot' | 'slider';
     }) => {
       if (opponentType === 'human_online') {
         setLobbyModalOpen(true);
@@ -3017,16 +3043,18 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       const chosenSideRaw = opts?.side ?? setupSide;
       const resolvedSide: Color =
         chosenSideRaw === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : chosenSideRaw;
-      const matchBot =
-        opponentType === 'engine' && opponentEngineMode === 'bot' && botSelectionMode === 'random' && !opts?.elo && gameOverText
+      const effectiveOpponentMode = opts?.opponentMode ?? opponentEngineMode;
+      const matchBot = opts?.botId
+        ? BOT_PROFILES.find((b) => b.id === opts.botId) ?? activeBot
+        : opponentType === 'engine' && effectiveOpponentMode === 'bot' && botSelectionMode === 'random' && !opts?.elo && gameOverText
           ? pickRandomBotNearRating(playerRating.rating, selectedBotId)
           : activeBot;
       if (matchBot.id !== selectedBotId) {
         setSelectedBotId(matchBot.id);
       }
       const targetElo =
-        opts?.elo ?? (opponentType === 'engine' && opponentEngineMode === 'bot' ? matchBot.rating : setupElo);
-      const chosenTc = effectiveSetupTc;
+        opts?.elo ?? (opponentType === 'engine' && effectiveOpponentMode === 'bot' ? matchBot.rating : setupElo);
+      const chosenTc = opts?.timeControl ?? effectiveSetupTc;
 
       setSettings((s) => ({...s, engineElo: targetElo}));
       setInitialFen(targetFen);
@@ -3052,7 +3080,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
       const me = firebaseUser?.displayName || userProfile.username || 'You';
       const opponentDisplayName =
-        opponentEngineMode === 'bot'
+        effectiveOpponentMode === 'bot'
           ? `${matchBot.avatar} ${matchBot.name} (${matchBot.rating})`
           : `Stockfish (${targetElo} Elo)`;
 
@@ -3066,7 +3094,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         // Stockfish engine or bot opponent
         setIsPassAndPlayGame(false);
         setIsPlayingVsCpu(true);
-        setGameTitle(defaultTitle ?? (opponentEngineMode === 'bot' ? `vs ${matchBot.name}` : `vs Stockfish ${targetElo}`));
+        setGameTitle(defaultTitle ?? (effectiveOpponentMode === 'bot' ? `vs ${matchBot.name}` : `vs Stockfish ${targetElo}`));
         setWhiteLabel(resolvedSide === 'w' ? me : opponentDisplayName);
         setBlackLabel(resolvedSide === 'b' ? me : opponentDisplayName);
       }
@@ -3104,6 +3132,45 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       setupSide,
       userProfile.username,
     ]
+  );
+
+  const handleQuickStartGame = useCallback(
+    (params: {
+      opponentMode: 'slider' | 'bot';
+      elo: number;
+      botId?: string;
+      timeControl: TimeControlConfig;
+      side: Color | 'random';
+    }) => {
+      setOpponentType('engine');
+      setOpponentEngineMode(params.opponentMode);
+      setSetupElo(params.elo);
+      if (params.botId) {
+        setSelectedBotId(params.botId);
+        const b = BOT_PROFILES.find((p) => p.id === params.botId);
+        if (b) {
+          setBotSelectionMode('custom');
+          setBlackLabel(`${b.avatar} ${b.name} (${b.rating})`);
+        }
+      }
+      setSetupTc(params.timeControl);
+      setCustomTcActive(false);
+      setSetupSide(params.side);
+      setPlayPositionMode('standard');
+      setSelectedOpening(null);
+      setSelectedEndgame(null);
+      setCustomPlayFen('');
+      startNewGame({
+        side: params.side,
+        elo: params.elo,
+        rated: true,
+        timeControl: params.timeControl,
+        botId: params.botId,
+        opponentMode: params.opponentMode,
+      });
+      setQuickStartOpen(false);
+    },
+    [startNewGame]
   );
 
   const openFreeAnalysis = (fen = START_FEN, title = 'Analysis board') => {
@@ -4501,16 +4568,18 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       >
         {/* Inline Full-Width Tools */}
         {activeTab === 'blindfold' && (
-          <div className="app-surface rounded-3xl p-4 sm:p-5 max-w-4xl mx-auto">
-            <Suspense fallback={<PanelSuspenseFallback />}>
-              <BlindfoldView
-                settings={settings}
-                engineElo={settings.engineElo}
-                playerName={userProfile.username || 'You'}
-                onStatsChange={handleBlindfoldStatsChange}
-              />
-            </Suspense>
-          </div>
+          <MobileTabSwipeWrapper onClose={() => setActiveTab('play')} tabName="Blindfold">
+            <div className="app-surface rounded-3xl p-4 sm:p-5 max-w-4xl mx-auto">
+              <Suspense fallback={<PanelSuspenseFallback />}>
+                <BlindfoldView
+                  settings={settings}
+                  engineElo={settings.engineElo}
+                  playerName={userProfile.username || 'You'}
+                  onStatsChange={handleBlindfoldStatsChange}
+                />
+              </Suspense>
+            </div>
+          </MobileTabSwipeWrapper>
         )}
 
         {activeTab === 'more' && moreTool === 'clock' && (
@@ -4611,143 +4680,147 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
         {/* Unified Feed & Top 25 View */}
         {activeTab === 'feed' && (
-          <div className="app-surface rounded-3xl p-4 sm:p-6 max-w-6xl mx-auto">
-            <Suspense fallback={<PanelSuspenseFallback />}>
-              <GamesPanel
-                isOnline={isOnline}
-                boardTheme={settings.boardTheme}
-                isDark={darkMode}
-                showLiveTournaments={settings.showLiveTournaments}
-                onEnableLiveTournaments={() =>
-                  setSettings((s) => ({...s, showLiveTournaments: true}))
-                }
-                followedPlayers={followedPlayers}
-                onToggleFollow={handleToggleFollow}
-                onUpdatePlayerHandles={(id, cc, li) =>
-                  setFollowedPlayers((prev) =>
-                    prev.map((p) =>
-                      p.id === id ? {...p, chessComUsername: cc, lichessUsername: li} : p
+          <MobileTabSwipeWrapper onClose={() => setActiveTab('play')} tabName="Feed">
+            <div className="app-surface rounded-3xl p-4 sm:p-6 max-w-6xl mx-auto">
+              <Suspense fallback={<PanelSuspenseFallback />}>
+                <GamesPanel
+                  isOnline={isOnline}
+                  boardTheme={settings.boardTheme}
+                  isDark={darkMode}
+                  showLiveTournaments={settings.showLiveTournaments}
+                  onEnableLiveTournaments={() =>
+                    setSettings((s) => ({...s, showLiveTournaments: true}))
+                  }
+                  followedPlayers={followedPlayers}
+                  onToggleFollow={handleToggleFollow}
+                  onUpdatePlayerHandles={(id, cc, li) =>
+                    setFollowedPlayers((prev) =>
+                      prev.map((p) =>
+                        p.id === id ? {...p, chessComUsername: cc, lichessUsername: li} : p
+                      )
                     )
-                  )
-                }
-                onLoadGame={loadSavedGame}
-                onOpenFindPlayer={() => {
-                  setActiveTab('more');
-                  setMoreTool('players');
-                }}
-                onOpenPlayerProfile={setSelectedProfilePlayer}
-                onOpenPlayerByName={handleOpenPlayerByName}
-                onEnableOnlineMode={() =>
-                  setUserProfile((prev) => ({
-                    ...prev,
-                    preferredMode: 'online',
-                    updatedAt: new Date().toISOString(),
-                  }))
-                }
-              />
-            </Suspense>
-          </div>
+                  }
+                  onLoadGame={loadSavedGame}
+                  onOpenFindPlayer={() => {
+                    setActiveTab('more');
+                    setMoreTool('players');
+                  }}
+                  onOpenPlayerProfile={setSelectedProfilePlayer}
+                  onOpenPlayerByName={handleOpenPlayerByName}
+                  onEnableOnlineMode={() =>
+                    setUserProfile((prev) => ({
+                      ...prev,
+                      preferredMode: 'online',
+                      updatedAt: new Date().toISOString(),
+                    }))
+                  }
+                />
+              </Suspense>
+            </div>
+          </MobileTabSwipeWrapper>
         )}
 
         {/* More Hub Menu */}
         {activeTab === 'more' && moreTool === 'menu' && (
-          <div className="app-surface rounded-3xl p-4 sm:p-6 max-w-xl mx-auto space-y-3">
-            <div className="flex items-center justify-between">
-              <h1 className="font-display text-lg font-bold">More</h1>
-              <button
-                type="button"
-                onClick={() =>
-                  setUserProfile((prev) => ({
-                    ...prev,
-                    preferredMode: (prev.preferredMode ?? 'online') === 'online' ? 'offline' : 'online',
-                    updatedAt: new Date().toISOString(),
-                  }))
-                }
-                className="min-h-[30px] px-2.5 rounded-xl app-surface-subtle text-[11px] font-semibold inline-flex items-center gap-1.5"
-              >
-                {isOnline ? (
-                  <Wifi className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
-                ) : (
-                  <WifiOff className="w-3.5 h-3.5 text-amber-500" />
-                )}
-                <span>{isOnline ? 'Online Mode' : 'Offline Mode'}</span>
-              </button>
-            </div>
-
-            <div className="space-y-1.5">
-              {[
-                {
-                  label: 'Feed & Games',
-                  desc: `Top 25, Live FIDE & ${followedPlayers.length} followed`,
-                  icon: <Newspaper className="w-4 h-4" />,
-                  onClick: () => setActiveTab('feed'),
-                },
-                {
-                  label: 'Puzzles',
-                  desc: `Streak ${puzzleStats.streak} · Solved ${puzzleStats.solvedCount}`,
-                  icon: <Puzzle className="w-4 h-4" />,
-                  onClick: () => setActiveTab('puzzles'),
-                },
-                {
-                  label: 'Theme Studio & Dock',
-                  desc: `${theme.surfaceMode === 'glass' ? 'Glass' : 'Solid'} · Dock ${theme.dockPosition} · ${theme.primary.toUpperCase()}`,
-                  icon: <Palette className="w-4 h-4" />,
-                  onClick: () => setThemeStudioOpen(true),
-                },
-                {
-                  label: 'Chess Clock',
-                  desc: 'Standalone over-the-board clock',
-                  icon: <Clock className="w-4 h-4" />,
-                  onClick: () => setMoreTool('clock'),
-                },
-                {
-                  label: 'Board Editor',
-                  desc: 'Build custom FEN positions',
-                  icon: <Grid3X3 className="w-4 h-4" />,
-                  onClick: () => setMoreTool('editor'),
-                },
-                {
-                  label: 'Import PGN / FEN',
-                  desc: 'Load any game to analyze',
-                  icon: <Upload className="w-4 h-4" />,
-                  onClick: () => setImportOpen(true),
-                },
-                {
-                  label: 'Export Current PGN',
-                  desc: 'Download current moves',
-                  icon: <Download className="w-4 h-4" />,
-                  onClick: handleExportCurrentPgn,
-                },
-                {
-                  label: 'Settings',
-                  desc: 'Engine depth, sound & backup',
-                  icon: <Settings className="w-4 h-4" />,
-                  onClick: () => setSettingsOpen(true),
-                },
-              ].map((item) => (
+          <MobileTabSwipeWrapper onClose={() => setActiveTab('play')} tabName="More">
+            <div className="app-surface rounded-3xl p-4 sm:p-6 max-w-xl mx-auto space-y-3">
+              <div className="flex items-center justify-between">
+                <h1 className="font-display text-lg font-bold">More</h1>
                 <button
-                  key={item.label}
                   type="button"
-                  onClick={item.onClick}
-                  className="w-full min-h-[56px] px-3 rounded-2xl app-surface-subtle flex items-center gap-3 text-left hover:opacity-90 transition-opacity"
+                  onClick={() =>
+                    setUserProfile((prev) => ({
+                      ...prev,
+                      preferredMode: (prev.preferredMode ?? 'online') === 'online' ? 'offline' : 'online',
+                      updatedAt: new Date().toISOString(),
+                    }))
+                  }
+                  className="min-h-[30px] px-2.5 rounded-xl app-surface-subtle text-[11px] font-semibold inline-flex items-center gap-1.5"
                 >
-                  <span
-                    className="w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0"
-                    style={{backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}}
-                  >
-                    {item.icon}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-semibold truncate">{item.label}</div>
-                    <div className="text-xs truncate" style={{color: 'var(--app-muted)'}}>
-                      {item.desc}
-                    </div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 opacity-45 shrink-0" />
+                  {isOnline ? (
+                    <Wifi className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
+                  ) : (
+                    <WifiOff className="w-3.5 h-3.5 text-amber-500" />
+                  )}
+                  <span>{isOnline ? 'Online Mode' : 'Offline Mode'}</span>
                 </button>
-              ))}
+              </div>
+
+              <div className="space-y-1.5">
+                {[
+                  {
+                    label: 'Feed & Games',
+                    desc: `Top 25, Live FIDE & ${followedPlayers.length} followed`,
+                    icon: <Newspaper className="w-4 h-4" />,
+                    onClick: () => setActiveTab('feed'),
+                  },
+                  {
+                    label: 'Puzzles',
+                    desc: `Streak ${puzzleStats.streak} · Solved ${puzzleStats.solvedCount}`,
+                    icon: <Puzzle className="w-4 h-4" />,
+                    onClick: () => setActiveTab('puzzles'),
+                  },
+                  {
+                    label: 'Theme Studio & Dock',
+                    desc: `${theme.surfaceMode === 'glass' ? 'Glass' : 'Solid'} · Dock ${theme.dockPosition} · ${theme.primary.toUpperCase()}`,
+                    icon: <Palette className="w-4 h-4" />,
+                    onClick: () => setThemeStudioOpen(true),
+                  },
+                  {
+                    label: 'Chess Clock',
+                    desc: 'Standalone over-the-board clock',
+                    icon: <Clock className="w-4 h-4" />,
+                    onClick: () => setMoreTool('clock'),
+                  },
+                  {
+                    label: 'Board Editor',
+                    desc: 'Build custom FEN positions',
+                    icon: <Grid3X3 className="w-4 h-4" />,
+                    onClick: () => setMoreTool('editor'),
+                  },
+                  {
+                    label: 'Import PGN / FEN',
+                    desc: 'Load any game to analyze',
+                    icon: <Upload className="w-4 h-4" />,
+                    onClick: () => setImportOpen(true),
+                  },
+                  {
+                    label: 'Export Current PGN',
+                    desc: 'Download current moves',
+                    icon: <Download className="w-4 h-4" />,
+                    onClick: handleExportCurrentPgn,
+                  },
+                  {
+                    label: 'Settings',
+                    desc: 'Engine depth, sound & backup',
+                    icon: <Settings className="w-4 h-4" />,
+                    onClick: () => setSettingsOpen(true),
+                  },
+                ].map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={item.onClick}
+                    className="w-full min-h-[56px] px-3 rounded-2xl app-surface-subtle flex items-center gap-3 text-left hover:opacity-90 transition-opacity"
+                  >
+                    <span
+                      className="w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0"
+                      style={{backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}}
+                    >
+                      {item.icon}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-semibold truncate">{item.label}</div>
+                      <div className="text-xs truncate" style={{color: 'var(--app-muted)'}}>
+                        {item.desc}
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 opacity-45 shrink-0" />
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          </MobileTabSwipeWrapper>
         )}
 
         {/* Primary Board + Workspace Split Layout (Fits 1 Viewport cleanly, zero vertical page scroll) */}
@@ -5384,6 +5457,14 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                             </span>
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => setQuickStartOpen(true)}
+                          className="w-full min-h-[40px] rounded-2xl text-xs font-semibold app-card app-hover border border-transparent inline-flex items-center justify-center gap-2"
+                        >
+                          <Swords className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
+                          <span>Quick Match Dialog</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => openFreeAnalysis()}
@@ -6067,11 +6148,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
             <div className="w-full lg:h-full flex flex-col lg:flex-row items-center lg:items-start justify-start lg:justify-center gap-2 lg:gap-6 min-h-0">
               {/* Board Column: Board + immediate transport bar cleanly aligned; Coach/notes scroll smoothly below */}
               <div
-                className={`min-w-0 w-full mx-auto lg:mx-0 lg:h-full lg:overflow-y-auto thin-scroll lg:pr-1 pb-2 flex flex-col items-center justify-start gap-1.5 sm:gap-2 ${
-                  theme.dockPosition === 'bottom'
-                    ? 'max-w-[min(100%,calc(100dvh-296px))] lg:max-w-[min(100%,calc(100dvh-304px))]'
-                    : 'max-w-[min(100%,calc(100dvh-262px))] md:max-w-[min(100%,calc(100dvh-226px))] lg:max-w-[min(100%,calc(100dvh-238px))]'
-                }`}
+                className="min-w-0 w-full max-w-[min(100vw-2rem,100dvh-200px)] lg:max-w-[min(100%,calc(100vh-160px))] mx-auto lg:mx-0 lg:h-full lg:overflow-y-auto thin-scroll lg:pr-1 pb-2 flex flex-col items-center justify-center gap-1.5 sm:gap-2"
               >
                 {/* Compact Stage Context Strip right below Top Bar (zero empty top void) */}
                 <div className="w-full app-surface-subtle rounded-2xl px-3 py-1.5 flex items-center justify-between gap-2.5 shrink-0">
@@ -6431,48 +6508,85 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                           : 'Game over';
 
                       return (
-                        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-black/28 backdrop-blur-[2px]">
-                          <div className="relative rounded-2xl app-modal px-6 py-5 text-center shadow-lg min-w-[210px] max-w-[280px] w-full space-y-2">
+                        <div className="absolute inset-0 z-20 flex items-center justify-center p-3 sm:p-4 bg-black/35 backdrop-blur-[2px] animate-in fade-in duration-200">
+                          <div className="relative rounded-3xl app-modal p-5 sm:p-6 text-center shadow-2xl border app-border min-w-[240px] max-w-[320px] w-full space-y-3.5">
                             <button
                               type="button"
                               onClick={() => setDismissedResultKey(overlayKey)}
-                              aria-label="Dismiss result overlay"
-                              className="absolute top-2.5 right-2.5 w-7 h-7 rounded-lg inline-flex items-center justify-center app-muted hover:opacity-100 opacity-70 transition-opacity"
+                              aria-label="Cancel and close dialog"
+                              className="absolute top-3 right-3 w-7 h-7 rounded-full app-surface-subtle inline-flex items-center justify-center app-muted hover:opacity-100 opacity-70 transition-opacity"
                             >
                               <X className="w-4 h-4" />
                             </button>
 
-                            <div className="font-mono text-3xl font-bold tracking-wider tabular-nums leading-none pt-1">
-                              {scoreDisplay}
+                            {/* Score & Outcome Header */}
+                            <div className="space-y-1">
+                              <div className="font-mono text-3xl font-bold tracking-wider tabular-nums leading-none">
+                                {scoreDisplay}
+                              </div>
+                              <div className="text-sm font-bold flex items-center justify-center gap-1.5">
+                                <span>{headline}</span>
+                                {reason && (
+                                  <span className="text-xs font-normal app-muted">· {reason}</span>
+                                )}
+                              </div>
                             </div>
-                            <div className="text-sm font-semibold">{headline}</div>
-                            {reason && (
-                              <div className="text-xs app-muted">{reason}</div>
-                            )}
 
+                            {/* Review Question & Actions */}
                             {isPlayCompleted ? (
-                              <div className="flex items-center justify-center gap-2 pt-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setDismissedResultKey(overlayKey);
-                                    setActiveTab('analyze');
-                                    setAnalyzeSub('moves');
-                                  }}
-                                  className="min-h-[34px] px-3.5 rounded-xl app-card text-xs font-semibold hover:opacity-85 transition-opacity whitespace-nowrap"
-                                >
-                                  Analyze
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setDismissedResultKey(null);
-                                    startNewGame();
-                                  }}
-                                  className="min-h-[34px] px-3.5 rounded-xl app-primary-btn text-xs font-semibold whitespace-nowrap"
-                                >
-                                  New Game
-                                </button>
+                              <div className="space-y-2.5 pt-1">
+                                <div className="p-3 rounded-2xl app-surface-subtle space-y-1 text-center">
+                                  <div
+                                    className="flex items-center justify-center gap-1.5 font-bold text-xs"
+                                    style={{color: 'var(--app-primary)'}}
+                                  >
+                                    <Sparkles className="w-3.5 h-3.5" />
+                                    <span>Review this game?</span>
+                                  </div>
+                                  <p className="text-[11px] app-muted leading-tight">
+                                    Check move quality, accuracies, and find key missed tactics.
+                                  </p>
+                                </div>
+
+                                {/* Actions: OK to start review, Cancel to dismiss */}
+                                <div className="space-y-2 pt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDismissedResultKey(overlayKey);
+                                      setActiveTab('analyze');
+                                      setAnalyzeSub('review');
+                                      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                                        setMobileSheetOpen(true);
+                                      }
+                                      void handleRunReview();
+                                    }}
+                                    className="w-full min-h-[42px] rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-2 shadow-md hover:opacity-95 transition-all"
+                                  >
+                                    <Sparkles className="w-4 h-4" />
+                                    <span>OK · Review Game</span>
+                                  </button>
+
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setDismissedResultKey(overlayKey)}
+                                      className="flex-1 min-h-[34px] rounded-xl app-surface-subtle text-xs font-medium hover:opacity-85 transition-opacity"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setDismissedResultKey(null);
+                                        startNewGame();
+                                      }}
+                                      className="flex-1 min-h-[34px] rounded-xl app-card text-xs font-semibold hover:opacity-85 transition-opacity"
+                                    >
+                                      New Game
+                                    </button>
+                                  </div>
+                                </div>
                               </div>
                             ) : (
                               <div className="flex items-center justify-center gap-2 pt-2">
@@ -7236,48 +7350,15 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                 </div>
               </aside>
 
-              {/* Mobile Slide-Up Rounded Overlay Sheet (all four corners visibly rounded) */}
-              {mobileSheetOpen && (
-                <div
-                  className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end p-2 pb-[max(0.65rem,env(safe-area-inset-bottom))]"
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label={panelTitle}
-                >
-                  <button
-                    type="button"
-                    aria-label="Close panel"
-                    onClick={() => setMobileSheetOpen(false)}
-                    className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
-                  />
-                  <div
-                    className="relative z-10 w-full max-h-[80dvh] flex flex-col rounded-[28px] app-surface overflow-hidden"
-                    style={{boxShadow: 'var(--app-dock-shadow)'}}
-                  >
-                    <div className="pt-2.5 pb-1 flex justify-center shrink-0">
-                      <div className="w-10 h-1 rounded-full opacity-30" style={{backgroundColor: 'var(--app-text)'}} />
-                    </div>
-                    <div
-                      className="px-4 pb-2.5 flex items-center justify-between border-b shrink-0"
-                      style={{borderColor: 'var(--app-border-subtle)'}}
-                    >
-                      <h2 className="font-display text-sm font-bold">{panelTitle}</h2>
-                      <button
-                        type="button"
-                        onClick={() => setMobileSheetOpen(false)}
-                        aria-label="Close"
-                        className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl hover:opacity-80"
-                        style={{color: 'var(--app-muted)'}}
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                    <div className="flex-1 min-h-0 overflow-y-auto thin-scroll p-4">
-                      {panelBody}
-                    </div>
-                  </div>
-                </div>
-              )}
+              {/* Mobile Slide-Up Rounded Overlay Sheet with Fluid Swipe-Down-to-Dismiss */}
+              <SwipeableSheet
+                open={mobileSheetOpen}
+                onClose={() => setMobileSheetOpen(false)}
+                title={panelTitle}
+                maxHeight="82dvh"
+              >
+                {panelBody}
+              </SwipeableSheet>
             </div>
           );
         })()}
@@ -7510,6 +7591,17 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         initialJoinCode={inviteJoinCode}
       />
 
+      <QuickStartModal
+        open={quickStartOpen}
+        onClose={() => setQuickStartOpen(false)}
+        userRating={playerRating.rating}
+        initialElo={setupElo}
+        selectedBotId={selectedBotId}
+        onSelectBot={(bot) => handleSelectBot(bot, 'custom')}
+        onOpenBotCatalog={() => setBotSelectModalOpen(true)}
+        onStartGame={handleQuickStartGame}
+      />
+
       <BotSelectModal
         open={botSelectModalOpen}
         selectedBotId={selectedBotId}
@@ -7530,11 +7622,14 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
           localStorage.setItem('shatranj_auth_logged_in', 'true');
           const nextProfile = {
             ...userProfile,
-            username: userProfile.username?.trim() ? userProfile.username : u.displayName || 'Player',
+            username: userProfile.username?.trim() && userProfile.username !== 'Player' ? userProfile.username : u.displayName || '',
             avatarDataUrl: userProfile.avatarDataUrl || u.photoURL || undefined,
-            setupCompleted: true,
+            setupCompleted: Boolean(userProfile.setupCompleted && userProfile.username?.trim() && userProfile.username !== 'Player'),
           };
           setUserProfile(nextProfile);
+          if (!nextProfile.setupCompleted || !nextProfile.username.trim()) {
+            setProfileEditorOpen(true);
+          }
           void recordUserPresence(u, 'online', {
             displayName: nextProfile.username || u.displayName || 'Player',
             rating: playerRating.rating,
