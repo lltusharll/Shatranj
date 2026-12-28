@@ -115,7 +115,7 @@ export const EvalChart: React.FC<EvalChartProps> = ({
           {displayPoint && (
             <span
               className="font-mono font-bold tabular-nums shrink-0"
-              style={{color: 'var(--v3-primary, #059669)'}}
+              style={{color: 'var(--app-primary, #059669)'}}
             >
               {displayPoint.ply > 0 ? `${Math.ceil(displayPoint.ply / 2)}.${displayPoint.color === 'b' ? '..' : ''} ${displayPoint.san} ` : 'Start '}
               {displayPoint.label}
@@ -149,8 +149,8 @@ export const EvalChart: React.FC<EvalChartProps> = ({
                 style={
                   filter === f.id
                     ? {
-                        backgroundColor: 'var(--v3-primary, #059669)',
-                        color: 'var(--v3-primary-ink, #ffffff)',
+                        backgroundColor: 'var(--app-primary, #059669)',
+                        color: 'var(--app-primary-ink, #ffffff)',
                       }
                     : undefined
                 }
@@ -165,8 +165,8 @@ export const EvalChart: React.FC<EvalChartProps> = ({
       <div
         className="w-full rounded-xl bg-slate-100/80 dark:bg-slate-900/90 border border-slate-300/70 dark:border-slate-800 overflow-hidden"
         style={{
-          backgroundColor: 'var(--v3-input-bg, rgba(241, 245, 249, 0.85))',
-          borderColor: 'var(--v3-border-subtle, rgba(148, 163, 184, 0.28))',
+          backgroundColor: 'var(--app-input-bg, rgba(241, 245, 249, 0.85))',
+          borderColor: 'var(--app-border-subtle, rgba(148, 163, 184, 0.28))',
         }}
       >
         <svg
@@ -234,7 +234,7 @@ export const EvalChart: React.FC<EvalChartProps> = ({
                 y1="0"
                 x2={activePoint.x}
                 y2={height}
-                stroke="var(--v3-primary, #10b981)"
+                stroke="var(--app-primary, #10b981)"
                 strokeWidth="1.5"
                 strokeDasharray="2 2"
               />
@@ -242,7 +242,7 @@ export const EvalChart: React.FC<EvalChartProps> = ({
                 cx={activePoint.x}
                 cy={activePoint.y}
                 r="3.8"
-                fill="var(--v3-primary, #10b981)"
+                fill="var(--app-primary, #10b981)"
                 stroke="#ffffff"
                 strokeWidth="1.2"
               />

@@ -52,11 +52,11 @@ const ToggleRow: React.FC<ToggleRowProps> = ({label, desc, checked, onChange}) =
   >
     <div className="min-w-0">
       <div className="text-xs font-medium">{label}</div>
-      {desc && <div className="text-[11px] v3-muted">{desc}</div>}
+      {desc && <div className="text-[11px] app-muted">{desc}</div>}
     </div>
     <span
       className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors"
-      style={{backgroundColor: checked ? 'var(--v3-primary)' : 'rgba(128,136,132,0.35)'}}
+      style={{backgroundColor: checked ? 'var(--app-primary)' : 'rgba(128,136,132,0.35)'}}
     >
       <span
         className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
@@ -143,16 +143,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       aria-label="Settings"
     >
       <div
-        className="w-full sm:max-w-[460px] max-h-[88dvh] flex flex-col v3-modal rounded-t-2xl sm:rounded-2xl overflow-hidden pb-[env(safe-area-inset-bottom)] sm:pb-0"
+        className="w-full sm:max-w-[460px] max-h-[88dvh] flex flex-col app-modal rounded-t-2xl sm:rounded-2xl overflow-hidden pb-[env(safe-area-inset-bottom)] sm:pb-0"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b v3-border-subtle">
+        <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b app-border-subtle">
           <h2 className="font-display text-base font-semibold tracking-tight">Settings</h2>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg v3-muted v3-hover transition-colors"
+            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg app-muted app-hover transition-colors"
             aria-label="Close settings"
           >
             <X className="w-4 h-4" />
@@ -163,10 +163,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="flex-1 overflow-y-auto thin-scroll px-5 py-5 space-y-6">
           {/* Player Profile & Lichess Glicko-2 Rating */}
           <section className="space-y-3">
-            <h3 className="text-xs font-semibold v3-muted">Profile &amp; Lichess rating</h3>
+            <h3 className="text-xs font-semibold app-muted">Profile &amp; Lichess rating</h3>
             <div className="space-y-3">
               <div className="relative">
-                <User className="w-3.5 h-3.5 v3-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <User className="w-3.5 h-3.5 app-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   maxLength={24}
@@ -174,30 +174,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChange={(e) => update('playerName', e.target.value)}
                   placeholder="Your name"
                   aria-label="Your player name"
-                  className="w-full pl-9 pr-3 py-2 text-sm rounded-lg v3-input"
+                  className="w-full pl-9 pr-3 py-2 text-sm rounded-lg app-input"
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-3 p-3.5 rounded-xl v3-card">
+              <div className="grid grid-cols-3 gap-3 p-3.5 rounded-xl app-card">
                 <div>
-                  <div className="text-[11px] v3-muted">Rating</div>
+                  <div className="text-[11px] app-muted">Rating</div>
                   <div className="font-display text-lg font-bold tabular-nums">
                     {formatLichessRating(playerRating)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] v3-muted">Peak</div>
+                  <div className="text-[11px] app-muted">Peak</div>
                   <div className="font-display text-lg font-bold tabular-nums">{playerRating.peakRating}</div>
                 </div>
                 <div>
-                  <div className="text-[11px] v3-muted">W / D / L</div>
+                  <div className="text-[11px] app-muted">W / D / L</div>
                   <div className="font-mono text-xs font-semibold tabular-nums pt-1">
                     {playerRating.wins} / {playerRating.draws} / {playerRating.losses}
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between text-[11px] v3-muted">
+              <div className="flex items-center justify-between text-[11px] app-muted">
                 <span className="tabular-nums">
                   Glicko-2 deviation: ±{Math.round(playerRating.rd)}
                   {playerRating.rd > 110 ? ' (provisional)' : ''}
@@ -205,7 +205,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   type="button"
                   onClick={onResetRating}
-                  className="inline-flex items-center gap-1 v3-muted hover:text-rose-500 transition-colors"
+                  className="inline-flex items-center gap-1 app-muted hover:text-rose-500 transition-colors"
                 >
                   <RotateCcw className="w-3 h-3" />
                   Reset rating
@@ -213,18 +213,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Complete Profile Backup / Restore */}
-              <div className="pt-2 border-t v3-border-subtle space-y-2">
-                <div className="space-y-0.5 text-[11px] v3-muted">
+              <div className="pt-2 border-t app-border-subtle space-y-2">
+                <div className="space-y-0.5 text-[11px] app-muted">
                   <div>Backup &amp; restore (saved on this device)</div>
                   <div className="text-[10.5px] opacity-80">
-                    Includes settings, rating, games, puzzle &amp; blindfold stats, and followed players.
+                    Includes settings, rating, games, puzzle/training/repertoire progress, blindfold stats, and followed players.
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={onExportProfile}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg v3-card text-xs font-medium hover:opacity-85 transition-opacity"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg app-card text-xs font-medium hover:opacity-85 transition-opacity"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Export profile
@@ -232,7 +232,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg v3-card text-xs font-medium hover:opacity-85 transition-opacity"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg app-card text-xs font-medium hover:opacity-85 transition-opacity"
                   >
                     <Upload className="w-3.5 h-3.5" />
                     Import profile
@@ -253,20 +253,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </section>
 
-          <hr className="v3-border-subtle" />
+          <hr className="app-border-subtle" />
 
           {/* Appearance — Light / Dark & Board Theme */}
           <section className="space-y-2.5">
-            <h3 className="text-xs font-semibold v3-muted">Theme</h3>
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl v3-card">
+            <h3 className="text-xs font-semibold app-muted">Theme</h3>
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl app-card">
               <button
                 type="button"
                 onClick={() => update('darkMode', false)}
                 className="inline-flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold transition-all"
                 style={
                   !settings.darkMode
-                    ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                    : {color: 'var(--v3-muted)'}
+                    ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                    : {color: 'var(--app-muted)'}
                 }
               >
                 <Sun className="w-3.5 h-3.5" />
@@ -278,8 +278,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="inline-flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold transition-all"
                 style={
                   settings.darkMode
-                    ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                    : {color: 'var(--v3-muted)'}
+                    ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                    : {color: 'var(--app-muted)'}
                 }
               >
                 <Moon className="w-3.5 h-3.5" />
@@ -288,7 +288,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             <div className="pt-2 space-y-2">
-              <div className="text-[11px] font-semibold v3-muted">Board theme</div>
+              <div className="text-[11px] font-semibold app-muted">Board theme</div>
               <div className="grid grid-cols-3 gap-2">
                 {(Object.keys(BOARD_THEMES) as BoardThemeId[]).map((id) => {
                   const t = resolveBoardTheme(id, settings.darkMode);
@@ -301,8 +301,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="flex flex-col items-center gap-1.5 p-2 rounded-xl border text-center transition-all"
                       style={
                         active
-                          ? {backgroundColor: 'var(--v3-primary-soft)', borderColor: 'var(--v3-primary-border)'}
-                          : {backgroundColor: 'var(--v3-surface-subtle)', borderColor: 'var(--v3-border-subtle)'}
+                          ? {backgroundColor: 'var(--app-primary-soft)', borderColor: 'var(--app-primary-border)'}
+                          : {backgroundColor: 'var(--app-surface-subtle)', borderColor: 'var(--app-border-subtle)'}
                       }
                     >
                       <span className="grid grid-cols-2 grid-rows-2 w-8 h-8 rounded-md overflow-hidden shrink-0 ring-1 ring-black/15">
@@ -321,11 +321,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </section>
 
-          <hr className="v3-border-subtle" />
+          <hr className="app-border-subtle" />
 
           {/* Engine & Strength */}
           <section className="space-y-4">
-            <h3 className="text-xs font-semibold v3-muted">Engine &amp; strength</h3>
+            <h3 className="text-xs font-semibold app-muted">Engine &amp; strength</h3>
 
             <ToggleRow
               label="Adaptive opponent rating"
@@ -338,7 +338,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <label className="space-y-1.5 block pt-1">
                 <div className="flex justify-between text-xs">
                   <span className="font-medium">Fixed computer Elo</span>
-                  <span className="font-mono tabular-nums v3-accent-text">
+                  <span className="font-mono tabular-nums app-accent-text">
                     {settings.engineElo}
                   </span>
                 </div>
@@ -357,7 +357,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       engineSkill: Math.max(0, Math.min(20, Math.round(((elo - 700) / 2100) * 20))),
                     });
                   }}
-                  className="w-full v3-range"
+                  className="w-full app-range"
                 />
               </label>
             )}
@@ -371,30 +371,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="w-full text-left px-3 py-2.5 rounded-xl border transition-colors"
                   style={
                     settings.backend === b.id
-                      ? {backgroundColor: 'var(--v3-primary-soft)', borderColor: 'var(--v3-primary-border)'}
-                      : {backgroundColor: 'var(--v3-surface-subtle)', borderColor: 'var(--v3-border-subtle)'}
+                      ? {backgroundColor: 'var(--app-primary-soft)', borderColor: 'var(--app-primary-border)'}
+                      : {backgroundColor: 'var(--app-surface-subtle)', borderColor: 'var(--app-border-subtle)'}
                   }
                 >
                   <div className="text-xs font-semibold flex items-center justify-between gap-2">
                     <span>{b.label}</span>
                     {b.id === 'full-stockfish' && cacheInfo.cached && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-mono v3-accent-text">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-mono app-accent-text">
                         <Check className="w-3 h-3" />
                         {formatBytesMb(cacheInfo.sizeBytes)}
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] v3-muted">{b.desc}</div>
+                  <div className="text-[11px] app-muted">{b.desc}</div>
                 </button>
               ))}
             </div>
 
             {/* On-demand Full Stockfish 18 NNUE Download & Browser Cache */}
-            <div className="p-3 rounded-xl v3-card space-y-2.5">
+            <div className="p-3 rounded-xl app-card space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-xs font-semibold">Full Stockfish 18 (Offline Cache)</div>
-                  <div className="text-[11px] v3-muted">
+                  <div className="text-[11px] app-muted">
                     {!cacheInfo.supported
                       ? 'Browser Cache Storage is unavailable here.'
                       : cacheInfo.cached
@@ -406,13 +406,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {downloading && downloadProgress && (
                 <div className="space-y-1.5">
-                  <div className="h-1.5 w-full rounded-full overflow-hidden" style={{backgroundColor: 'var(--v3-border)'}}>
+                  <div className="h-1.5 w-full rounded-full overflow-hidden" style={{backgroundColor: 'var(--app-border)'}}>
                     <div
                       className="h-full transition-[width] duration-200"
-                      style={{width: `${downloadProgress.percent ?? 15}%`, backgroundColor: 'var(--v3-primary)'}}
+                      style={{width: `${downloadProgress.percent ?? 15}%`, backgroundColor: 'var(--app-primary)'}}
                     />
                   </div>
-                  <div className="flex items-center justify-between text-[11px] font-mono v3-muted">
+                  <div className="flex items-center justify-between text-[11px] font-mono app-muted">
                     <span className="inline-flex items-center gap-1.5">
                       <Loader2 className="w-3 h-3 animate-spin" />
                       {downloadProgress.stage === 'saving'
@@ -444,7 +444,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="button"
                         onClick={() => update('backend', 'full-stockfish')}
                         className={`flex-1 inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
-                          settings.backend === 'full-stockfish' ? 'v3-primary-btn' : 'v3-secondary-btn'
+                          settings.backend === 'full-stockfish' ? 'app-primary-btn' : 'app-secondary-btn'
                         }`}
                       >
                         {settings.backend === 'full-stockfish' ? (
@@ -460,7 +460,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="button"
                         onClick={handleRemoveFull}
                         aria-label="Remove cached Full Stockfish"
-                        className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 rounded-lg border v3-border text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 rounded-lg border app-border text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         Remove
@@ -470,7 +470,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={handleDownloadFull}
-                      className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg v3-primary-btn text-xs font-semibold transition-colors"
+                      className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg app-primary-btn text-xs font-semibold transition-colors"
                     >
                       <Download className="w-3.5 h-3.5" />
                       Download Full Stockfish (~99 MB)
@@ -482,7 +482,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {settings.backend === 'custom-uci' && (
               <div className="space-y-1.5">
-                <label className="text-xs font-medium v3-muted block" htmlFor="custom-uci-url">
+                <label className="text-xs font-medium app-muted block" htmlFor="custom-uci-url">
                   Custom UCI worker script URL
                 </label>
                 <input
@@ -491,7 +491,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   value={settings.customUrl}
                   onChange={(e) => update('customUrl', e.target.value)}
                   placeholder="https://example.com/stockfish-17-single.js"
-                  className="w-full px-3 py-2 text-xs rounded-lg v3-input"
+                  className="w-full px-3 py-2 text-xs rounded-lg app-input"
                 />
               </div>
             )}
@@ -500,7 +500,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <label className="space-y-1.5 block">
                 <div className="flex justify-between text-[11px]">
                   <span className="font-medium">Lines</span>
-                  <span className="font-mono tabular-nums v3-accent-text">{settings.multiPv}</span>
+                  <span className="font-mono tabular-nums app-accent-text">{settings.multiPv}</span>
                 </div>
                 <input
                   type="range"
@@ -508,14 +508,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   max={5}
                   value={settings.multiPv}
                   onChange={(e) => update('multiPv', Number(e.target.value))}
-                  className="w-full v3-range"
+                  className="w-full app-range"
                 />
               </label>
 
               <label className="space-y-1.5 block">
                 <div className="flex justify-between text-[11px]">
                   <span className="font-medium">Depth</span>
-                  <span className="font-mono tabular-nums v3-accent-text">{settings.analysisDepth}</span>
+                  <span className="font-mono tabular-nums app-accent-text">{settings.analysisDepth}</span>
                 </div>
                 <input
                   type="range"
@@ -523,14 +523,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   max={20}
                   value={settings.analysisDepth}
                   onChange={(e) => update('analysisDepth', Number(e.target.value))}
-                  className="w-full v3-range"
+                  className="w-full app-range"
                 />
               </label>
 
               <label className="space-y-1.5 block">
                 <div className="flex justify-between text-[11px]">
                   <span className="font-medium">Review</span>
-                  <span className="font-mono tabular-nums v3-accent-text">{settings.reviewDepth}</span>
+                  <span className="font-mono tabular-nums app-accent-text">{settings.reviewDepth}</span>
                 </div>
                 <input
                   type="range"
@@ -538,18 +538,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   max={14}
                   value={settings.reviewDepth}
                   onChange={(e) => update('reviewDepth', Number(e.target.value))}
-                  className="w-full v3-range"
+                  className="w-full app-range"
                 />
               </label>
             </div>
           </section>
 
-          <hr className="v3-border-subtle" />
+          <hr className="app-border-subtle" />
 
           {/* Preferences Toggles */}
           <section className="space-y-1">
-            <h3 className="text-xs font-semibold v3-muted mb-1.5">Play &amp; analysis</h3>
-            <p className="text-[11px] v3-muted pb-1">
+            <h3 className="text-xs font-semibold app-muted mb-1.5">Play &amp; analysis</h3>
+            <p className="text-[11px] app-muted pb-1">
               The evaluation bar automatically appears only in Analyze and Review mode so your board stays unobstructed while playing.
             </p>
             <ToggleRow
@@ -568,34 +568,65 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onChange={(v) => update('autoAnalyze', v)}
             />
             <ToggleRow
+              label="Coach on board"
+              desc="Runs locally with Stockfish (works offline) and compares your move against the best line from the same position"
+              checked={Boolean(settings.coachEnabled)}
+              onChange={(v) => update('coachEnabled', v)}
+            />
+            <ToggleRow
               label="Sound effects"
               checked={settings.soundEnabled}
               onChange={(v) => update('soundEnabled', v)}
             />
           </section>
 
-          <hr className="v3-border-subtle" />
+          <hr className="app-border-subtle" />
+
+          {/* Desktop Keyboard Shortcuts */}
+          <section className="space-y-2">
+            <h3 className="text-xs font-semibold app-muted">Keyboard shortcuts</h3>
+            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+              {[
+                ['← / →', 'Step back / forward'],
+                ['Home / End', 'Jump to start / latest'],
+                ['F', 'Flip board'],
+                ['Esc', 'Close open panel'],
+              ].map(([keys, desc]) => (
+                <div
+                  key={keys}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg app-card"
+                >
+                  <span className="app-muted truncate">{desc}</span>
+                  <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded app-surface-subtle shrink-0">
+                    {keys}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <hr className="app-border-subtle" />
 
           {/* Offline Cache & Optional Online Features */}
           <section className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold v3-muted">Offline &amp; online sync</h3>
+              <h3 className="text-xs font-semibold app-muted">Offline &amp; online sync</h3>
               <span
                 className={`inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full ${
-                  isOnline ? 'v3-accent-soft' : 'v3-card v3-muted'
+                  isOnline ? 'app-accent-soft' : 'app-card app-muted'
                 }`}
-                style={isOnline ? {color: 'var(--v3-primary)'} : undefined}
+                style={isOnline ? {color: 'var(--app-primary)'} : undefined}
               >
                 {isOnline ? <Radio className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
                 {isOnline ? 'Online' : 'Offline'}
               </span>
             </div>
 
-            <div className="p-3 rounded-xl v3-card space-y-2.5">
-              <div className="text-[11px] v3-muted leading-relaxed">
+            <div className="p-3 rounded-xl app-card space-y-2.5">
+              <div className="text-[11px] app-muted leading-relaxed">
                 Shatranj works offline out of the box. Pull fresh daily &amp; tactical puzzles whenever connected to store them locally for offline use.
               </div>
-              <div className="flex items-center justify-between text-[11px] v3-muted">
+              <div className="flex items-center justify-between text-[11px] app-muted">
                 <span>Cached online puzzles: {cachedPuzzlesCount}</span>
                 <span>
                   {lastSyncAt ? `Last sync: ${new Date(lastSyncAt).toLocaleDateString()}` : 'Not synced yet'}
@@ -605,7 +636,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 onClick={onSyncLatestData}
                 disabled={syncingData || !isOnline}
-                className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg v3-primary-btn disabled:opacity-50 text-xs font-semibold transition-colors"
+                className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg app-primary-btn disabled:opacity-50 text-xs font-semibold transition-colors"
               >
                 {syncingData ? (
                   <>

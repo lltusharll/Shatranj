@@ -41,7 +41,7 @@ const MiniLineChart: React.FC<{
 }> = ({points, peak, low, scope}) => {
   if (points.length < 2) {
     return (
-      <div className="h-[88px] rounded-xl border border-dashed v3-border flex items-center justify-center text-[11px] v3-muted text-center px-3">
+      <div className="h-[88px] rounded-xl border border-dashed app-border flex items-center justify-center text-[11px] app-muted text-center px-3">
         {scope === 'online'
           ? 'At least 2 rated online games are needed to chart your online rating trend.'
           : 'Play 2+ rated games to chart your rating trend.'}
@@ -63,22 +63,22 @@ const MiniLineChart: React.FC<{
   const area = `${d} L ${coords[coords.length - 1].x.toFixed(1)} ${h - pad} L ${coords[0].x.toFixed(1)} ${h - pad} Z`;
 
   return (
-    <div className="rounded-xl v3-card p-2.5">
-      <div className="flex items-center justify-between text-[10.5px] v3-muted mb-1 font-mono tabular-nums">
+    <div className="rounded-xl app-card p-2.5">
+      <div className="flex items-center justify-between text-[10.5px] app-muted mb-1 font-mono tabular-nums">
         <span>Low {low}</span>
         <span>Peak {peak}</span>
       </div>
       <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-[84px] block">
         <defs>
           <linearGradient id="ratingAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--v3-primary)" stopOpacity="0.32" />
-            <stop offset="100%" stopColor="var(--v3-primary)" stopOpacity="0.02" />
+            <stop offset="0%" stopColor="var(--app-primary)" stopOpacity="0.32" />
+            <stop offset="100%" stopColor="var(--app-primary)" stopOpacity="0.02" />
           </linearGradient>
         </defs>
         <path d={area} fill="url(#ratingAreaGrad)" />
-        <path d={d} fill="none" stroke="var(--v3-primary)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+        <path d={d} fill="none" stroke="var(--app-primary)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
         {coords.slice(-1).map((c) => (
-          <circle key="last" cx={c.x} cy={c.y} r="3.5" fill="var(--v3-primary)" stroke="var(--v3-drawer-bg)" strokeWidth="1.5" />
+          <circle key="last" cx={c.x} cy={c.y} r="3.5" fill="var(--app-primary)" stroke="var(--app-drawer-bg)" strokeWidth="1.5" />
         ))}
       </svg>
     </div>
@@ -91,7 +91,7 @@ const AccuracyChart: React.FC<{points: AccuracyPoint[]; scope: 'app' | 'online' 
 }) => {
   if (points.length === 0) {
     return (
-      <div className="h-[72px] rounded-xl border border-dashed v3-border flex items-center justify-center text-[11px] v3-muted text-center px-3">
+      <div className="h-[72px] rounded-xl border border-dashed app-border flex items-center justify-center text-[11px] app-muted text-center px-3">
         {scope === 'online'
           ? 'Open any fetched online game in Analysis and run Game Review to populate online accuracy.'
           : 'Run Game Review on your games to track accuracy over time.'}
@@ -111,14 +111,14 @@ const AccuracyChart: React.FC<{points: AccuracyPoint[]; scope: 'app' | 'online' 
   }));
   const d = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
   return (
-    <div className="rounded-xl v3-card p-2.5">
-      <div className="flex items-center justify-between text-[10.5px] v3-muted mb-1 tabular-nums">
+    <div className="rounded-xl app-card p-2.5">
+      <div className="flex items-center justify-between text-[10.5px] app-muted mb-1 tabular-nums">
         <span>Reviewed accuracy ({points.length} {points.length === 1 ? 'game' : 'games'})</span>
         <span className="font-mono">Last {points[points.length - 1].accuracy.toFixed(1)}%</span>
       </div>
       <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-[72px] block">
         {coords.length > 1 && (
-          <path d={d} fill="none" stroke="var(--v3-secondary)" strokeWidth="1.8" strokeLinejoin="round" />
+          <path d={d} fill="none" stroke="var(--app-secondary)" strokeWidth="1.8" strokeLinejoin="round" />
         )}
         {coords.map((c) => (
           <circle
@@ -126,8 +126,8 @@ const AccuracyChart: React.FC<{points: AccuracyPoint[]; scope: 'app' | 'online' 
             cx={c.x}
             cy={c.y}
             r="3.2"
-            fill={c.result === 'W' ? 'var(--v3-primary)' : c.result === 'L' ? '#f43f5e' : '#94a3b8'}
-            stroke="var(--v3-drawer-bg)"
+            fill={c.result === 'W' ? 'var(--app-primary)' : c.result === 'L' ? '#f43f5e' : '#94a3b8'}
+            stroke="var(--app-drawer-bg)"
             strokeWidth="0.9"
           />
         ))}
@@ -222,7 +222,7 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
     <div className="space-y-5">
       {/* Scope Switcher */}
       <div className="flex items-center justify-between gap-2">
-        <div className="inline-flex items-center p-0.5 rounded-xl v3-card">
+        <div className="inline-flex items-center p-0.5 rounded-xl app-card">
           {(
             [
               {id: 'app' as const, label: 'This App'},
@@ -237,8 +237,8 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
               className="min-h-[30px] px-3 rounded-lg text-[11px] font-semibold transition-colors"
               style={
                 scope === s.id
-                  ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                  : {color: 'var(--v3-muted)'}
+                  ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                  : {color: 'var(--app-muted)'}
               }
             >
               {s.label}
@@ -252,16 +252,16 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
               onClick={onRefreshOnline}
               disabled={!isOnline || loadingOnline}
               title="Refresh online games"
-              className="p-1.5 rounded-lg v3-muted v3-hover disabled:opacity-40"
+              className="p-1.5 rounded-lg app-muted app-hover disabled:opacity-40"
             >
               {loadingOnline ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" style={{color: 'var(--v3-primary)'}} />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" style={{color: 'var(--app-primary)'}} />
               ) : (
                 <RefreshCw className="w-3.5 h-3.5" />
               )}
             </button>
           )}
-          <span className="text-[11px] font-mono v3-muted tabular-nums">
+          <span className="text-[11px] font-mono app-muted tabular-nums">
             {analytics.totalGames} {analytics.totalGames === 1 ? 'game' : 'games'}
           </span>
         </div>
@@ -269,34 +269,34 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
 
       {/* Unlinked account prompt */}
       {scope !== 'app' && !hasOnlineAccounts ? (
-        <div className="py-10 px-4 rounded-2xl border border-dashed v3-border text-center space-y-3">
-          <p className="text-xs v3-muted max-w-xs mx-auto leading-relaxed">
+        <div className="py-10 px-4 rounded-2xl border border-dashed app-border text-center space-y-3">
+          <p className="text-xs app-muted max-w-xs mx-auto leading-relaxed">
             Link your Chess.com or Lichess username in your profile to calculate online game stats, openings, time management, and rating trends.
           </p>
           {onEditProfile && (
             <button
               type="button"
               onClick={onEditProfile}
-              className="min-h-[36px] px-4 rounded-xl v3-primary-btn text-xs font-semibold transition-colors"
+              className="min-h-[36px] px-4 rounded-xl app-primary-btn text-xs font-semibold transition-colors"
             >
               Link accounts
             </button>
           )}
         </div>
       ) : scope !== 'app' && hasOnlineAccounts && loadingOnline && analytics.totalGames === 0 ? (
-        <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs v3-muted">
-          <Loader2 className="w-5 h-5 animate-spin" style={{color: 'var(--v3-primary)'}} />
+        <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs app-muted">
+          <Loader2 className="w-5 h-5 animate-spin" style={{color: 'var(--app-primary)'}} />
           <span>Fetching your online games &amp; stats…</span>
         </div>
       ) : scope !== 'app' && hasOnlineAccounts && analytics.totalGames === 0 && !loadingOnline ? (
-        <div className="py-8 px-4 rounded-2xl border border-dashed v3-border text-center space-y-3">
+        <div className="py-8 px-4 rounded-2xl border border-dashed app-border text-center space-y-3">
           {!isOnline ? (
             <div className="inline-flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400 font-medium">
               <WifiOff className="w-3.5 h-3.5" />
               <span>You are in Offline mode or disconnected — go online to fetch Chess.com &amp; Lichess games.</span>
             </div>
           ) : (
-            <p className="text-xs v3-muted">
+            <p className="text-xs app-muted">
               No recent standard Chess games found for your linked Chess.com / Lichess account yet.
             </p>
           )}
@@ -305,7 +305,7 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
               <button
                 type="button"
                 onClick={onRefreshOnline}
-                className="min-h-[34px] px-3.5 rounded-xl v3-card text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-85"
+                className="min-h-[34px] px-3.5 rounded-xl app-card text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-85"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Refresh online games</span>
@@ -332,17 +332,17 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
               {platformSummary.map((card) => (
                 <div
                   key={card.id}
-                  className="p-2.5 rounded-xl v3-accent-soft flex items-center justify-between gap-2"
+                  className="p-2.5 rounded-xl app-accent-soft flex items-center justify-between gap-2"
                 >
                   <div className="min-w-0">
                     <div className="text-[11px] font-bold">
                       {card.platform} · {card.control}
                     </div>
-                    <div className="text-[10px] v3-muted truncate tabular-nums">
+                    <div className="text-[10px] app-muted truncate tabular-nums">
                       {card.sub}
                     </div>
                   </div>
-                  <div className="font-mono text-base font-bold tabular-nums shrink-0 v3-accent-text">
+                  <div className="font-mono text-base font-bold tabular-nums shrink-0 app-accent-text">
                     {card.rating}
                   </div>
                 </div>
@@ -379,7 +379,7 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
 
           {/* Core KPI Grid */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <div className="p-3 rounded-xl v3-card">
+            <div className="p-3 rounded-xl app-card">
               <div className="text-[10.5px] text-slate-500">{ratingLabel}</div>
               <div className="font-mono text-lg font-bold tabular-nums mt-0.5">
                 {analytics.ratingCurrent > 0 ? analytics.ratingCurrent : '—'}
@@ -388,14 +388,14 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
                 {analytics.ratingPeak > 0 ? `Peak ${analytics.ratingPeak}` : 'Recent games'}
               </div>
             </div>
-            <div className="p-3 rounded-xl v3-card">
+            <div className="p-3 rounded-xl app-card">
               <div className="text-[10.5px] text-slate-500">Win Rate</div>
               <div className="font-mono text-lg font-bold tabular-nums mt-0.5">{analytics.winRate}%</div>
               <div className="text-[10px] font-mono text-slate-400">
                 {analytics.wins}W·{analytics.draws}D·{analytics.losses}L
               </div>
             </div>
-            <div className="p-3 rounded-xl v3-card">
+            <div className="p-3 rounded-xl app-card">
               <div className="text-[10.5px] text-slate-500">Avg Accuracy</div>
               <div className="font-mono text-lg font-bold tabular-nums mt-0.5">
                 {analytics.avgAccuracy !== null ? `${analytics.avgAccuracy}%` : '—'}
@@ -404,7 +404,7 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
                 {analytics.avgEstElo ? `Est. ${analytics.avgEstElo}` : `${analytics.reviewedGames} reviewed`}
               </div>
             </div>
-            <div className="p-3 rounded-xl v3-card">
+            <div className="p-3 rounded-xl app-card">
               <div className="text-[10.5px] text-slate-500">Score %</div>
               <div className="font-mono text-lg font-bold tabular-nums mt-0.5">{analytics.scorePct}%</div>
               <div className="text-[10px] font-mono text-slate-400">
@@ -415,7 +415,7 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
 
       {/* Streaks & Puzzles Ribbon */}
       <div className="grid grid-cols-3 gap-2">
-        <div className="p-2.5 rounded-xl v3-card">
+        <div className="p-2.5 rounded-xl app-card">
           <div className="text-[10px] text-slate-500 flex items-center gap-1">
             <Flame className="w-3 h-3 text-amber-500" />
             <span>Current Streak</span>
@@ -426,13 +426,13 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
               : '—'}
           </div>
         </div>
-        <div className="p-2.5 rounded-xl v3-card">
+        <div className="p-2.5 rounded-xl app-card">
           <div className="text-[10px] text-slate-500">Best Win Streak</div>
           <div className="font-mono text-sm font-bold tabular-nums mt-0.5">
             {analytics.longestWinStreak}
           </div>
         </div>
-        <div className="p-2.5 rounded-xl v3-card">
+        <div className="p-2.5 rounded-xl app-card">
           <div className="text-[10px] text-slate-500">Puzzles Solved</div>
           <div className="font-mono text-sm font-bold tabular-nums mt-0.5">
             {puzzleStats.solvedCount}
@@ -492,7 +492,7 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
             return (
               <div
                 key={label}
-                className="p-3 rounded-xl v3-card space-y-2"
+                className="p-3 rounded-xl app-card space-y-2"
               >
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
@@ -541,7 +541,7 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
             {analytics.blunderTypes.map((bt) => (
               <div
                 key={bt.id}
-                className="p-2.5 rounded-xl v3-card space-y-1.5"
+                className="p-2.5 rounded-xl app-card space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-slate-900 dark:text-slate-100">{bt.label}</span>
@@ -575,7 +575,7 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
             Play new games on Shatranj or link timed Chess.com/Lichess games to track time per move and blunder timing.
           </div>
         ) : (
-          <div className="p-3 rounded-xl v3-card space-y-3">
+          <div className="p-3 rounded-xl app-card space-y-3">
             <div className="grid grid-cols-3 gap-2 text-center">
               <div>
                 <div className="text-[10px] text-slate-500">Avg / move</div>
@@ -635,7 +635,7 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
       {/* Game Phase Performance */}
       <section className="space-y-2">
         <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200">Phase Breakdown</h3>
-        <div className="divide-y divide-slate-100 dark:divide-slate-800/70 rounded-xl v3-card px-3">
+        <div className="divide-y divide-slate-100 dark:divide-slate-800/70 rounded-xl app-card px-3">
           {analytics.phases.map((ph) => (
             <div key={ph.id} className="py-2.5 space-y-1">
               <div className="flex items-center justify-between text-xs">
@@ -677,7 +677,7 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
               return (
                 <div
                   key={cls}
-                  className="px-2.5 py-2 rounded-lg v3-card flex items-center justify-between text-xs"
+                  className="px-2.5 py-2 rounded-lg app-card flex items-center justify-between text-xs"
                 >
                   <span className="flex items-center gap-1.5 min-w-0">
                     <ClassificationBadge classification={cls} size="sm" />
@@ -697,7 +697,7 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
       {analytics.topOpenings.length > 0 && (
         <section className="space-y-2">
           <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200">Openings Played</h3>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800/70 rounded-xl v3-card px-3">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/70 rounded-xl app-card px-3">
             {analytics.topOpenings.map((op) => (
               <div key={op.key} className="py-2.5 space-y-1">
                 <div className="flex items-center justify-between gap-2 text-xs">
@@ -728,7 +728,7 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
         {analytics.brackets.some((b) => b.games > 0) && (
           <section className="space-y-1.5">
             <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200">By Opponent Strength</h3>
-            <div className="space-y-1.5 rounded-xl v3-card p-3">
+            <div className="space-y-1.5 rounded-xl app-card p-3">
               {analytics.brackets.map((b) => (
                 <div key={b.id} className="flex items-center justify-between text-[11px] tabular-nums">
                   <span className="text-slate-600 dark:text-slate-300">{b.label}</span>
@@ -744,7 +744,7 @@ export const ProfileStatsSection: React.FC<ProfileStatsSectionProps> = ({
         {analytics.resultReasons.length > 0 && (
           <section className="space-y-1.5">
             <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200">Game Endings</h3>
-            <div className="space-y-1.5 rounded-xl v3-card p-3">
+            <div className="space-y-1.5 rounded-xl app-card p-3">
               {analytics.resultReasons.slice(0, 5).map((r) => (
                 <div key={r.label} className="flex items-center justify-between text-[11px] tabular-nums">
                   <span className="text-slate-600 dark:text-slate-300">{r.label}</span>

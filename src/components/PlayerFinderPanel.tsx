@@ -1,6 +1,7 @@
 import React, {useCallback, useState} from 'react';
 import {
   Award,
+  BookOpen,
   ChevronRight,
   ExternalLink,
   Globe,
@@ -30,6 +31,16 @@ import {
   LichessPlayerBundle,
   searchFidePlayers,
 } from '../chess/playerLookup';
+import {
+  isGenericPlayerLabel,
+  resolveFollowedPlayerByName,
+} from '../chess/playerProfileCache';
+import {
+  ChessLegendProfile,
+  getStudyGamesForLegend,
+  searchChessLegends,
+  studyGameToSavedGame,
+} from '../chess/studyGamesData';
 import {FollowedPlayer, LiveBoardGame, LiveBroadcastTournament, SavedGame} from '../chess/types';
 
 type SearchScope = 'auto' | 'fide' | 'chess.com' | 'lichess';
@@ -40,11 +51,13 @@ interface PlayerFinderPanelProps {
   followedPlayers: FollowedPlayer[];
   onToggleFollow: (player: FollowedPlayer) => void;
   onOpenFeed?: () => void;
+  onOpenPlayerProfile?: (player: FollowedPlayer) => void;
 }
 
 const QUICK_PLAYERS: Array<{label: string; query: string; scope: SearchScope}> = [
   {label: 'Magnus Carlsen', query: '1503014', scope: 'fide'},
   {label: 'Gukesh D', query: 'Gukesh D', scope: 'fide'},
+  {label: 'Mikhail Tal', query: 'Mikhail Tal', scope: 'auto'},
   {label: 'Hikaru (Chess.com)', query: 'hikaru', scope: 'chess.com'},
   {label: 'Daniel Naroditsky', query: 'danya', scope: 'lichess'},
 ];
@@ -65,6 +78,11 @@ function liveBoardToSavedGame(b: LiveBoardGame, prefix?: string): SavedGame {
     openingName: b.openingName,
     clocksMs: b.clocksMs,
     clockConfig: b.clockConfig,
+    isLive: b.isLive,
+    liveGameId: b.id,
+    liveRoundId: b.roundId,
+    lastMoveAt: b.lastMoveAt,
+    moveClocksMs: b.moveClocksMs,
   };
 }
 
@@ -74,11 +92,23 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
   followedPlayers,
   onToggleFollow,
   onOpenFeed,
+  onOpenPlayerProfile,
 }) => {
+  const openOpponentByName = useCallback(
+    (rawName: string, hints?: {fideId?: string; title?: string; federation?: string; rating?: number}) => {
+      if (!onOpenPlayerProfile || isGenericPlayerLabel(rawName)) return;
+      const resolved = resolveFollowedPlayerByName(rawName, followedPlayers, hints);
+      if (resolved) onOpenPlayerProfile(resolved);
+    },
+    [followedPlayers, onOpenPlayerProfile]
+  );
   const [scope, setScope] = useState<SearchScope>('auto');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Legends / Historical Masters state (instant local search)
+  const [legendMatches, setLegendMatches] = useState<ChessLegendProfile[]>([]);
 
   // FIDE results state
   const [fideMatches, setFideMatches] = useState<FidePlayerProfile[]>([]);
@@ -123,6 +153,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
 
       setLoading(true);
       setError(null);
+      setLegendMatches([]);
       setFideMatches([]);
       setSelectedFide(null);
       setFideBroadcasts([]);
@@ -132,6 +163,18 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
       setSelectedCcTournId(null);
       setCcTournDetail(null);
       setLichessPlayer(null);
+
+      // Instant zero-latency match for historical legends & featured creators (works offline too)
+      const matchedLegends = searchChessLegends(clean);
+      setLegendMatches(matchedLegends);
+
+      if (!isOnline) {
+        if (matchedLegends.length === 0) {
+          setError('Offline — try searching a historical legend (e.g. Mikhail Tal, Bobby Fischer, Paul Morphy).');
+        }
+        setLoading(false);
+        return;
+      }
 
       const isNumeric = /^\d{4,12}$/.test(clean);
       const isSingleHandle = /^[a-zA-Z0-9_-]{2,32}$/.test(clean) && !isNumeric;
@@ -147,7 +190,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
           shouldSearchLi ? fetchLichessPlayerBundle(clean) : Promise.resolve(null),
         ]);
 
-        let foundAny = false;
+        let foundAny = matchedLegends.length > 0;
 
         if (fideRes.status === 'fulfilled' && fideRes.value.length > 0) {
           foundAny = true;
@@ -191,7 +234,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
         setLoading(false);
       }
     },
-    [loadFideTournaments]
+    [isOnline, loadFideTournaments]
   );
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -327,23 +370,17 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
     };
   };
 
-  if (!isOnline) {
-    return (
-      <div className="p-4 rounded-xl border border-dashed v3-border text-center space-y-2">
-        <WifiOff className="w-5 h-5 mx-auto v3-muted" />
-        <div className="text-xs font-semibold">You are currently offline</div>
-        <p className="text-[11px] v3-muted leading-relaxed">
-          Player search (Name, FIDE ID, Chess.com ID) requires an internet connection. Your local games and offline engine remain ready.
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-3.5">
+      {!isOnline && (
+        <div className="p-2.5 rounded-xl border border-dashed app-border flex items-center gap-2 text-[11px] app-muted">
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>Offline mode — live FIDE/Chess.com lookup paused, but historical legends (e.g. Mikhail Tal) &amp; classic games still work.</span>
+        </div>
+      )}
       {/* Scope Switcher + Search Form */}
       <div className="space-y-2">
-        <div className="grid grid-cols-4 gap-1 p-1 rounded-lg v3-card">
+        <div className="grid grid-cols-4 gap-1 p-1 rounded-lg app-card">
           {(
             [
               ['auto', 'Auto'],
@@ -358,8 +395,8 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
               onClick={() => setScope(id)}
               className={`py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
                 scope === id
-                  ? 'v3-primary-btn shadow-sm'
-                  : 'v3-muted v3-hover'
+                  ? 'app-primary-btn shadow-sm'
+                  : 'app-muted app-hover'
               }`}
             >
               {label}
@@ -369,7 +406,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
 
         <form onSubmit={handleSubmit} className="flex gap-2">
           <div className="relative flex-1 min-w-0">
-            <Search className="w-3.5 h-3.5 v3-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 app-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={query}
@@ -381,13 +418,13 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                   ? 'Player name or FIDE ID (e.g. 1503014)'
                   : 'Name, FIDE ID, or Chess.com username...'
               }
-              className="w-full pl-8 pr-3 py-2 text-xs rounded-lg v3-input focus:outline-none"
+              className="w-full pl-8 pr-3 py-2 text-xs rounded-lg app-input focus:outline-none"
             />
           </div>
           <button
             type="submit"
             disabled={loading || !query.trim()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg v3-primary-btn disabled:opacity-50 text-xs font-semibold transition-colors shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg app-primary-btn disabled:opacity-50 text-xs font-semibold transition-colors shrink-0"
           >
             {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserSearch className="w-3.5 h-3.5" />}
             Find
@@ -395,9 +432,9 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
         </form>
 
         {/* Quick examples before search */}
-        {!loading && fideMatches.length === 0 && !ccPlayer && !error && (
+        {!loading && legendMatches.length === 0 && fideMatches.length === 0 && !ccPlayer && !error && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            <span className="text-[10.5px] v3-muted">Try:</span>
+            <span className="text-[10.5px] app-muted">Try:</span>
             {QUICK_PLAYERS.map((qp) => (
               <button
                 key={qp.label}
@@ -407,7 +444,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                   setQuery(qp.query);
                   void runSearch(qp.query, qp.scope);
                 }}
-                className="px-2 py-1 rounded-md v3-card v3-hover text-[11px] font-medium transition-colors"
+                className="px-2 py-1 rounded-md app-card app-hover text-[11px] font-medium transition-colors"
               >
                 {qp.label}
               </button>
@@ -422,19 +459,89 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
         </div>
       )}
 
+      {/* ─── HISTORICAL LEGENDS & CLASSIC GAMES (INSTANT LOCAL MATCH) ────────── */}
+      {legendMatches.length > 0 && (
+        <div className="space-y-2.5">
+          {legendMatches.map((legend) => {
+            const games = getStudyGamesForLegend(legend);
+            return (
+              <div key={legend.id} className="rounded-xl app-card overflow-hidden border app-border">
+                <div className="p-3.5 space-y-2.5">
+                  <div className="flex items-start gap-3">
+                    <div
+                      className="w-11 h-11 rounded-xl flex items-center justify-center font-display font-bold text-xs shrink-0"
+                      style={{backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}}
+                    >
+                      {legend.name
+                        .split(' ')
+                        .map((part) => part[0])
+                        .slice(0, 2)
+                        .join('')}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[10px] font-bold">
+                          {legend.title}
+                        </span>
+                        <h4 className="text-sm font-bold truncate">{legend.name}</h4>
+                      </div>
+                      <div className="text-[11px] app-muted mt-0.5 flex flex-wrap items-center gap-x-2">
+                        <span>{legend.era}</span>
+                        <span>· {legend.federation}</span>
+                        {legend.peakRating && <span className="font-mono">· Peak {legend.peakRating}</span>}
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-[11.5px] leading-relaxed app-muted">{legend.bio}</p>
+                  {games.length > 0 && (
+                    <div className="space-y-1.5 pt-2 border-t" style={{borderColor: 'var(--app-border-subtle)'}}>
+                      <div className="text-[10.5px] font-semibold app-muted flex items-center gap-1">
+                        <BookOpen className="w-3 h-3" />
+                        <span>Famous Games ({games.length}) — click to study on board</span>
+                      </div>
+                      <div className="space-y-1">
+                        {games.map((g) => (
+                          <button
+                            key={g.id}
+                            type="button"
+                            onClick={() => onLoadGame(studyGameToSavedGame(g))}
+                            className="w-full px-2.5 py-2 rounded-lg app-surface-subtle app-hover text-left flex items-center justify-between gap-2 transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold truncate">{g.title}</div>
+                              <div className="text-[10.5px] app-muted truncate">
+                                {g.white} vs {g.black} · {g.opening}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="text-[10px] font-mono app-muted">{g.result}</span>
+                              <Play className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* ─── SELECTED FIDE PLAYER PROFILE & TOURNAMENTS ──────────────────────── */}
       {selectedFide && (
-        <div className="rounded-xl v3-card overflow-hidden">
+        <div className="rounded-xl app-card overflow-hidden">
           <div className="p-3.5 space-y-3">
             <div className="flex items-start gap-3">
               {selectedFide.photoUrl ? (
                 <img
                   src={selectedFide.photoUrl}
                   alt={selectedFide.name}
-                  className="w-12 h-12 rounded-xl object-cover border v3-border shrink-0"
+                  className="w-12 h-12 rounded-xl object-cover border app-border shrink-0"
                 />
               ) : (
-                <div className="w-12 h-12 rounded-xl v3-accent-soft flex items-center justify-center font-display font-bold text-sm shrink-0">
+                <div className="w-12 h-12 rounded-xl app-accent-soft flex items-center justify-center font-display font-bold text-sm shrink-0">
                   {selectedFide.title || selectedFide.name.slice(0, 2).toUpperCase()}
                 </div>
               )}
@@ -446,9 +553,24 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                       {selectedFide.title}
                     </span>
                   )}
-                  <h4 className="text-sm font-bold truncate">{selectedFide.name}</h4>
+                  {onOpenPlayerProfile ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenPlayerProfile(
+                          findFollowedForFide(selectedFide.id) ?? buildFollowedFromFide(selectedFide)
+                        )
+                      }
+                      className="text-sm font-bold truncate hover:underline text-left"
+                      title={`Open ${selectedFide.name} profile`}
+                    >
+                      {selectedFide.name}
+                    </button>
+                  ) : (
+                    <h4 className="text-sm font-bold truncate">{selectedFide.name}</h4>
+                  )}
                 </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] v3-muted mt-0.5">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] app-muted mt-0.5">
                   <span>FIDE ID: <span className="font-mono">{selectedFide.id}</span></span>
                   {selectedFide.federation && <span>· {selectedFide.federation}</span>}
                   {selectedFide.year && <span>· b. {selectedFide.year}</span>}
@@ -456,23 +578,38 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                 </div>
               </div>
 
-              {(() => {
-                const existing = findFollowedForFide(selectedFide.id);
-                return (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onOpenPlayerProfile && (
                   <button
                     type="button"
-                    onClick={() => onToggleFollow(existing ?? buildFollowedFromFide(selectedFide))}
-                    className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
-                      existing
-                        ? 'v3-accent-soft hover:bg-rose-500/10 hover:border-rose-500/30 hover:text-rose-600 dark:hover:text-rose-400'
-                        : 'v3-primary-btn'
-                    }`}
+                    onClick={() =>
+                      onOpenPlayerProfile(
+                        findFollowedForFide(selectedFide.id) ?? buildFollowedFromFide(selectedFide)
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold app-card app-hover border transition-colors"
                   >
-                    {existing ? <UserCheck className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
-                    <span>{existing ? 'Following' : 'Follow'}</span>
+                    <span>Profile</span>
                   </button>
-                );
-              })()}
+                )}
+                {(() => {
+                  const existing = findFollowedForFide(selectedFide.id);
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => onToggleFollow(existing ?? buildFollowedFromFide(selectedFide))}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+                        existing
+                          ? 'app-accent-soft hover:bg-rose-500/10 hover:border-rose-500/30 hover:text-rose-600 dark:hover:text-rose-400'
+                          : 'app-primary-btn'
+                      }`}
+                    >
+                      {existing ? <UserCheck className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
+                      <span>{existing ? 'Following' : 'Follow'}</span>
+                    </button>
+                  );
+                })()}
+              </div>
             </div>
 
             {/* FIDE Ratings Grid */}
@@ -486,9 +623,9 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
               ).map(([label, val]) => (
                 <div
                   key={label}
-                  className="p-2 rounded-lg v3-card text-center"
+                  className="p-2 rounded-lg app-card text-center"
                 >
-                  <div className="text-[10px] v3-muted">{label}</div>
+                  <div className="text-[10px] app-muted">{label}</div>
                   <div className="font-mono text-sm font-bold tabular-nums mt-0.5">
                     {val ?? '—'}
                   </div>
@@ -505,7 +642,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                   setQuery(guessHandle);
                   void runSearch(guessHandle, 'chess.com');
                 }}
-                className="v3-accent-text hover:underline font-medium"
+                className="app-accent-text hover:underline font-medium"
               >
                 Search on Chess.com
               </button>
@@ -514,7 +651,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                   href={`https://ratings.fide.com/profile/${selectedFide.id}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 v3-muted hover:underline"
+                  className="inline-flex items-center gap-1 app-muted hover:underline"
                 >
                   <span>FIDE Profile</span>
                   <ExternalLink className="w-3 h-3" />
@@ -523,7 +660,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                   <button
                     type="button"
                     onClick={onOpenFeed}
-                    className="v3-accent-text hover:underline font-medium"
+                    className="app-accent-text hover:underline font-medium"
                   >
                     View Feed →
                   </button>
@@ -533,39 +670,74 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
           </div>
 
           {/* FIDE OTB Broadcast Tournaments & Featured Games */}
-          <div className="border-t v3-border-subtle p-3 space-y-2.5">
+          <div className="border-t app-border-subtle p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold">
-                <Trophy className="w-3.5 h-3.5 v3-accent-text" />
+                <Trophy className="w-3.5 h-3.5 app-accent-text" />
                 OTB Broadcast Tournaments
               </span>
-              {loadingFideEvents && <Loader2 className="w-3.5 h-3.5 animate-spin v3-accent-text" />}
+              {loadingFideEvents && <Loader2 className="w-3.5 h-3.5 animate-spin app-accent-text" />}
             </div>
 
             {fideGames.length > 0 && (
               <div className="space-y-1.5">
-                <div className="text-[10.5px] font-medium v3-accent-text">
+                <div className="text-[10.5px] font-medium app-accent-text">
                   Games found for {selectedFide.name}:
                 </div>
                 {fideGames.slice(0, 5).map(({tournamentName, game}) => (
-                  <button
+                  <div
                     key={game.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => onLoadGame(liveBoardToSavedGame(game, tournamentName))}
-                    className="w-full text-left p-2 rounded-lg v3-accent-soft v3-hover transition-colors flex items-center justify-between gap-2"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onLoadGame(liveBoardToSavedGame(game, tournamentName));
+                      }
+                    }}
+                    className="w-full cursor-pointer text-left p-2 rounded-lg app-accent-soft app-hover transition-colors flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
-                      <div className="text-[11px] font-semibold truncate">
-                        {game.white} vs {game.black}
+                      <div className="text-[11px] font-semibold truncate flex items-center gap-1">
+                        {onOpenPlayerProfile && !isGenericPlayerLabel(game.white) ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openOpponentByName(game.white, {title: game.whiteTitle, rating: game.whiteRating});
+                            }}
+                            className="truncate hover:underline text-left"
+                          >
+                            {game.white}
+                          </button>
+                        ) : (
+                          <span className="truncate">{game.white}</span>
+                        )}
+                        <span className="opacity-50 font-normal">vs</span>
+                        {onOpenPlayerProfile && !isGenericPlayerLabel(game.black) ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openOpponentByName(game.black, {title: game.blackTitle, rating: game.blackRating});
+                            }}
+                            className="truncate hover:underline text-left"
+                          >
+                            {game.black}
+                          </button>
+                        ) : (
+                          <span className="truncate">{game.black}</span>
+                        )}
                       </div>
-                      <div className="text-[10px] v3-muted truncate">
+                      <div className="text-[10px] app-muted truncate">
                         {tournamentName} · {game.moveCount}m
                       </div>
                     </div>
-                    <span className="font-mono text-[10px] font-bold v3-accent-text shrink-0">
+                    <span className="font-mono text-[10px] font-bold app-accent-text shrink-0">
                       {game.result}
                     </span>
-                  </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -577,40 +749,40 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                   return (
                     <div
                       key={b.id}
-                      className="rounded-lg v3-card overflow-hidden"
+                      className="rounded-lg app-card overflow-hidden"
                     >
                       <button
                         type="button"
                         onClick={() => handleToggleBroadcast(b)}
-                        className="w-full text-left px-2.5 py-2 flex items-center justify-between gap-2 v3-hover transition-colors"
+                        className="w-full text-left px-2.5 py-2 flex items-center justify-between gap-2 app-hover transition-colors"
                       >
                         <div className="min-w-0">
                           <div className="text-[11px] font-semibold truncate">
                             {b.name}
                           </div>
-                          <div className="text-[10px] v3-muted truncate">
+                          <div className="text-[10px] app-muted truncate">
                             {[b.location, b.tc].filter(Boolean).join(' · ') || `${b.rounds.length} rounds`}
                           </div>
                         </div>
                         <ChevronRight
-                          className={`w-3.5 h-3.5 v3-muted shrink-0 transition-transform ${
-                            isOpen ? 'rotate-90 v3-accent-text' : ''
+                          className={`w-3.5 h-3.5 app-muted shrink-0 transition-transform ${
+                            isOpen ? 'rotate-90 app-accent-text' : ''
                           }`}
                         />
                       </button>
                       {isOpen && broadcastRoundGames.length > 0 && (
-                        <div className="px-2 pb-2 pt-1 space-y-1 border-t v3-border-subtle">
+                        <div className="px-2 pb-2 pt-1 space-y-1 border-t app-border-subtle">
                           {broadcastRoundGames.map((g) => (
                             <button
                               key={g.id}
                               type="button"
                               onClick={() => onLoadGame(liveBoardToSavedGame(g, b.name))}
-                              className="w-full text-left px-2 py-1.5 rounded v3-card v3-hover text-[11px] flex items-center justify-between gap-2"
+                              className="w-full text-left px-2 py-1.5 rounded app-card app-hover text-[11px] flex items-center justify-between gap-2"
                             >
                               <span className="truncate">
                                 {g.white} vs {g.black}
                               </span>
-                              <span className="font-mono text-[10px] v3-accent-text shrink-0">
+                              <span className="font-mono text-[10px] app-accent-text shrink-0">
                                 {g.result}
                               </span>
                             </button>
@@ -629,10 +801,10 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
       {/* Multiple FIDE Search Matches Selector */}
       {fideMatches.length > 1 && (
         <div className="space-y-1.5">
-          <div className="text-[11px] font-semibold v3-muted">
+          <div className="text-[11px] font-semibold app-muted">
             FIDE Matches ({fideMatches.length}) — tap to view stats:
           </div>
-          <div className="max-h-48 overflow-y-auto thin-scroll space-y-1 border v3-border rounded-xl p-1.5 v3-card">
+          <div className="max-h-48 overflow-y-auto thin-scroll space-y-1 border app-border rounded-xl p-1.5 app-card">
             {fideMatches.map((p) => {
               const active = selectedFide?.id === p.id;
               return (
@@ -642,8 +814,8 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                   onClick={() => void loadFideTournaments(p)}
                   className={`w-full text-left px-2.5 py-2 rounded-lg border transition-colors flex items-center justify-between gap-2 ${
                     active
-                      ? 'v3-accent-soft'
-                      : 'v3-card v3-hover'
+                      ? 'app-accent-soft'
+                      : 'app-card app-hover'
                   }`}
                 >
                   <div className="min-w-0">
@@ -651,12 +823,12 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                       {p.title ? `${p.title} ` : ''}
                       {p.name}
                     </div>
-                    <div className="text-[10px] v3-muted font-mono">
+                    <div className="text-[10px] app-muted font-mono">
                       ID {p.id} · {p.federation ?? 'FIDE'}
                       {p.year ? ` · ${p.year}` : ''}
                     </div>
                   </div>
-                  <div className="text-right font-mono text-xs font-bold v3-accent-text shrink-0">
+                  <div className="text-right font-mono text-xs font-bold app-accent-text shrink-0">
                     {p.standard ?? p.rapid ?? p.blitz ?? '—'}
                   </div>
                 </button>
@@ -668,17 +840,17 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
 
       {/* ─── CHESS.COM PLAYER PROFILE, STATS & TOURNAMENTS ────────────────────── */}
       {ccPlayer && (
-        <div className="rounded-xl v3-card overflow-hidden">
+        <div className="rounded-xl app-card overflow-hidden">
           <div className="p-3.5 space-y-3">
             <div className="flex items-start gap-3">
               {ccPlayer.avatar ? (
                 <img
                   src={ccPlayer.avatar}
                   alt={ccPlayer.username}
-                  className="w-12 h-12 rounded-xl object-cover border v3-border shrink-0"
+                  className="w-12 h-12 rounded-xl object-cover border app-border shrink-0"
                 />
               ) : (
-                <div className="w-12 h-12 rounded-xl v3-accent-soft flex items-center justify-center font-display font-bold text-sm shrink-0">
+                <div className="w-12 h-12 rounded-xl app-accent-soft flex items-center justify-center font-display font-bold text-sm shrink-0">
                   {ccPlayer.username.slice(0, 2).toUpperCase()}
                 </div>
               )}
@@ -690,11 +862,26 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                       {ccPlayer.title}
                     </span>
                   )}
-                  <h4 className="text-sm font-bold truncate">
-                    {ccPlayer.name || ccPlayer.username}
-                  </h4>
+                  {onOpenPlayerProfile ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenPlayerProfile(
+                          findFollowedForCc(ccPlayer.username) ?? buildFollowedFromCc(ccPlayer)
+                        )
+                      }
+                      className="text-sm font-bold truncate hover:underline text-left"
+                      title="Open player profile page"
+                    >
+                      {ccPlayer.name || ccPlayer.username}
+                    </button>
+                  ) : (
+                    <h4 className="text-sm font-bold truncate">
+                      {ccPlayer.name || ccPlayer.username}
+                    </h4>
+                  )}
                 </div>
-                <div className="text-[11px] v3-muted truncate mt-0.5">
+                <div className="text-[11px] app-muted truncate mt-0.5">
                   @{ccPlayer.username}
                   {ccPlayer.countryCode ? ` · ${ccPlayer.countryCode}` : ''}
                   {ccPlayer.league ? ` · ${ccPlayer.league}` : ''}
@@ -708,7 +895,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                       setQuery(String(ccPlayer.fide));
                       void runSearch(String(ccPlayer.fide), 'fide');
                     }}
-                    className="text-[10.5px] font-mono v3-accent-text hover:underline mt-0.5"
+                    className="text-[10.5px] font-mono app-accent-text hover:underline mt-0.5"
                   >
                     FIDE ID: {ccPlayer.fide} (View FIDE ratings)
                   </button>
@@ -716,6 +903,19 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                {onOpenPlayerProfile && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenPlayerProfile(
+                        findFollowedForCc(ccPlayer.username) ?? buildFollowedFromCc(ccPlayer)
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold app-card app-hover border transition-colors"
+                  >
+                    <span>Profile</span>
+                  </button>
+                )}
                 {(() => {
                   const existing = findFollowedForCc(ccPlayer.username);
                   return (
@@ -724,8 +924,8 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                       onClick={() => onToggleFollow(existing ?? buildFollowedFromCc(ccPlayer))}
                       className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
                         existing
-                          ? 'v3-accent-soft hover:bg-rose-500/10 hover:border-rose-500/30 hover:text-rose-600 dark:hover:text-rose-400'
-                          : 'v3-primary-btn'
+                          ? 'app-accent-soft hover:bg-rose-500/10 hover:border-rose-500/30 hover:text-rose-600 dark:hover:text-rose-400'
+                          : 'app-primary-btn'
                       }`}
                     >
                       {existing ? <UserCheck className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
@@ -738,7 +938,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                   target="_blank"
                   rel="noopener noreferrer"
                   title="Open on Chess.com"
-                  className="p-1.5 v3-muted v3-hover rounded-lg shrink-0"
+                  className="p-1.5 app-muted app-hover rounded-lg shrink-0"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
@@ -746,14 +946,14 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
             </div>
 
             {/* Chess.com Sub-tabs: Stats | Tournaments | Recent Games */}
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-lg v3-card">
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-lg app-card">
               <button
                 type="button"
                 onClick={() => setCcTab('stats')}
                 className={`py-1 rounded-md text-[11px] font-medium transition-colors ${
                   ccTab === 'stats'
-                    ? 'v3-primary-btn shadow-sm'
-                    : 'v3-muted v3-hover'
+                    ? 'app-primary-btn shadow-sm'
+                    : 'app-muted app-hover'
                 }`}
               >
                 Stats ({ccPlayer.ratings.length})
@@ -763,8 +963,8 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                 onClick={() => setCcTab('tournaments')}
                 className={`py-1 rounded-md text-[11px] font-medium transition-colors ${
                   ccTab === 'tournaments'
-                    ? 'v3-primary-btn shadow-sm'
-                    : 'v3-muted v3-hover'
+                    ? 'app-primary-btn shadow-sm'
+                    : 'app-muted app-hover'
                 }`}
               >
                 Tournaments ({ccPlayer.tournaments.length})
@@ -774,8 +974,8 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                 onClick={() => void handleOpenCcGames(ccPlayer.username)}
                 className={`py-1 rounded-md text-[11px] font-medium transition-colors ${
                   ccTab === 'games'
-                    ? 'v3-primary-btn shadow-sm'
-                    : 'v3-muted v3-hover'
+                    ? 'app-primary-btn shadow-sm'
+                    : 'app-muted app-hover'
                 }`}
               >
                 Games ({ccGames.length})
@@ -786,24 +986,24 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
             {ccTab === 'stats' && (
               <div className="space-y-2">
                 {ccPlayer.ratings.length === 0 ? (
-                  <p className="text-xs v3-muted text-center py-3">No rated Chess.com games yet.</p>
+                  <p className="text-xs app-muted text-center py-3">No rated Chess.com games yet.</p>
                 ) : (
                   <div className="grid grid-cols-2 gap-2">
                     {ccPlayer.ratings.map((r) => (
                       <div
                         key={r.label}
-                        className="p-2.5 rounded-lg v3-card space-y-1"
+                        className="p-2.5 rounded-lg app-card space-y-1"
                       >
                         <div className="flex items-center justify-between text-[11px]">
-                          <span className="font-semibold v3-muted">{r.label}</span>
+                          <span className="font-semibold app-muted">{r.label}</span>
                           {r.best && (
-                            <span className="text-[10px] font-mono v3-muted">Best {r.best}</span>
+                            <span className="text-[10px] font-mono app-muted">Best {r.best}</span>
                           )}
                         </div>
                         <div className="font-mono text-base font-bold tabular-nums">
                           {r.rating ?? '—'}
                         </div>
-                        <div className="text-[10px] font-mono v3-muted">
+                        <div className="text-[10px] font-mono app-muted">
                           {r.wins}W · {r.draws}D · {r.losses}L
                         </div>
                       </div>
@@ -812,7 +1012,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                 )}
 
                 {(ccPlayer.tacticsBest || ccPlayer.puzzleRushBest) && (
-                  <div className="flex items-center justify-between px-3 py-2 rounded-lg v3-card text-[11px]">
+                  <div className="flex items-center justify-between px-3 py-2 rounded-lg app-card text-[11px]">
                     {ccPlayer.tacticsBest && (
                       <span>
                         Puzzles Best: <strong className="font-mono">{ccPlayer.tacticsBest}</strong>
@@ -832,19 +1032,19 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
             {ccTab === 'tournaments' && (
               <div className="space-y-1.5 max-h-72 overflow-y-auto thin-scroll pr-0.5">
                 {ccPlayer.tournaments.length === 0 ? (
-                  <p className="text-xs v3-muted text-center py-4">No public Chess.com tournaments found.</p>
+                  <p className="text-xs app-muted text-center py-4">No public Chess.com tournaments found.</p>
                 ) : (
                   ccPlayer.tournaments.map((t) => {
                     const isOpen = selectedCcTournId === t.id;
                     return (
                       <div
                         key={t.id}
-                        className="rounded-lg v3-card overflow-hidden"
+                        className="rounded-lg app-card overflow-hidden"
                       >
                         <button
                           type="button"
                           onClick={() => void handleToggleCcTournament(t)}
-                          className="w-full text-left p-2.5 v3-hover transition-colors space-y-1"
+                          className="w-full text-left p-2.5 app-hover transition-colors space-y-1"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-semibold truncate">
@@ -855,8 +1055,8 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                                 t.placement === 1 || t.status === 'winner'
                                   ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
                                   : t.bucket === 'in_progress'
-                                  ? 'v3-accent-soft'
-                                  : 'v3-card v3-muted'
+                                  ? 'app-accent-soft'
+                                  : 'app-card app-muted'
                               }`}
                             >
                               {t.placement && t.totalPlayers
@@ -866,7 +1066,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                                 : t.status || 'Done'}
                             </span>
                           </div>
-                          <div className="flex items-center justify-between text-[10.5px] v3-muted">
+                          <div className="flex items-center justify-between text-[10.5px] app-muted">
                             <span>
                               {[t.timeClass, t.type].filter(Boolean).join(' · ') || 'Tournament'}
                             </span>
@@ -877,15 +1077,15 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                         </button>
 
                         {isOpen && (
-                          <div className="px-2.5 pb-2.5 pt-2 border-t v3-border-subtle space-y-2">
+                          <div className="px-2.5 pb-2.5 pt-2 border-t app-border-subtle space-y-2">
                             {loadingTournDetail ? (
-                              <div className="py-2 flex items-center gap-1.5 text-[11px] v3-muted">
-                                <Loader2 className="w-3.5 h-3.5 animate-spin v3-accent-text" />
+                              <div className="py-2 flex items-center gap-1.5 text-[11px] app-muted">
+                                <Loader2 className="w-3.5 h-3.5 animate-spin app-accent-text" />
                                 Loading tournament standings…
                               </div>
                             ) : ccTournDetail ? (
                               <>
-                                <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] v3-muted">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] app-muted">
                                   <span>
                                     {[
                                       ccTournDetail.timeControl,
@@ -901,14 +1101,14 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                                     href={ccTournDetail.url}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-0.5 v3-accent-text hover:underline"
+                                    className="inline-flex items-center gap-0.5 app-accent-text hover:underline"
                                   >
                                     Open <ExternalLink className="w-2.5 h-2.5" />
                                   </a>
                                 </div>
                                 {ccTournDetail.players.length > 0 && (
                                   <div className="space-y-1">
-                                    <div className="inline-flex items-center gap-1 text-[10px] font-semibold v3-muted">
+                                    <div className="inline-flex items-center gap-1 text-[10px] font-semibold app-muted">
                                       <Users className="w-3 h-3" />
                                       Top / Notable Players (tap to inspect):
                                     </div>
@@ -925,7 +1125,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                                           className={`px-1.5 py-0.5 rounded text-[10.5px] font-mono border transition-colors ${
                                             pl.status === 'winner'
                                               ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300 font-semibold'
-                                              : 'v3-card v3-hover'
+                                              : 'app-card app-hover'
                                           }`}
                                         >
                                           {pl.status === 'winner' ? '★ ' : ''}
@@ -937,7 +1137,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                                 )}
                               </>
                             ) : (
-                              <div className="text-[11px] v3-muted">Details unavailable for this event.</div>
+                              <div className="text-[11px] app-muted">Details unavailable for this event.</div>
                             )}
                           </div>
                         )}
@@ -994,11 +1194,18 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                         {ccGames.map((g, idx) => {
                           const f = ccRec.form[idx] ?? '?';
                           return (
-                            <button
+                            <div
                               key={g.id}
-                              type="button"
+                              role="button"
+                              tabIndex={0}
                               onClick={() => onLoadGame(g)}
-                              className="w-full text-left p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 hover:bg-emerald-500/10 transition-colors flex items-center justify-between gap-2"
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  onLoadGame(g);
+                                }
+                              }}
+                              className="w-full cursor-pointer text-left p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 hover:bg-emerald-500/10 transition-colors flex items-center justify-between gap-2"
                             >
                               <div className="min-w-0 flex items-center gap-2">
                                 <span
@@ -1015,7 +1222,37 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                                   {f}
                                 </span>
                                 <div className="min-w-0">
-                                  <div className="text-xs font-semibold truncate">{g.title}</div>
+                                  <div className="text-xs font-semibold truncate flex items-center gap-1">
+                                    {onOpenPlayerProfile && !isGenericPlayerLabel(g.white) ? (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openOpponentByName(g.white);
+                                        }}
+                                        className="truncate hover:underline text-left"
+                                      >
+                                        {g.white}
+                                      </button>
+                                    ) : (
+                                      <span className="truncate">{g.white}</span>
+                                    )}
+                                    <span className="opacity-45 font-normal shrink-0">vs</span>
+                                    {onOpenPlayerProfile && !isGenericPlayerLabel(g.black) ? (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openOpponentByName(g.black);
+                                        }}
+                                        className="truncate hover:underline text-left"
+                                      >
+                                        {g.black}
+                                      </button>
+                                    ) : (
+                                      <span className="truncate">{g.black}</span>
+                                    )}
+                                  </div>
                                   <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
                                     {g.date} · {g.moveCount} moves
                                   </div>
@@ -1025,7 +1262,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                                 <Play className="w-3 h-3" />
                                 {g.result}
                               </span>
-                            </button>
+                            </div>
                           );
                         })}
                       </div>
@@ -1040,10 +1277,10 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
 
       {/* Optional Lichess User Card & Recent Games */}
       {lichessPlayer && (
-        <div className="rounded-xl v3-card overflow-hidden">
+        <div className="rounded-xl app-card overflow-hidden">
           <div className="p-3.5 space-y-3">
             <div className="flex items-start gap-3">
-              <div className="w-12 h-12 rounded-xl v3-accent-soft flex items-center justify-center font-display font-bold text-sm shrink-0">
+              <div className="w-12 h-12 rounded-xl app-accent-soft flex items-center justify-center font-display font-bold text-sm shrink-0">
                 {lichessPlayer.title || lichessPlayer.username.slice(0, 2).toUpperCase()}
               </div>
 
@@ -1054,11 +1291,39 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                       {lichessPlayer.title}
                     </span>
                   )}
-                  <h4 className="text-sm font-bold truncate">
-                    {lichessPlayer.username}
-                  </h4>
+                  {onOpenPlayerProfile ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const existing = findFollowedForLichess(lichessPlayer.username);
+                        const payload: FollowedPlayer = existing ?? {
+                          id: `li:${lichessPlayer.username.toLowerCase()}`,
+                          displayName: lichessPlayer.username,
+                          title: lichessPlayer.title,
+                          federation: lichessPlayer.country,
+                          lichessUsername: lichessPlayer.username,
+                          ratingsSnapshot: {
+                            lichessBlitz: lichessPlayer.perfs.find((p) => p.label === 'Blitz')?.rating,
+                            lichessRapid: lichessPlayer.perfs.find((p) => p.label === 'Rapid')?.rating,
+                            lichessBullet: lichessPlayer.perfs.find((p) => p.label === 'Bullet')?.rating,
+                          },
+                          aliases: buildPlayerAliases(lichessPlayer.username, undefined, lichessPlayer.username),
+                          followedAt: new Date().toISOString(),
+                        };
+                        onOpenPlayerProfile(payload);
+                      }}
+                      className="text-sm font-bold truncate hover:underline text-left"
+                      title={`Open ${lichessPlayer.username} profile`}
+                    >
+                      {lichessPlayer.username}
+                    </button>
+                  ) : (
+                    <h4 className="text-sm font-bold truncate">
+                      {lichessPlayer.username}
+                    </h4>
+                  )}
                 </div>
-                <div className="text-[11px] v3-muted truncate mt-0.5">
+                <div className="text-[11px] app-muted truncate mt-0.5">
                   Lichess Profile {lichessPlayer.country ? `· ${lichessPlayer.country}` : ''}
                 </div>
               </div>
@@ -1081,25 +1346,36 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                     followedAt: new Date().toISOString(),
                   };
                   return (
-                    <button
-                      type="button"
-                      onClick={() => onToggleFollow(payload)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
-                        existing
-                          ? 'v3-accent-soft'
-                          : 'v3-primary-btn'
-                      }`}
-                    >
-                      {existing ? <UserCheck className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
-                      <span>{existing ? 'Following' : 'Follow'}</span>
-                    </button>
+                    <>
+                      {onOpenPlayerProfile && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPlayerProfile(payload)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold app-card app-hover border transition-colors"
+                        >
+                          <span>Profile</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onToggleFollow(payload)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+                          existing
+                            ? 'app-accent-soft'
+                            : 'app-primary-btn'
+                        }`}
+                      >
+                        {existing ? <UserCheck className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
+                        <span>{existing ? 'Following' : 'Follow'}</span>
+                      </button>
+                    </>
                   );
                 })()}
                 <a
                   href={lichessPlayer.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="p-1.5 v3-muted v3-hover rounded-lg shrink-0"
+                  className="p-1.5 app-muted app-hover rounded-lg shrink-0"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
@@ -1107,14 +1383,14 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
             </div>
 
             {/* Lichess Sub-tabs: Stats | Recent Games */}
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg v3-card">
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg app-card">
               <button
                 type="button"
                 onClick={() => setLichessTab('stats')}
                 className={`py-1 rounded-md text-[11px] font-medium transition-colors ${
                   lichessTab === 'stats'
-                    ? 'v3-primary-btn shadow-sm'
-                    : 'v3-muted v3-hover'
+                    ? 'app-primary-btn shadow-sm'
+                    : 'app-muted app-hover'
                 }`}
               >
                 Stats ({lichessPlayer.perfs.length})
@@ -1124,8 +1400,8 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                 onClick={() => setLichessTab('games')}
                 className={`py-1 rounded-md text-[11px] font-medium transition-colors ${
                   lichessTab === 'games'
-                    ? 'v3-primary-btn shadow-sm'
-                    : 'v3-muted v3-hover'
+                    ? 'app-primary-btn shadow-sm'
+                    : 'app-muted app-hover'
                 }`}
               >
                 Recent Games ({lichessPlayer.recentGames.length})
@@ -1135,16 +1411,16 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
             {lichessTab === 'stats' && (
               <div className="grid grid-cols-2 gap-2">
                 {lichessPlayer.perfs.length === 0 ? (
-                  <p className="text-xs v3-muted col-span-2 text-center py-3">No rated perfs found.</p>
+                  <p className="text-xs app-muted col-span-2 text-center py-3">No rated perfs found.</p>
                 ) : (
                   lichessPlayer.perfs.map((p) => (
                     <div
                       key={p.label}
-                      className="p-2.5 rounded-lg v3-card space-y-1"
+                      className="p-2.5 rounded-lg app-card space-y-1"
                     >
                       <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-semibold v3-muted">{p.label}</span>
-                        <span className="text-[10px] font-mono v3-muted">{p.games} games</span>
+                        <span className="font-semibold app-muted">{p.label}</span>
+                        <span className="text-[10px] font-mono app-muted">{p.games} games</span>
                       </div>
                       <div className="font-mono text-base font-bold tabular-nums">
                         {p.rating}
@@ -1160,7 +1436,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
               return (
                 <div className="space-y-2 max-h-80 overflow-y-auto thin-scroll">
                   {lichessPlayer.recentGames.length === 0 ? (
-                    <p className="text-xs v3-muted text-center py-4">No recent Lichess games found.</p>
+                    <p className="text-xs app-muted text-center py-4">No recent Lichess games found.</p>
                   ) : (
                     <>
                       <div className="flex items-center justify-between text-[10.5px] px-0.5">
@@ -1184,7 +1460,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                                 ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
                                 : f === 'L'
                                 ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300'
-                                : 'v3-card v3-muted'
+                                : 'app-card app-muted'
                             }`}
                           >
                             {f}
@@ -1195,11 +1471,18 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                         {lichessPlayer.recentGames.map((g, idx) => {
                           const f = liRec.form[idx] ?? '?';
                           return (
-                            <button
+                            <div
                               key={g.id}
-                              type="button"
+                              role="button"
+                              tabIndex={0}
                               onClick={() => onLoadGame(g)}
-                              className="w-full text-left p-2.5 rounded-lg v3-card v3-hover transition-colors flex items-center justify-between gap-2"
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  onLoadGame(g);
+                                }
+                              }}
+                              className="w-full cursor-pointer text-left p-2.5 rounded-lg app-card app-hover transition-colors flex items-center justify-between gap-2"
                             >
                               <div className="min-w-0 flex items-center gap-2">
                                 <span
@@ -1216,7 +1499,37 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                                   {f}
                                 </span>
                                 <div className="min-w-0">
-                                  <div className="text-xs font-semibold truncate">{g.title}</div>
+                                  <div className="text-xs font-semibold truncate flex items-center gap-1">
+                                    {onOpenPlayerProfile && !isGenericPlayerLabel(g.white) ? (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openOpponentByName(g.white);
+                                        }}
+                                        className="truncate hover:underline text-left"
+                                      >
+                                        {g.white}
+                                      </button>
+                                    ) : (
+                                      <span className="truncate">{g.white}</span>
+                                    )}
+                                    <span className="opacity-45 font-normal shrink-0">vs</span>
+                                    {onOpenPlayerProfile && !isGenericPlayerLabel(g.black) ? (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openOpponentByName(g.black);
+                                        }}
+                                        className="truncate hover:underline text-left"
+                                      >
+                                        {g.black}
+                                      </button>
+                                    ) : (
+                                      <span className="truncate">{g.black}</span>
+                                    )}
+                                  </div>
                                   <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
                                     {g.date} · {g.moveCount} moves
                                   </div>
@@ -1226,7 +1539,7 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
                                 <Play className="w-3 h-3" />
                                 {g.result}
                               </span>
-                            </button>
+                            </div>
                           );
                         })}
                       </div>

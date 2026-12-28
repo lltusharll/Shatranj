@@ -291,8 +291,8 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
             aria-label={`${color === 'w' ? 'White' : 'Black'} ${pt}`}
             className={`aspect-square p-1 rounded-lg border transition-colors flex items-center justify-center ${
               active
-                ? 'v3-accent-soft ring-2 ring-[var(--v3-primary)]'
-                : 'v3-card v3-hover'
+                ? 'app-accent-soft ring-2 ring-[var(--app-primary)]'
+                : 'app-card app-hover'
             }`}
           >
             <ChessPiece type={pt} color={color} />
@@ -310,14 +310,14 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg v3-card text-xs font-medium v3-hover transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg app-card text-xs font-medium app-hover transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Back
           </button>
           <div>
             <h1 className="font-display text-base sm:text-lg font-bold">Custom Position Setup</h1>
-            <p className="text-[11px] v3-muted">
+            <p className="text-[11px] app-muted">
               Select a piece (or Move / Eraser), click squares to arrange the board, then play Stockfish.
             </p>
           </div>
@@ -390,8 +390,8 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
               onClick={() => setTool({kind: 'move'})}
               className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-lg border text-xs font-semibold transition-colors ${
                 tool.kind === 'move'
-                  ? 'v3-primary-btn'
-                  : 'v3-card v3-hover'
+                  ? 'app-primary-btn'
+                  : 'app-card app-hover'
               }`}
             >
               <Hand className="w-3.5 h-3.5" />
@@ -406,7 +406,7 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
               className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-lg border text-xs font-semibold transition-colors ${
                 tool.kind === 'erase'
                   ? 'bg-rose-600 text-white border-rose-600'
-                  : 'v3-card v3-hover'
+                  : 'app-card app-hover'
               }`}
             >
               <Eraser className="w-3.5 h-3.5" />
@@ -417,13 +417,13 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
 
         {/* Right: Position Options, Validation, Engine Strength & Launch */}
         <div className="lg:col-span-6 space-y-4">
-          <div className="p-4 rounded-xl v3-card space-y-4 shadow-sm">
+          <div className="p-4 rounded-xl app-card space-y-4 shadow-sm">
             {/* Quick Board Presets */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               <button
                 type="button"
                 onClick={() => loadPreset(`${START_PLACEMENT} w KQkq - 0 1`)}
-                className="inline-flex items-center justify-center gap-1 min-h-[34px] px-2 rounded-lg v3-card text-xs font-medium v3-hover transition-colors"
+                className="inline-flex items-center justify-center gap-1 min-h-[34px] px-2 rounded-lg app-card text-xs font-medium app-hover transition-colors"
               >
                 <RotateCcw className="w-3 h-3" />
                 Start Pos
@@ -431,14 +431,14 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
               <button
                 type="button"
                 onClick={() => loadPreset(`${KINGS_ONLY_PLACEMENT} w - - 0 1`)}
-                className="inline-flex items-center justify-center gap-1 min-h-[34px] px-2 rounded-lg v3-card text-xs font-medium v3-hover transition-colors"
+                className="inline-flex items-center justify-center gap-1 min-h-[34px] px-2 rounded-lg app-card text-xs font-medium app-hover transition-colors"
               >
                 Kings Only
               </button>
               <button
                 type="button"
                 onClick={() => loadPreset('8/8/8/8/8/8/8/8 w - - 0 1')}
-                className="inline-flex items-center justify-center gap-1 min-h-[34px] px-2 rounded-lg v3-card text-xs font-medium hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+                className="inline-flex items-center justify-center gap-1 min-h-[34px] px-2 rounded-lg app-card text-xs font-medium hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
               >
                 <Trash2 className="w-3 h-3" />
                 Clear Board
@@ -446,7 +446,7 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
               <button
                 type="button"
                 onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
-                className="inline-flex items-center justify-center gap-1 min-h-[34px] px-2 rounded-lg v3-card text-xs font-medium v3-hover transition-colors"
+                className="inline-flex items-center justify-center gap-1 min-h-[34px] px-2 rounded-lg app-card text-xs font-medium app-hover transition-colors"
               >
                 <FlipVertical2 className="w-3 h-3" />
                 Flip
@@ -456,7 +456,7 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
             {/* Side to Move + Your Play Side */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <div className="text-[11px] font-medium v3-muted">Side to move first</div>
+                <div className="text-[11px] font-medium app-muted">Side to move first</div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {(['w', 'b'] as const).map((c) => (
                     <button
@@ -465,8 +465,8 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
                       onClick={() => setTurn(c)}
                       className={`py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                         turn === c
-                          ? 'v3-accent-soft'
-                          : 'v3-card v3-muted v3-hover'
+                          ? 'app-accent-soft'
+                          : 'app-card app-muted app-hover'
                       }`}
                     >
                       {c === 'w' ? 'White' : 'Black'}
@@ -476,7 +476,7 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <div className="text-[11px] font-medium v3-muted">Your side vs engine</div>
+                <div className="text-[11px] font-medium app-muted">Your side vs engine</div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {(['w', 'b'] as const).map((c) => (
                     <button
@@ -485,8 +485,8 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
                       onClick={() => setPlayerSide(c)}
                       className={`py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                         playerSide === c
-                          ? 'v3-primary-btn'
-                          : 'v3-card v3-muted v3-hover'
+                          ? 'app-primary-btn'
+                          : 'app-card app-muted app-hover'
                       }`}
                     >
                       {c === 'w' ? 'White' : 'Black'}
@@ -498,7 +498,7 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
 
             {/* Castling Rights */}
             <div className="space-y-1.5">
-              <div className="text-[11px] font-medium v3-muted">Castling rights</div>
+              <div className="text-[11px] font-medium app-muted">Castling rights</div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs">
                 {(
                   [
@@ -512,10 +512,10 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
                   return (
                     <label
                       key={flag}
-                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg v3-card cursor-pointer ${
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg app-card cursor-pointer ${
                         !allowed
                           ? 'opacity-40 cursor-not-allowed'
-                          : 'v3-hover'
+                          : 'app-hover'
                       }`}
                     >
                       <input
@@ -523,7 +523,7 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
                         disabled={!allowed}
                         checked={allowed && castling[flag]}
                         onChange={(e) => setCastling((prev) => ({...prev, [flag]: e.target.checked}))}
-                        style={{accentColor: 'var(--v3-primary)'}}
+                        style={{accentColor: 'var(--app-primary)'}}
                       />
                       <span className="font-mono text-[11px]">{lbl}</span>
                     </label>
@@ -533,18 +533,18 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
             </div>
 
             {/* Optional Engine Strength */}
-            <div className="p-3 rounded-lg v3-card space-y-2">
+            <div className="p-3 rounded-lg app-card space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
                   <input
                     type="checkbox"
                     checked={useCustomElo}
                     onChange={(e) => setUseCustomElo(e.target.checked)}
-                    style={{accentColor: 'var(--v3-primary)'}}
+                    style={{accentColor: 'var(--app-primary)'}}
                   />
                   <span>Custom engine strength (optional)</span>
                 </label>
-                <span className="font-mono text-xs font-bold v3-accent-text">
+                <span className="font-mono text-xs font-bold app-accent-text">
                   {useCustomElo ? `${customElo} Elo` : `Default (${defaultOpponentElo})`}
                 </span>
               </div>
@@ -557,9 +557,9 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
                     step={50}
                     value={customElo}
                     onChange={(e) => setCustomElo(Number(e.target.value))}
-                    className="w-full v3-range"
+                    className="w-full app-range"
                   />
-                  <div className="flex justify-between text-[10px] font-mono v3-muted">
+                  <div className="flex justify-between text-[10px] font-mono app-muted">
                     <span>700</span>
                     <span>1400</span>
                     <span>2100</span>
@@ -571,8 +571,8 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
 
             {/* Live FEN Copy + Paste Load */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg v3-card text-[11px] font-mono">
-                <span className="truncate v3-muted">{liveFen}</span>
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg app-card text-[11px] font-mono">
+                <span className="truncate app-muted">{liveFen}</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -580,7 +580,7 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
                     setCopiedFen(true);
                     setTimeout(() => setCopiedFen(false), 1800);
                   }}
-                  className="shrink-0 inline-flex items-center gap-1 v3-accent-text font-sans font-semibold hover:underline"
+                  className="shrink-0 inline-flex items-center gap-1 app-accent-text font-sans font-semibold hover:underline"
                 >
                   {copiedFen ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                   {copiedFen ? 'Copied' : 'Copy FEN'}
@@ -592,12 +592,12 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
                   value={fenInput}
                   onChange={(e) => setFenInput(e.target.value)}
                   placeholder="Paste FEN string to edit..."
-                  className="flex-1 min-w-0 px-3 py-1.5 rounded-lg v3-input font-mono text-xs"
+                  className="flex-1 min-w-0 px-3 py-1.5 rounded-lg app-input font-mono text-xs"
                 />
                 <button
                   type="button"
                   onClick={handleLoadFenText}
-                  className="px-3 py-1.5 rounded-lg v3-card text-xs font-medium v3-hover transition-colors"
+                  className="px-3 py-1.5 rounded-lg app-card text-xs font-medium app-hover transition-colors"
                 >
                   Load
                 </button>
@@ -609,7 +609,7 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
             <div
               className={`px-3 py-2 rounded-lg text-xs border ${
                 validation.valid
-                  ? 'v3-accent-soft'
+                  ? 'app-accent-soft'
                   : 'bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300'
               }`}
             >
@@ -624,7 +624,7 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
                 onClick={() =>
                   onPlayPosition(liveFen, playerSide, useCustomElo ? customElo : undefined)
                 }
-                className="inline-flex items-center justify-center gap-1.5 min-h-[42px] rounded-lg v3-primary-btn disabled:opacity-45 text-xs font-semibold transition-colors"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[42px] rounded-lg app-primary-btn disabled:opacity-45 text-xs font-semibold transition-colors"
               >
                 <Play className="w-3.5 h-3.5" />
                 Play vs Stockfish
@@ -636,7 +636,7 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
                   onClick={() =>
                     onUseInPlay(liveFen, playerSide, useCustomElo ? customElo : undefined)
                   }
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] rounded-lg v3-secondary-btn disabled:opacity-45 text-xs font-semibold transition-colors"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] rounded-lg app-secondary-btn disabled:opacity-45 text-xs font-semibold transition-colors"
                 >
                   <Check className="w-3.5 h-3.5" />
                   Load into Play
@@ -646,7 +646,7 @@ export const BoardEditorView: React.FC<BoardEditorViewProps> = ({
                 type="button"
                 disabled={!validation.valid}
                 onClick={() => onAnalyzePosition(liveFen, playerSide)}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[42px] rounded-lg v3-card v3-hover disabled:opacity-45 text-xs font-semibold transition-colors"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[42px] rounded-lg app-card app-hover disabled:opacity-45 text-xs font-semibold transition-colors"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 Analyze Position

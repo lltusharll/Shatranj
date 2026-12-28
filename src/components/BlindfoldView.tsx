@@ -71,10 +71,10 @@ function MentalBoard({
 }) {
   if (vis === 'hidden') {
     return (
-      <div className="w-full max-w-[400px] aspect-[4/3] sm:aspect-square mx-auto rounded-2xl border border-dashed v3-border v3-card flex flex-col items-center justify-center p-6 text-center gap-2">
-        <EyeOff className="w-7 h-7 v3-muted" />
+      <div className="w-full max-w-[400px] aspect-[4/3] sm:aspect-square mx-auto rounded-2xl border border-dashed app-border app-card flex flex-col items-center justify-center p-6 text-center gap-2">
+        <EyeOff className="w-7 h-7 app-muted" />
         <div className="text-sm font-semibold">Pure blindfold</div>
-        <p className="text-xs v3-muted max-w-[210px]">
+        <p className="text-xs app-muted max-w-[210px]">
           Hold the board in your mind. Switch to <strong>Grid</strong> or <strong>Peek</strong> anytime.
         </p>
       </div>
@@ -405,7 +405,7 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
     <div className="w-full max-w-[1040px] mx-auto space-y-4">
       {/* Compact Unified Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="inline-flex items-center p-1 rounded-xl v3-card">
+        <div className="inline-flex items-center p-1 rounded-xl app-card">
           {(
             [
               ['play', 'Play'],
@@ -419,8 +419,8 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
               onClick={() => setSubMode(id)}
               className={`min-h-[34px] px-4 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                 subMode === id
-                  ? 'v3-primary-btn shadow-sm'
-                  : 'v3-muted v3-hover'
+                  ? 'app-primary-btn shadow-sm'
+                  : 'app-muted app-hover'
               }`}
             >
               {label}
@@ -430,7 +430,7 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
 
         {subMode !== 'drills' && (
           <div className="flex items-center gap-1.5">
-            <div className="inline-flex items-center p-0.5 rounded-xl v3-card">
+            <div className="inline-flex items-center p-0.5 rounded-xl app-card">
               {(
                 [
                   {id: 'hidden', label: 'Off', icon: <EyeOff className="w-3.5 h-3.5" />},
@@ -446,8 +446,8 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
                     vis === opt.id
                       ? opt.id === 'peek'
                         ? 'bg-amber-500 text-slate-950'
-                        : 'v3-accent-soft shadow-sm'
-                      : 'v3-muted v3-hover'
+                        : 'app-accent-soft shadow-sm'
+                      : 'app-muted app-hover'
                   }`}
                 >
                   {opt.icon}
@@ -463,8 +463,8 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
               title={speechEnabled ? 'Voice narration ON' : 'Voice narration OFF'}
               className={`min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl border transition-colors ${
                 speechEnabled
-                  ? 'v3-accent-soft'
-                  : 'v3-card v3-muted v3-hover'
+                  ? 'app-accent-soft'
+                  : 'app-card app-muted app-hover'
               }`}
             >
               {speechEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
@@ -478,15 +478,15 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,420px)_1fr] gap-4 lg:gap-6 items-start">
           <MentalBoard fen={playFen} orientation={playerSide} vis={vis} lastMove={playLast} boardTheme={settings.boardTheme} />
 
-          <div className="rounded-2xl v3-card p-4 sm:p-5 space-y-4">
+          <div className="rounded-2xl app-card p-4 sm:p-5 space-y-4">
             {/* Compact header */}
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-sm font-bold truncate">
                   {playVsEngine ? `vs Stockfish (${engineElo})` : 'Solo Notation Board'}
                 </div>
-                <div className="text-xs v3-muted flex items-center gap-1.5 mt-0.5">
-                  {thinking && <Loader2 className="w-3.5 h-3.5 animate-spin v3-accent-text shrink-0" />}
+                <div className="text-xs app-muted flex items-center gap-1.5 mt-0.5">
+                  {thinking && <Loader2 className="w-3.5 h-3.5 animate-spin app-accent-text shrink-0" />}
                   <span className="truncate">{statusMsg}</span>
                 </div>
               </div>
@@ -497,7 +497,7 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
                   disabled={playMoves.length === 0}
                   aria-label="Undo"
                   title="Undo move"
-                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl v3-card v3-muted v3-hover disabled:opacity-35 transition-colors"
+                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl app-card app-muted app-hover disabled:opacity-35 transition-colors"
                 >
                   <Undo2 className="w-4 h-4" />
                 </button>
@@ -505,7 +505,7 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
                   type="button"
                   onClick={() => resetNotationGame('random')}
                   title="New game (random color)"
-                  className="min-h-[36px] px-3 rounded-xl v3-card text-xs font-semibold inline-flex items-center gap-1.5 v3-hover transition-colors"
+                  className="min-h-[36px] px-3 rounded-xl app-card text-xs font-semibold inline-flex items-center gap-1.5 app-hover transition-colors"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>New</span>
@@ -515,8 +515,8 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
 
             {/* Last move spotlight */}
             {lastOpponentMove && (
-              <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl v3-card">
-                <div className="text-[11px] font-semibold v3-muted uppercase tracking-wide">
+              <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl app-card">
+                <div className="text-[11px] font-semibold app-muted uppercase tracking-wide">
                   Last move ({Math.ceil(playMoves.length / 2)})
                 </div>
                 <div className="font-mono text-lg font-bold">
@@ -539,12 +539,12 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                className="flex-1 min-w-0 min-h-[46px] px-3.5 rounded-xl v3-input font-mono text-base focus:outline-none"
+                className="flex-1 min-w-0 min-h-[46px] px-3.5 rounded-xl app-input font-mono text-base focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={thinking}
-                className="min-h-[46px] px-5 rounded-xl v3-primary-btn disabled:opacity-45 text-sm font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0"
+                className="min-h-[46px] px-5 rounded-xl app-primary-btn disabled:opacity-45 text-sm font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0"
               >
                 <Send className="w-4 h-4" />
                 <span>Play</span>
@@ -558,11 +558,11 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
             )}
 
             {hintNote && !inputError && (
-              <div className="text-xs v3-muted px-1">{hintNote}</div>
+              <div className="text-xs app-muted px-1">{hintNote}</div>
             )}
 
             {/* Quick mode / side switcher */}
-            <div className="flex items-center justify-between gap-2 pt-2 border-t v3-border-subtle text-xs">
+            <div className="flex items-center justify-between gap-2 pt-2 border-t app-border-subtle text-xs">
               <div className="flex items-center gap-1">
                 {(['w', 'random', 'b'] as const).map((s) => {
                   const active = s !== 'random' && playerSide === s;
@@ -573,8 +573,8 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
                       onClick={() => resetNotationGame(s)}
                       className={`min-h-[30px] px-2.5 rounded-lg font-semibold transition-colors ${
                         active
-                          ? 'v3-accent-soft'
-                          : 'v3-muted v3-hover'
+                          ? 'app-accent-soft'
+                          : 'app-muted app-hover'
                       }`}
                     >
                       {s === 'w' ? 'White' : s === 'b' ? 'Black' : 'Random'}
@@ -585,7 +585,7 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
               <button
                 type="button"
                 onClick={() => setPlayVsEngine((v) => !v)}
-                className="font-semibold v3-accent-text hover:underline whitespace-nowrap"
+                className="font-semibold app-accent-text hover:underline whitespace-nowrap"
               >
                 {playVsEngine ? 'Solo mode' : 'vs Engine'}
               </button>
@@ -599,8 +599,8 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
                     key={i}
                     className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-mono text-xs ${
                       i === playMoves.length - 1
-                        ? 'v3-accent-soft font-bold'
-                        : 'v3-card'
+                        ? 'app-accent-soft font-bold'
+                        : 'app-card'
                     }`}
                   >
                     {m.color === 'w' && (
@@ -632,12 +632,12 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
                   }}
                   className={`shrink-0 text-left px-3.5 py-2.5 rounded-xl border transition-colors ${
                     active
-                      ? 'v3-primary-btn'
-                      : 'v3-card v3-hover'
+                      ? 'app-primary-btn'
+                      : 'app-card app-hover'
                   }`}
                 >
                   <div className="text-xs font-bold whitespace-nowrap">{g.title}</div>
-                  <div className={`text-[10.5px] whitespace-nowrap ${active ? 'opacity-80' : 'v3-muted'}`}>
+                  <div className={`text-[10.5px] whitespace-nowrap ${active ? 'opacity-80' : 'app-muted'}`}>
                     {g.year} · {Math.ceil(g.movesSan.length / 2)}m
                   </div>
                 </button>
@@ -648,16 +648,16 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,420px)_1fr] gap-4 lg:gap-6 items-start">
             <MentalBoard fen={currentStudyFen} orientation="w" vis={vis} lastMove={currentStudyLast} boardTheme={settings.boardTheme} />
 
-            <div className="rounded-2xl v3-card p-4 sm:p-5 space-y-4">
+            <div className="rounded-2xl app-card p-4 sm:p-5 space-y-4">
               <div>
                 <h2 className="font-display text-base font-bold">{selectedGame.title}</h2>
-                <p className="text-xs v3-muted mt-0.5">
+                <p className="text-xs app-muted mt-0.5">
                   {selectedGame.players} ({selectedGame.year}) · {selectedGame.difficulty}
                 </p>
               </div>
 
-              <div className="p-3.5 rounded-xl v3-card space-y-1">
-                <div className="text-[11px] font-mono v3-muted tabular-nums">
+              <div className="p-3.5 rounded-xl app-card space-y-1">
+                <div className="text-[11px] font-mono app-muted tabular-nums">
                   Ply {studyPly} / {studyReplay.length}
                 </div>
                 <div className="text-sm font-semibold">
@@ -674,7 +674,7 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
                   onClick={() => setStudyPly(0)}
                   disabled={studyPly === 0}
                   aria-label="Start"
-                  className="min-h-[46px] flex items-center justify-center rounded-xl v3-card v3-hover disabled:opacity-30 transition-colors"
+                  className="min-h-[46px] flex items-center justify-center rounded-xl app-card app-hover disabled:opacity-30 transition-colors"
                 >
                   <ChevronFirst className="w-5 h-5" />
                 </button>
@@ -683,7 +683,7 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
                   onClick={() => setStudyPly((p) => Math.max(0, p - 1))}
                   disabled={studyPly === 0}
                   aria-label="Previous move"
-                  className="min-h-[46px] flex items-center justify-center rounded-xl v3-card v3-hover disabled:opacity-30 transition-colors"
+                  className="min-h-[46px] flex items-center justify-center rounded-xl app-card app-hover disabled:opacity-30 transition-colors"
                 >
                   <ChevronLeft className="w-5 h-5" />
                 </button>
@@ -697,7 +697,7 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
                   }}
                   disabled={studyPly >= studyReplay.length}
                   aria-label="Next move"
-                  className="min-h-[46px] flex items-center justify-center rounded-xl v3-primary-btn disabled:opacity-30 transition-colors"
+                  className="min-h-[46px] flex items-center justify-center rounded-xl app-primary-btn disabled:opacity-30 transition-colors"
                 >
                   <ChevronRight className="w-5 h-5" />
                 </button>
@@ -712,8 +712,8 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
                       onClick={() => setStudyPly(i + 1)}
                       className={`px-2 py-1 rounded-lg font-mono text-xs transition-colors ${
                         i === studyPly - 1
-                          ? 'v3-primary-btn font-bold'
-                          : 'v3-card v3-hover'
+                          ? 'app-primary-btn font-bold'
+                          : 'app-card app-hover'
                       }`}
                     >
                       {i % 2 === 0 && <span className="opacity-55 mr-1">{Math.floor(i / 2) + 1}.</span>}
@@ -724,12 +724,12 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
               )}
 
               {studyPly >= 4 && (
-                <div className="pt-2 border-t v3-border-subtle">
+                <div className="pt-2 border-t app-border-subtle">
                   {!studyQuizResult ? (
                     <button
                       type="button"
                       onClick={generateStudyQuiz}
-                      className="w-full min-h-[40px] rounded-xl v3-card v3-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                      className="w-full min-h-[40px] rounded-xl app-card app-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
                     >
                       <HelpCircle className="w-3.5 h-3.5" />
                       <span>Quiz my mental board</span>
@@ -742,12 +742,12 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
                           const chosen = studyQuizResult.chosen;
                           const isRight = opt === studyQuizResult.answer;
                           const style = !chosen
-                            ? 'v3-card v3-hover'
+                            ? 'app-card app-hover'
                             : isRight
                             ? 'bg-emerald-600 text-white'
                             : chosen === opt
                             ? 'bg-rose-500 text-white'
-                            : 'v3-card opacity-45';
+                            : 'app-card opacity-45';
                           return (
                             <button
                               key={opt}
@@ -763,7 +763,7 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
                         })}
                       </div>
                       {studyQuizResult.chosen && (
-                        <div className="text-xs v3-muted">
+                        <div className="text-xs app-muted">
                           {studyQuizResult.chosen === studyQuizResult.answer
                             ? `Correct — ${studyQuizResult.answer}.`
                             : `It’s on ${studyQuizResult.answer}. Switch to Peek to verify.`}

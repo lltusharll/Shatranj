@@ -101,10 +101,7 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
   onNextWoodpeckerCycle,
 }) => {
   const [hintUnlocked, setHintUnlocked] = useState(false);
-  const friendlyTitle =
-    puzzle.source === 'lichess'
-      ? `Lichess Daily (${puzzle.rating})`
-      : puzzle.title;
+  const friendlyTitle = puzzle.title || `Rated Puzzle (${puzzle.rating})`;
 
   useEffect(() => {
     setHintUnlocked(false);
@@ -125,7 +122,7 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
       {onPuzzleModeChange && (
         <div
           className="grid grid-cols-3 gap-1 p-1 rounded-2xl"
-          style={embedded ? {backgroundColor: 'var(--v3-surface-subtle)'} : undefined}
+          style={embedded ? {backgroundColor: 'var(--app-surface-subtle)'} : undefined}
         >
           <button
             type="button"
@@ -133,8 +130,8 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
             className="min-h-[34px] px-1 rounded-xl text-[11px] font-semibold transition-colors truncate"
             style={
               puzzleMode === 'tactics'
-                ? {backgroundColor: 'var(--v3-primary, #059669)', color: 'var(--v3-primary-ink, #fff)'}
-                : {color: 'var(--v3-muted, #64748b)'}
+                ? {backgroundColor: 'var(--app-primary, #059669)', color: 'var(--app-primary-ink, #fff)'}
+                : {color: 'var(--app-muted, #64748b)'}
             }
           >
             Tactics
@@ -145,8 +142,8 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
             className="min-h-[34px] px-1 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors truncate"
             style={
               puzzleMode === 'mistakes'
-                ? {backgroundColor: 'var(--v3-primary, #059669)', color: 'var(--v3-primary-ink, #fff)'}
-                : {color: 'var(--v3-muted, #64748b)'}
+                ? {backgroundColor: 'var(--app-primary, #059669)', color: 'var(--app-primary-ink, #fff)'}
+                : {color: 'var(--app-muted, #64748b)'}
             }
           >
             <Target className="w-3 h-3 shrink-0" />
@@ -158,8 +155,8 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
             className="min-h-[34px] px-1 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors truncate"
             style={
               puzzleMode === 'woodpecker'
-                ? {backgroundColor: 'var(--v3-primary, #059669)', color: 'var(--v3-primary-ink, #fff)'}
-                : {color: 'var(--v3-muted, #64748b)'}
+                ? {backgroundColor: 'var(--app-primary, #059669)', color: 'var(--app-primary-ink, #fff)'}
+                : {color: 'var(--app-muted, #64748b)'}
             }
           >
             <Repeat className="w-3 h-3 shrink-0" />
@@ -173,20 +170,20 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
         <div
           className="p-2.5 rounded-2xl space-y-2 border text-xs"
           style={{
-            backgroundColor: 'var(--v3-surface-subtle, rgba(100,116,139,0.08))',
-            borderColor: 'var(--v3-border-subtle, rgba(148,163,184,0.2))',
+            backgroundColor: 'var(--app-surface-subtle, rgba(100,116,139,0.08))',
+            borderColor: 'var(--app-border-subtle, rgba(148,163,184,0.2))',
           }}
         >
           {!woodpeckerState ? (
             <div className="space-y-2">
-              <div className="text-[11px] leading-snug" style={{color: 'var(--v3-muted, #64748b)'}}>
+              <div className="text-[11px] leading-snug" style={{color: 'var(--app-muted, #64748b)'}}>
                 Repeat the same puzzle set across faster cycles to lock patterns into muscle memory.
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
                   onClick={() => onStartWoodpecker?.(8)}
-                  className="min-h-[34px] rounded-xl text-xs font-semibold v3-primary-btn"
+                  className="min-h-[34px] rounded-xl text-xs font-semibold app-primary-btn"
                 >
                   Start 8-Puzzle Set
                 </button>
@@ -212,7 +209,7 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
                   {String(Math.floor((woodpeckerElapsedMs % 60000) / 1000)).padStart(2, '0')}
                 </span>
               </div>
-              <div className="flex items-center justify-between text-[11px]" style={{color: 'var(--v3-muted, #64748b)'}}>
+              <div className="flex items-center justify-between text-[11px]" style={{color: 'var(--app-muted, #64748b)'}}>
                 <span>
                   ✓ {woodpeckerState.solvedCount} · ✗ {woodpeckerState.wrongCount}
                 </span>
@@ -227,7 +224,7 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
                 <button
                   type="button"
                   onClick={() => onNextWoodpeckerCycle?.()}
-                  className="w-full min-h-[34px] rounded-xl text-xs font-semibold v3-primary-btn"
+                  className="w-full min-h-[34px] rounded-xl text-xs font-semibold app-primary-btn"
                 >
                   Cycle complete! Start Cycle #{woodpeckerState.cycle + 1}
                 </button>
@@ -250,8 +247,8 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
                 className="min-h-[28px] px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
                 style={
                   active
-                    ? {backgroundColor: 'var(--v3-primary-soft, rgba(16,185,129,0.14))', color: 'var(--v3-primary, #059669)', border: '1px solid var(--v3-primary-border, rgba(16,185,129,0.3))'}
-                    : {backgroundColor: 'var(--v3-surface-subtle, rgba(100,116,139,0.08))', color: 'var(--v3-muted, #64748b)'}
+                    ? {backgroundColor: 'var(--app-primary-soft, rgba(16,185,129,0.14))', color: 'var(--app-primary, #059669)', border: '1px solid var(--app-primary-border, rgba(16,185,129,0.3))'}
+                    : {backgroundColor: 'var(--app-surface-subtle, rgba(100,116,139,0.08))', color: 'var(--app-muted, #64748b)'}
                 }
               >
                 {t.label}
@@ -264,7 +261,7 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
       {/* Metrics Strip (Adaptive Glicko-2 Puzzle Rating + Streak + Best) */}
       <div
         className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800"
-        style={embedded ? {borderColor: 'var(--v3-border-subtle)'} : undefined}
+        style={embedded ? {borderColor: 'var(--app-border-subtle)'} : undefined}
       >
         <div className="flex items-center gap-3.5 min-w-0">
           <div>
@@ -294,7 +291,7 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
           </div>
           <div>
             <div className="flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
-              <Trophy className="w-3 h-3" style={{color: 'var(--v3-primary, #10b981)'}} />
+              <Trophy className="w-3 h-3" style={{color: 'var(--app-primary, #10b981)'}} />
               Best
             </div>
             <div className="font-display text-lg font-bold tabular-nums leading-tight">{stats.bestStreak}</div>
@@ -313,7 +310,7 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
             className="min-h-[38px] w-10 flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             style={
               embedded
-                ? {backgroundColor: 'var(--v3-surface-subtle)', borderColor: 'var(--v3-border-subtle)'}
+                ? {backgroundColor: 'var(--app-surface-subtle)', borderColor: 'var(--app-border-subtle)'}
                 : undefined
             }
           >
@@ -326,8 +323,8 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
             aria-label="Next puzzle"
             className="min-h-[38px] w-12 flex items-center justify-center rounded-xl transition-opacity hover:opacity-90"
             style={{
-              backgroundColor: 'var(--v3-primary, #059669)',
-              color: 'var(--v3-primary-ink, #ffffff)',
+              backgroundColor: 'var(--app-primary, #059669)',
+              color: 'var(--app-primary-ink, #ffffff)',
             }}
           >
             <ChevronRight className="w-5 h-5" />
@@ -363,9 +360,9 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
                     className="h-1.5 flex-1 rounded-full transition-colors bg-slate-200 dark:bg-slate-800"
                     style={
                       status === 'solved' || idx < currentStepNumber - 1
-                        ? {backgroundColor: 'var(--v3-primary, #10b981)'}
+                        ? {backgroundColor: 'var(--app-primary, #10b981)'}
                         : idx === currentStepNumber - 1
-                        ? {backgroundColor: 'var(--v3-primary-soft, rgba(16,185,129,0.35))'}
+                        ? {backgroundColor: 'var(--app-primary-soft, rgba(16,185,129,0.35))'}
                         : undefined
                     }
                   />
@@ -421,15 +418,15 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
               style={
                 embedded
                   ? {
-                      backgroundColor: 'var(--v3-primary-soft)',
-                      borderColor: 'var(--v3-primary-border)',
+                      backgroundColor: 'var(--app-primary-soft)',
+                      borderColor: 'var(--app-primary-border)',
                     }
                   : undefined
               }
             >
               <div
                 className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
-                style={embedded ? {color: 'var(--v3-primary)'} : undefined}
+                style={embedded ? {color: 'var(--app-primary)'} : undefined}
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 {stats.streak >= 3 ? `Awesome — ${stats.streak} in a row!` : 'Well spotted! You nailed it.'}
@@ -440,7 +437,7 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
               {solutionSanPreview && solutionSanPreview.length > 0 && (
                 <div
                   className="font-mono text-[11px] text-slate-600 dark:text-slate-400 pt-1 border-t border-emerald-500/20"
-                  style={embedded ? {borderColor: 'var(--v3-primary-border)'} : undefined}
+                  style={embedded ? {borderColor: 'var(--app-primary-border)'} : undefined}
                 >
                   Winning line: {solutionSanPreview.join(' ')}
                 </div>
@@ -448,31 +445,10 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
             </div>
           )}
 
-          {/* Wrong Move Card */}
-          {status === 'wrong' && (
-            <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 space-y-2.5">
-              <div className="text-xs font-semibold text-rose-700 dark:text-rose-300">Good try — take another look</div>
-              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Look for forcing moves first: checks, captures, or attacks that hit two pieces at once.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setHintUnlocked(false);
-                  onRetry();
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-medium hover:opacity-90 transition-opacity"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                Try again
-              </button>
-            </div>
-          )}
-
           {/* Bottom controls */}
           <div
             className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800"
-            style={embedded ? {borderColor: 'var(--v3-border-subtle)'} : undefined}
+            style={embedded ? {borderColor: 'var(--app-border-subtle)'} : undefined}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-3">
@@ -499,7 +475,7 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
               </div>
 
               <span className="text-[11px] font-mono text-slate-400 tabular-nums">
-                {totalPuzzleCount} offline{cachedOnlineCount > 0 ? ` · ${cachedOnlineCount} synced` : ''}
+                {totalPuzzleCount} loaded · 6.2M+ Lichess DB
               </span>
             </div>
 
@@ -515,17 +491,17 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
                 style={
                   embedded
                     ? {
-                        backgroundColor: 'var(--v3-surface-subtle)',
-                        borderColor: 'var(--v3-border-subtle)',
-                        color: 'var(--v3-text)',
+                        backgroundColor: 'var(--app-surface-subtle)',
+                        borderColor: 'var(--app-border-subtle)',
+                        color: 'var(--app-text)',
                       }
                     : undefined
                 }
               >
                 {loadingDaily ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" style={{color: 'var(--v3-primary, #10b981)'}} />
-                    <span>Pulling latest puzzles…</span>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" style={{color: 'var(--app-primary, #10b981)'}} />
+                    <span>Loading rated puzzles from database…</span>
                   </>
                 ) : !isOnline ? (
                   <>
@@ -534,8 +510,8 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
                   </>
                 ) : (
                   <>
-                    <CloudDownload className="w-3.5 h-3.5" style={{color: 'var(--v3-primary, #059669)'}} />
-                    <span>Pull Latest Puzzles (Lichess &amp; Chess.com)</span>
+                    <CloudDownload className="w-3.5 h-3.5" style={{color: 'var(--app-primary, #059669)'}} />
+                    <span>Load +80 Rated Puzzles (Lichess 6.2M DB &amp; Chess.com)</span>
                   </>
                 )}
               </button>

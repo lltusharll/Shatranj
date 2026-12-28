@@ -233,13 +233,13 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
   };
 
   const renderTcControls = () => (
-    <div className="p-3.5 rounded-2xl v3-card space-y-3">
+    <div className="p-3.5 rounded-2xl app-card space-y-3">
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold flex items-center gap-1.5">
-          <Sliders className="w-3.5 h-3.5" style={{color: 'var(--v3-primary)'}} />
+          <Sliders className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
           <span>Custom Time Control</span>
         </span>
-        <span className="font-mono text-xs font-bold v3-accent-text">
+        <span className="font-mono text-xs font-bold app-accent-text">
           {baseMinutes === 0 && incrementSeconds === 0
             ? 'Unlimited'
             : `${baseMinutes}m + ${incrementSeconds}s`}
@@ -248,14 +248,14 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
 
       <div className="grid grid-cols-2 gap-3">
         <label className="space-y-1.5">
-          <span className="text-[11px] v3-muted block">Minutes (0–180)</span>
+          <span className="text-[11px] app-muted block">Minutes (0–180)</span>
           <input
             type="number"
             min={0}
             max={180}
             value={baseMinutes}
             onChange={(e) => setBaseMinutes(Math.max(0, Math.min(180, Number(e.target.value) || 0)))}
-            className="w-full min-h-[34px] px-2.5 rounded-xl v3-input font-mono text-xs"
+            className="w-full min-h-[34px] px-2.5 rounded-xl app-input font-mono text-xs"
           />
           <input
             type="range"
@@ -263,18 +263,18 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
             max={60}
             value={Math.min(60, baseMinutes)}
             onChange={(e) => setBaseMinutes(Number(e.target.value))}
-            className="w-full v3-range"
+            className="w-full app-range"
           />
         </label>
         <label className="space-y-1.5">
-          <span className="text-[11px] v3-muted block">Increment sec (0–120)</span>
+          <span className="text-[11px] app-muted block">Increment sec (0–120)</span>
           <input
             type="number"
             min={0}
             max={120}
             value={incrementSeconds}
             onChange={(e) => setIncrementSeconds(Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
-            className="w-full min-h-[34px] px-2.5 rounded-xl v3-input font-mono text-xs"
+            className="w-full min-h-[34px] px-2.5 rounded-xl app-input font-mono text-xs"
           />
           <input
             type="range"
@@ -282,7 +282,7 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
             max={60}
             value={Math.min(60, incrementSeconds)}
             onChange={(e) => setIncrementSeconds(Number(e.target.value))}
-            className="w-full v3-range"
+            className="w-full app-range"
           />
         </label>
       </div>
@@ -296,17 +296,17 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-3xl v3-modal flex flex-col max-h-[90dvh] overflow-hidden"
+        className="w-full max-w-lg rounded-3xl app-modal flex flex-col max-h-[90dvh] overflow-hidden"
       >
         {/* Header */}
-        <header className="px-5 py-4 border-b v3-border-subtle flex items-center justify-between shrink-0">
+        <header className="px-5 py-4 border-b app-border-subtle flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl v3-accent-soft flex items-center justify-center" style={{color: 'var(--v3-primary)'}}>
+            <div className="w-9 h-9 rounded-xl app-accent-soft flex items-center justify-center" style={{color: 'var(--app-primary)'}}>
               <Users className="w-5 h-5" />
             </div>
             <div>
               <h2 className="font-display text-base font-bold">Play a Friend Online</h2>
-              <p className="text-xs v3-muted">
+              <p className="text-xs app-muted">
                 Rated Glicko-2 · Fair play (hints disabled)
               </p>
             </div>
@@ -315,14 +315,14 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-1.5 rounded-lg v3-muted v3-hover"
+            className="p-1.5 rounded-lg app-muted app-hover"
           >
             <X className="w-4 h-4" />
           </button>
         </header>
 
         {/* Sub-tabs */}
-        <div className="px-5 pt-3 border-b v3-border-subtle flex gap-4 shrink-0">
+        <div className="px-5 pt-3 border-b app-border-subtle flex gap-4 shrink-0">
           {[
             {id: 'create', label: 'Create Room', icon: <Plus className="w-3.5 h-3.5" />},
             {id: 'join', label: 'Join Code', icon: <Swords className="w-3.5 h-3.5" />},
@@ -340,8 +340,8 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
               className="pb-2.5 px-1 text-xs font-semibold inline-flex items-center gap-1.5 border-b-2 transition-colors"
               style={
                 activeTab === tab.id
-                  ? {borderColor: 'var(--v3-primary)', color: 'var(--v3-text)'}
-                  : {borderColor: 'transparent', color: 'var(--v3-muted)'}
+                  ? {borderColor: 'var(--app-primary)', color: 'var(--app-text)'}
+                  : {borderColor: 'transparent', color: 'var(--app-muted)'}
               }
             >
               {tab.icon}
@@ -352,9 +352,9 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
 
         {/* Pending outgoing challenge strip */}
         {pendingChallengeId && (
-          <div className="mx-5 mt-3 px-3.5 py-2.5 rounded-2xl v3-accent-soft flex items-center justify-between gap-2 text-xs">
+          <div className="mx-5 mt-3 px-3.5 py-2.5 rounded-2xl app-accent-soft flex items-center justify-between gap-2 text-xs">
             <span className="inline-flex items-center gap-2 font-medium truncate">
-              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" style={{color: 'var(--v3-primary)'}} />
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" style={{color: 'var(--app-primary)'}} />
               <span className="truncate">
                 Waiting for {pendingChallengeLabel || 'opponent'}… (you can close this modal)
               </span>
@@ -373,19 +373,19 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
         <div className="flex-1 overflow-y-auto thin-scroll p-5 space-y-4">
           {!currentUser ? (
             <div className="py-10 text-center space-y-3.5">
-              <div className="w-12 h-12 rounded-2xl v3-accent-soft mx-auto flex items-center justify-center" style={{color: 'var(--v3-primary)'}}>
+              <div className="w-12 h-12 rounded-2xl app-accent-soft mx-auto flex items-center justify-center" style={{color: 'var(--app-primary)'}}>
                 <Wifi className="w-6 h-6" />
               </div>
               <div className="space-y-1">
                 <h3 className="font-display text-sm font-bold">Google Sign-In Required</h3>
-                <p className="text-xs v3-muted max-w-xs mx-auto">
+                <p className="text-xs app-muted max-w-xs mx-auto">
                   Sign in with Google to create rooms, invite friends with a link, and update your Glicko-2 rating.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onOpenLogin}
-                className="min-h-[40px] px-5 rounded-xl v3-primary-btn text-xs font-semibold inline-flex items-center gap-2 shadow-md"
+                className="min-h-[40px] px-5 rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center gap-2 shadow-md"
               >
                 <span>Sign in with Google</span>
               </button>
@@ -393,12 +393,12 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
           ) : activeTab === 'create' ? (
             <div className="space-y-4">
               {createdRoomId ? (
-                <div className="p-5 rounded-2xl v3-accent-soft text-center space-y-3.5">
+                <div className="p-5 rounded-2xl app-accent-soft text-center space-y-3.5">
                   <div className="space-y-1">
                     <span className="text-xs font-semibold">
                       Room ready — share the code or invite link:
                     </span>
-                    <div className="font-mono text-3xl font-extrabold tracking-widest v3-accent-text py-1">
+                    <div className="font-mono text-3xl font-extrabold tracking-widest app-accent-text py-1">
                       {createdRoomId}
                     </div>
                   </div>
@@ -407,17 +407,17 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
                     <button
                       type="button"
                       onClick={handleCopyCode}
-                      className="min-h-[36px] px-3.5 rounded-xl v3-card text-xs font-semibold inline-flex items-center gap-1.5"
+                      className="min-h-[36px] px-3.5 rounded-xl app-card text-xs font-semibold inline-flex items-center gap-1.5"
                     >
-                      {copiedCode ? <Check className="w-3.5 h-3.5" style={{color: 'var(--v3-primary)'}} /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedCode ? <Check className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} /> : <Copy className="w-3.5 h-3.5" />}
                       <span>{copiedCode ? 'Copied' : 'Copy Code'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={handleCopyInviteLink}
-                      className="min-h-[36px] px-3.5 rounded-xl v3-card text-xs font-semibold inline-flex items-center gap-1.5"
+                      className="min-h-[36px] px-3.5 rounded-xl app-card text-xs font-semibold inline-flex items-center gap-1.5"
                     >
-                      {copiedLink ? <Check className="w-3.5 h-3.5" style={{color: 'var(--v3-primary)'}} /> : <Link2 className="w-3.5 h-3.5" />}
+                      {copiedLink ? <Check className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} /> : <Link2 className="w-3.5 h-3.5" />}
                       <span>{copiedLink ? 'Link copied' : 'Copy Invite Link'}</span>
                     </button>
                     <button
@@ -426,14 +426,14 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
                         onEnterRoom(createdRoomId, createdRoomSide, currentTc);
                         onClose();
                       }}
-                      className="min-h-[36px] px-4 rounded-xl v3-primary-btn text-xs font-semibold inline-flex items-center gap-1.5"
+                      className="min-h-[36px] px-4 rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center gap-1.5"
                     >
                       <Play className="w-3.5 h-3.5" />
                       <span>Enter Board</span>
                     </button>
                   </div>
 
-                  <p className="text-[11px] v3-muted">
+                  <p className="text-[11px] app-muted">
                     The board stays locked until your opponent joins, so nobody can move early.
                   </p>
                 </div>
@@ -442,7 +442,7 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
                   {renderTcControls()}
 
                   <div className="space-y-1.5">
-                    <span className="text-xs font-semibold v3-muted">Play as</span>
+                    <span className="text-xs font-semibold app-muted">Play as</span>
                     <div className="grid grid-cols-3 gap-2">
                       {(['w', 'random', 'b'] as const).map((s) => (
                         <button
@@ -450,7 +450,7 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
                           type="button"
                           onClick={() => setCreatorSide(s)}
                           className={`min-h-[38px] rounded-xl text-xs font-semibold transition-colors ${
-                            creatorSide === s ? 'v3-primary-btn' : 'v3-card hover:opacity-85'
+                            creatorSide === s ? 'app-primary-btn' : 'app-card hover:opacity-85'
                           }`}
                         >
                           {s === 'w' ? 'White' : s === 'b' ? 'Black' : 'Random'}
@@ -467,7 +467,7 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
                     type="button"
                     onClick={handleCreateRoom}
                     disabled={creatingRoom}
-                    className="w-full min-h-[44px] rounded-2xl v3-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-2 shadow-md transition-colors disabled:opacity-50"
+                    className="w-full min-h-[44px] rounded-2xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-2 shadow-md transition-colors disabled:opacity-50"
                   >
                     {creatingRoom ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -482,7 +482,7 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
           ) : activeTab === 'join' ? (
             <div className="space-y-4">
               <div className="space-y-1.5">
-                <span className="text-xs font-semibold v3-muted">
+                <span className="text-xs font-semibold app-muted">
                   Enter Room Code
                 </span>
                 <input
@@ -494,7 +494,7 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
                     if (joinError) setJoinError(null);
                   }}
                   placeholder="e.g. E7K9P2"
-                  className="w-full min-h-[44px] px-3.5 text-center font-mono font-bold tracking-widest text-lg rounded-2xl v3-input uppercase"
+                  className="w-full min-h-[44px] px-3.5 text-center font-mono font-bold tracking-widest text-lg rounded-2xl app-input uppercase"
                 />
               </div>
 
@@ -506,7 +506,7 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
                 type="button"
                 onClick={handleJoinRoom}
                 disabled={joining || joinCode.trim().length < 4}
-                className="w-full min-h-[44px] rounded-2xl v3-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 shadow-md"
+                className="w-full min-h-[44px] rounded-2xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 shadow-md"
               >
                 {joining ? <Loader2 className="w-4 h-4 animate-spin" /> : <Swords className="w-4 h-4" />}
                 <span>Join &amp; Play Match</span>
@@ -515,14 +515,14 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
           ) : (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] v3-muted">
+                <span className="text-[11px] app-muted">
                   Checked on demand to save database quota.
                 </span>
                 <button
                   type="button"
                   onClick={() => void loadPlayersOnce()}
                   disabled={loadingPlayers}
-                  className="min-h-[30px] px-2.5 rounded-lg v3-card text-[11px] font-semibold inline-flex items-center gap-1 hover:opacity-85 disabled:opacity-50"
+                  className="min-h-[30px] px-2.5 rounded-lg app-card text-[11px] font-semibold inline-flex items-center gap-1 hover:opacity-85 disabled:opacity-50"
                 >
                   <RefreshCw className={`w-3 h-3 ${loadingPlayers ? 'animate-spin' : ''}`} />
                   <span>Refresh</span>
@@ -530,7 +530,7 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
               </div>
 
               {challengingPlayer && (
-                <div className="p-3.5 rounded-2xl v3-accent-soft space-y-3">
+                <div className="p-3.5 rounded-2xl app-accent-soft space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold">
                       Challenge {challengingPlayer.displayName}
@@ -538,7 +538,7 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
                     <button
                       type="button"
                       onClick={() => setChallengingPlayer(null)}
-                      className="text-xs v3-muted hover:opacity-100"
+                      className="text-xs app-muted hover:opacity-100"
                     >
                       Cancel
                     </button>
@@ -554,7 +554,7 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
                     type="button"
                     onClick={() => handleSendChallenge(challengingPlayer)}
                     disabled={sendingChallenge}
-                    className="w-full min-h-[36px] rounded-xl v3-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                    className="w-full min-h-[36px] rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                   >
                     {sendingChallenge ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -567,21 +567,21 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
               )}
 
               {loadingPlayers ? (
-                <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs v3-muted">
-                  <Loader2 className="w-5 h-5 animate-spin" style={{color: 'var(--v3-primary)'}} />
+                <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs app-muted">
+                  <Loader2 className="w-5 h-5 animate-spin" style={{color: 'var(--app-primary)'}} />
                   <span>Checking recent players…</span>
                 </div>
               ) : players.length === 0 ? (
                 <div className="py-10 text-center space-y-2">
-                  <div className="text-xs v3-muted">
+                  <div className="text-xs app-muted">
                     No other players checked in recently.
                   </div>
-                  <p className="text-[11px] v3-muted max-w-xs mx-auto">
+                  <p className="text-[11px] app-muted max-w-xs mx-auto">
                     Use <b>Create Room</b> to generate a shareable link you can send directly to a friend.
                   </p>
                 </div>
               ) : (
-                <div className="divide-y v3-border-subtle">
+                <div className="divide-y app-border-subtle">
                   {players.map((p) => (
                     <div key={p.uid} className="py-2.5 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -590,12 +590,12 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
                             <img
                               src={p.photoURL}
                               alt={p.displayName}
-                              className="w-9 h-9 rounded-xl object-cover border v3-border"
+                              className="w-9 h-9 rounded-xl object-cover border app-border"
                             />
                           ) : (
                             <div
-                              className="w-9 h-9 rounded-xl v3-accent-soft font-bold text-xs flex items-center justify-center"
-                              style={{color: 'var(--v3-primary)'}}
+                              className="w-9 h-9 rounded-xl app-accent-soft font-bold text-xs flex items-center justify-center"
+                              style={{color: 'var(--app-primary)'}}
                             >
                               {p.displayName[0]?.toUpperCase() || 'P'}
                             </div>
@@ -603,8 +603,8 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
                           <span
                             className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2"
                             style={{
-                              backgroundColor: p.status === 'in-game' ? '#f59e0b' : 'var(--v3-primary)',
-                              borderColor: 'var(--v3-drawer-bg)',
+                              backgroundColor: p.status === 'in-game' ? '#f59e0b' : 'var(--app-primary)',
+                              borderColor: 'var(--app-drawer-bg)',
                             }}
                           />
                         </div>
@@ -616,7 +616,7 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
                               {p.rd > 110 ? '?' : ''}
                             </span>
                           </div>
-                          <div className="text-[11px] v3-muted">
+                          <div className="text-[11px] app-muted">
                             {p.status === 'in-game' ? 'In a game' : 'Recently active'}
                           </div>
                         </div>
@@ -628,8 +628,8 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
                           setChallengingPlayer(p);
                           setChallengeError(null);
                         }}
-                        className="min-h-[32px] px-3 rounded-xl v3-accent-soft hover:opacity-90 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-opacity"
-                        style={{color: 'var(--v3-primary)'}}
+                        className="min-h-[32px] px-3 rounded-xl app-accent-soft hover:opacity-90 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-opacity"
+                        style={{color: 'var(--app-primary)'}}
                       >
                         <Swords className="w-3.5 h-3.5" />
                         <span>Challenge</span>

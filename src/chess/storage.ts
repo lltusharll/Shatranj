@@ -1,4 +1,16 @@
 import {DEFAULT_PLAYER_RATING, PlayerRating} from './rating';
+import {
+  DEFAULT_TRAINING_PROGRESS,
+  loadRepertoireMastery,
+  loadTrainingProgress,
+  loadWoodpeckerState,
+  RepertoireMasteryEntry,
+  saveRepertoireMastery,
+  saveTrainingProgress,
+  saveWoodpeckerState,
+  TrainingProgress,
+  WoodpeckerState,
+} from './drillsStorage';
 import {DEFAULT_SETTINGS, EngineSettings, FollowedPlayer, PartialGameState, PuzzleItem, SavedGame} from './types';
 
 const KEYS = {
@@ -206,13 +218,13 @@ export function saveGamesList(games: SavedGame[]): void {
   // Store only what the history table displays plus PGN so reviews regenerate cleanly on demand
   const slimList = games
     .filter((g) => g && g.result && g.result !== '*')
-    .slice(0, 80)
+    .slice(0, 250)
     .map(({analyzedMoves: _drop, ...slim}) => slim);
   try {
     localStorage.setItem(KEYS.games, JSON.stringify(slimList));
   } catch {
     try {
-      localStorage.setItem(KEYS.games, JSON.stringify(slimList.slice(0, 40)));
+      localStorage.setItem(KEYS.games, JSON.stringify(slimList.slice(0, 120)));
     } catch {
       // ignore
     }
@@ -287,11 +299,11 @@ export function loadCachedPuzzles(): PuzzleItem[] {
 
 export function saveCachedPuzzles(puzzles: PuzzleItem[]): void {
   try {
-    // Cap at 80 most recently pulled online puzzles to keep localStorage lightweight
-    localStorage.setItem(KEYS.cachedPuzzles, JSON.stringify(puzzles.slice(0, 80)));
+    // Store up to 240 most recently pulled rated online puzzles cleanly
+    localStorage.setItem(KEYS.cachedPuzzles, JSON.stringify(puzzles.slice(0, 240)));
   } catch {
     try {
-      localStorage.setItem(KEYS.cachedPuzzles, JSON.stringify(puzzles.slice(0, 30)));
+      localStorage.setItem(KEYS.cachedPuzzles, JSON.stringify(puzzles.slice(0, 100)));
     } catch {
       // ignore
     }
@@ -387,6 +399,10 @@ export interface ProfileBackup {
   blindfoldStats: BlindfoldStats;
   followedPlayers?: FollowedPlayer[];
   userProfile?: UserProfile;
+  trainingProgress?: TrainingProgress;
+  woodpeckerState?: WoodpeckerState | null;
+  repertoireMastery?: Record<string, RepertoireMasteryEntry>;
+  blunderPuzzles?: PuzzleItem[];
 }
 
 export function exportProfileBackup(): ProfileBackup {
@@ -401,6 +417,10 @@ export function exportProfileBackup(): ProfileBackup {
     blindfoldStats: loadBlindfoldStats(),
     followedPlayers: loadFollowedPlayers(),
     userProfile: loadUserProfile(),
+    trainingProgress: loadTrainingProgress(),
+    woodpeckerState: loadWoodpeckerState(),
+    repertoireMastery: loadRepertoireMastery(),
+    blunderPuzzles: loadBlunderPuzzles(),
   };
 }
 
@@ -442,6 +462,11 @@ export function importProfileBackup(
           bestStreak: Number(obj.puzzleStats.bestStreak) || 0,
           solvedCount: Number(obj.puzzleStats.solvedCount) || 0,
           solvedIds: Array.isArray(obj.puzzleStats.solvedIds) ? obj.puzzleStats.solvedIds : [],
+          ...(typeof obj.puzzleStats.rating === 'number' ? {rating: obj.puzzleStats.rating} : {}),
+          ...(typeof obj.puzzleStats.rd === 'number' ? {rd: obj.puzzleStats.rd} : {}),
+          ...(typeof obj.puzzleStats.volatility === 'number' ? {volatility: obj.puzzleStats.volatility} : {}),
+          ...(typeof obj.puzzleStats.lastDelta === 'number' ? {lastDelta: obj.puzzleStats.lastDelta} : {}),
+          ...(typeof obj.puzzleStats.attempts === 'number' ? {attempts: obj.puzzleStats.attempts} : {}),
         }
       : loadPuzzleStats();
   const nextBlindfoldStats: BlindfoldStats =
@@ -469,12 +494,56 @@ export function importProfileBackup(
       ? {...DEFAULT_USER_PROFILE, ...obj.userProfile}
       : undefined;
 
+  const nextTrainingProgress: TrainingProgress =
+    obj.trainingProgress && typeof obj.trainingProgress === 'object'
+      ? {
+          ...DEFAULT_TRAINING_PROGRESS,
+          calcSolvedIds: Array.isArray(obj.trainingProgress.calcSolvedIds)
+            ? obj.trainingProgress.calcSolvedIds
+            : [],
+          calcAttempts: Number(obj.trainingProgress.calcAttempts) || 0,
+          calcStreak: Number(obj.trainingProgress.calcStreak) || 0,
+          quizSolvedIds: Array.isArray(obj.trainingProgress.quizSolvedIds)
+            ? obj.trainingProgress.quizSolvedIds
+            : [],
+          quizAttempts: Number(obj.trainingProgress.quizAttempts) || 0,
+          trapExecutedIds: Array.isArray(obj.trainingProgress.trapExecutedIds)
+            ? obj.trainingProgress.trapExecutedIds
+            : [],
+          trapRefutedIds: Array.isArray(obj.trainingProgress.trapRefutedIds)
+            ? obj.trainingProgress.trapRefutedIds
+            : [],
+        }
+      : loadTrainingProgress();
+
+  const nextWoodpeckerState =
+    obj.woodpeckerState &&
+    typeof obj.woodpeckerState === 'object' &&
+    Array.isArray(obj.woodpeckerState.puzzleIds)
+      ? obj.woodpeckerState
+      : obj.woodpeckerState === null
+      ? null
+      : loadWoodpeckerState();
+
+  const nextRepertoireMastery: Record<string, RepertoireMasteryEntry> =
+    obj.repertoireMastery && typeof obj.repertoireMastery === 'object'
+      ? obj.repertoireMastery
+      : loadRepertoireMastery();
+
+  const nextBlunderPuzzles: PuzzleItem[] = Array.isArray(obj.blunderPuzzles)
+    ? obj.blunderPuzzles.slice(0, 60)
+    : loadBlunderPuzzles();
+
   saveSettings(nextSettings);
   savePlayerRating(nextRating);
   saveGamesList(nextGames);
   savePuzzleStats(nextPuzzleStats);
   saveBlindfoldStats(nextBlindfoldStats);
   saveFollowedPlayers(nextFollowedPlayers);
+  saveTrainingProgress(nextTrainingProgress);
+  saveWoodpeckerState(nextWoodpeckerState);
+  saveRepertoireMastery(nextRepertoireMastery);
+  saveBlunderPuzzles(nextBlunderPuzzles);
   if (nextUserProfile) {
     saveUserProfile(nextUserProfile);
   }
@@ -492,6 +561,10 @@ export function importProfileBackup(
       blindfoldStats: nextBlindfoldStats,
       followedPlayers: nextFollowedPlayers,
       userProfile: nextUserProfile ?? loadUserProfile(),
+      trainingProgress: nextTrainingProgress,
+      woodpeckerState: nextWoodpeckerState,
+      repertoireMastery: nextRepertoireMastery,
+      blunderPuzzles: nextBlunderPuzzles,
     },
   };
 }

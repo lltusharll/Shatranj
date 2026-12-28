@@ -57,6 +57,12 @@ interface ChessBoardProps {
   clearAnnotationsSignal?: number;
   externalArrows?: BoardArrow[];
   externalHighlights?: Array<{square: Square; color: AnnotationColor}>;
+  feedbackMarker?: {
+    square: Square;
+    status: 'correct' | 'wrong' | 'warning';
+    symbol: string;
+    title?: string;
+  } | null;
   onInspectSquare?: (sq: Square) => void;
   onMove: (from: Square, to: Square, promotion?: PieceSymbol) => boolean;
 }
@@ -130,7 +136,7 @@ function getPremoveTargets(boardMap: BoardPieceMap, from: Square): Set<Square> {
   return targets;
 }
 
-export const ChessBoard: React.FC<ChessBoardProps> = ({
+export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
   fen,
   orientation,
   themeId,
@@ -151,6 +157,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   clearAnnotationsSignal = 0,
   externalArrows = [],
   externalHighlights = [],
+  feedbackMarker = null,
   onInspectSquare,
   onMove,
 }) => {
@@ -812,13 +819,59 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   </div>
                 )}
 
-                {/* Move classification badge OR queued premove step badge */}
-                {showBadgeHere && (
+                {/* Move classification badge, transient board feedback marker, OR queued premove step badge */}
+                {feedbackMarker && feedbackMarker.square === sq && (
+                  <>
+                    <div
+                      className="absolute inset-0 pointer-events-none z-20"
+                      style={{
+                        backgroundColor:
+                          feedbackMarker.status === 'correct'
+                            ? 'rgba(16, 185, 129, 0.28)'
+                            : feedbackMarker.status === 'wrong'
+                            ? 'rgba(239, 68, 68, 0.30)'
+                            : 'rgba(245, 158, 11, 0.28)',
+                        boxShadow:
+                          feedbackMarker.status === 'correct'
+                            ? 'inset 0 0 0 2.5px rgba(16, 185, 129, 0.85)'
+                            : feedbackMarker.status === 'wrong'
+                            ? 'inset 0 0 0 2.5px rgba(239, 68, 68, 0.88)'
+                            : 'inset 0 0 0 2.5px rgba(245, 158, 11, 0.88)',
+                      }}
+                    />
+                    <div className="absolute -top-[2px] -right-[2px] z-30 flex items-start justify-end w-full h-full pointer-events-none p-[2px]">
+                      <span
+                        className="inline-flex items-center justify-center rounded-full font-display font-bold text-white shadow-md select-none"
+                        style={{
+                          backgroundColor:
+                            feedbackMarker.status === 'correct'
+                              ? '#10b981'
+                              : feedbackMarker.status === 'wrong'
+                              ? '#ef4444'
+                              : '#f59e0b',
+                          width: '40%',
+                          height: '40%',
+                          minWidth: '18px',
+                          minHeight: '18px',
+                          maxWidth: '28px',
+                          maxHeight: '28px',
+                          fontSize: 'clamp(10px, 2vw, 13px)',
+                          border: '1.5px solid rgba(255,255,255,0.92)',
+                          lineHeight: 1,
+                        }}
+                        title={feedbackMarker.title}
+                      >
+                        {feedbackMarker.symbol}
+                      </span>
+                    </div>
+                  </>
+                )}
+                {!(feedbackMarker && feedbackMarker.square === sq) && showBadgeHere && (
                   <div className="absolute -top-[2px] -right-[2px] z-30 flex items-start justify-end w-full h-full pointer-events-none p-[2px]">
                     <ClassificationBadge classification={lastMoveClassification} size="board" />
                   </div>
                 )}
-                {premoveStep !== undefined && premoves.length > 1 && !showBadgeHere && (
+                {premoveStep !== undefined && premoves.length > 1 && !showBadgeHere && !(feedbackMarker && feedbackMarker.square === sq) && (
                   <div className="absolute top-[2px] right-[2px] z-30 pointer-events-none">
                     <span className="inline-flex items-center justify-center min-w-[14px] h-[14px] px-1 rounded-full bg-sky-500 text-white font-mono text-[9px] font-bold leading-none shadow">
                       {premoveStep}
@@ -947,4 +1000,5 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       )}
     </div>
   );
-};
+});
+ChessBoard.displayName = 'ChessBoard';

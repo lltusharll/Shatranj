@@ -252,3 +252,11 @@ export const BOT_PROFILES: BotProfile[] = [
     quotes: ['Evaluation: +0.00. Flawless play.', 'Searching depth 42.'],
   },
 ];
+
+export function pickRandomBotNearRating(userRating: number, excludeId?: string): BotProfile {
+  const nearby = BOT_PROFILES.filter((b) => Math.abs(b.rating - userRating) <= 250);
+  const basePool = nearby.length > 0 ? nearby : BOT_PROFILES;
+  const filtered = excludeId && basePool.length > 1 ? basePool.filter((b) => b.id !== excludeId) : basePool;
+  return filtered[Math.floor(Math.random() * filtered.length)] ?? BOT_PROFILES[0];
+}
+

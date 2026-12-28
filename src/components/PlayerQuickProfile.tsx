@@ -112,18 +112,18 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
   const liRecord = computeRecentGamesRecord(liBundle?.recentGames ?? []);
 
   return (
-    <div className="rounded-xl border v3-border v3-drawer overflow-hidden shadow-sm">
+    <div className="rounded-xl border app-border app-drawer overflow-hidden shadow-sm">
       {/* Header */}
-      <div className="px-3 py-2.5 v3-accent-soft border-b v3-border-subtle flex items-center justify-between gap-2">
+      <div className="px-3 py-2.5 app-accent-soft border-b app-border-subtle flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           {player.avatarUrl || ccBundle?.avatar ? (
             <img
               src={player.avatarUrl || ccBundle?.avatar}
               alt={player.displayName}
-              className="w-8 h-8 rounded-lg object-cover border v3-border shrink-0"
+              className="w-8 h-8 rounded-lg object-cover border app-border shrink-0"
             />
           ) : (
-            <div className="w-8 h-8 rounded-lg v3-accent-soft flex items-center justify-center font-display font-bold text-[11px] shrink-0">
+            <div className="w-8 h-8 rounded-lg app-accent-soft flex items-center justify-center font-display font-bold text-[11px] shrink-0">
               {player.title || player.displayName.slice(0, 2).toUpperCase()}
             </div>
           )}
@@ -138,7 +138,7 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                 {player.displayName}
               </span>
             </div>
-            <div className="text-[10px] v3-muted truncate">
+            <div className="text-[10px] app-muted truncate">
               {[
                 player.fideId ? `FIDE ${player.fideId}` : null,
                 player.ratingsSnapshot?.fideStandard ? `Std ${player.ratingsSnapshot.fideStandard}` : null,
@@ -154,7 +154,7 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
           <button
             type="button"
             onClick={onEditHandles}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md v3-card v3-hover text-[10.5px] font-medium"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md app-card app-hover text-[10.5px] font-medium"
             title="Edit Chess.com / Lichess usernames"
           >
             <Link2 className="w-3 h-3" />
@@ -163,7 +163,7 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-md v3-muted v3-hover"
+            className="p-1 rounded-md app-muted app-hover"
             aria-label="Close player profile"
           >
             <X className="w-3.5 h-3.5" />
@@ -174,15 +174,15 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
       {/* Body */}
       <div className="p-3 space-y-3">
         {!hasCc && !hasLi ? (
-          <div className="p-3 text-center space-y-2 rounded-lg border border-dashed v3-border">
-            <p className="text-[11px] v3-muted">
+          <div className="p-3 text-center space-y-2 rounded-lg border border-dashed app-border">
+            <p className="text-[11px] app-muted">
               Link a Chess.com or Lichess username for {player.displayName} to view separate stats and recent games.
             </p>
             <div className="flex items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={onEditHandles}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg v3-primary-btn text-[11px] font-semibold"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg app-primary-btn text-[11px] font-semibold"
               >
                 <Link2 className="w-3 h-3" />
                 Link Usernames
@@ -190,7 +190,7 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
               <button
                 type="button"
                 onClick={onOpenFindPlayer}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg v3-card v3-hover text-[11px] font-medium"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg app-card app-hover text-[11px] font-medium"
               >
                 <UserSearch className="w-3 h-3" />
                 Find Player
@@ -198,20 +198,20 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
             </div>
           </div>
         ) : !isOnline ? (
-          <div className="text-[11px] v3-muted text-center py-3">
+          <div className="text-[11px] app-muted text-center py-3">
             Connect to the internet to load live Chess.com &amp; Lichess stats and recent games.
           </div>
         ) : (
           <>
             {/* Separate Platform Tabs */}
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg v3-card">
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg app-card">
               <button
                 type="button"
                 onClick={() => setActiveTab('chess.com')}
                 className={`py-1 rounded-md text-[11px] font-medium transition-colors inline-flex items-center justify-center gap-1 ${
                   activeTab === 'chess.com'
-                    ? 'v3-primary-btn shadow-sm'
-                    : 'v3-muted v3-hover'
+                    ? 'app-primary-btn shadow-sm'
+                    : 'app-muted app-hover'
                 }`}
               >
                 <span>Chess.com</span>
@@ -224,8 +224,8 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                 onClick={() => setActiveTab('lichess')}
                 className={`py-1 rounded-md text-[11px] font-medium transition-colors inline-flex items-center justify-center gap-1 ${
                   activeTab === 'lichess'
-                    ? 'v3-primary-btn shadow-sm'
-                    : 'v3-muted v3-hover'
+                    ? 'app-primary-btn shadow-sm'
+                    : 'app-muted app-hover'
                 }`}
               >
                 <span>Lichess</span>
@@ -240,18 +240,18 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
               <div className="space-y-2.5">
                 {!hasCc ? (
                   <div className="text-center py-3 space-y-1.5">
-                    <p className="text-[11px] v3-muted">No Chess.com username linked yet.</p>
+                    <p className="text-[11px] app-muted">No Chess.com username linked yet.</p>
                     <button
                       type="button"
                       onClick={onEditHandles}
-                      className="text-[11px] font-semibold v3-accent-text hover:underline"
+                      className="text-[11px] font-semibold app-accent-text hover:underline"
                     >
                       Add Chess.com username
                     </button>
                   </div>
                 ) : ccLoading ? (
-                  <div className="py-5 flex items-center justify-center gap-2 text-xs v3-muted">
-                    <Loader2 className="w-4 h-4 animate-spin v3-accent-text" />
+                  <div className="py-5 flex items-center justify-center gap-2 text-xs app-muted">
+                    <Loader2 className="w-4 h-4 animate-spin app-accent-text" />
                     Loading Chess.com stats &amp; games…
                   </div>
                 ) : ccError ? (
@@ -259,7 +259,7 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                 ) : (
                   <>
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-mono v3-muted">
+                      <span className="font-mono app-muted">
                         @{player.chessComUsername}
                       </span>
                       {ccBundle?.url && (
@@ -267,7 +267,7 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                           href={ccBundle.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 v3-accent-text hover:underline"
+                          className="inline-flex items-center gap-1 app-accent-text hover:underline"
                         >
                           Profile <ExternalLink className="w-2.5 h-2.5" />
                         </a>
@@ -279,16 +279,16 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                         {ccBundle.ratings.map((r) => (
                           <div
                             key={r.label}
-                            className="p-2 rounded-lg v3-card"
+                            className="p-2 rounded-lg app-card"
                           >
                             <div className="flex items-center justify-between text-[10px]">
-                              <span className="font-semibold v3-muted">{r.label}</span>
-                              {r.best && <span className="font-mono v3-muted">Best {r.best}</span>}
+                              <span className="font-semibold app-muted">{r.label}</span>
+                              {r.best && <span className="font-mono app-muted">Best {r.best}</span>}
                             </div>
                             <div className="font-mono text-sm font-bold tabular-nums">
                               {r.rating ?? '—'}
                             </div>
-                            <div className="text-[9.5px] font-mono v3-muted">
+                            <div className="text-[9.5px] font-mono app-muted">
                               {r.wins}W · {r.draws}D · {r.losses}L
                             </div>
                           </div>
@@ -303,7 +303,7 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                           Last {ccGames.length} Games (Chess.com)
                         </span>
                         {ccGames.length > 0 && (
-                          <span className="font-mono text-[10px] v3-muted">
+                          <span className="font-mono text-[10px] app-muted">
                             <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{ccRecord.wins}W</span>{' '}
                             <span className="text-amber-600 dark:text-amber-400 font-semibold">{ccRecord.draws}D</span>{' '}
                             <span className="text-rose-600 dark:text-rose-400 font-semibold">{ccRecord.losses}L</span>
@@ -325,7 +325,7 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                       )}
 
                       {ccGames.length === 0 ? (
-                        <p className="text-[11px] v3-muted text-center py-2">No recent games found.</p>
+                        <p className="text-[11px] app-muted text-center py-2">No recent games found.</p>
                       ) : (
                         <div className="space-y-1 max-h-56 overflow-y-auto thin-scroll pr-0.5">
                           {ccGames.map((g, idx) => {
@@ -335,7 +335,7 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                                 key={g.id}
                                 type="button"
                                 onClick={() => onLoadGame(g)}
-                                className="w-full text-left px-2.5 py-2 rounded-lg v3-card v3-hover transition-colors flex items-center justify-between gap-2"
+                                className="w-full text-left px-2.5 py-2 rounded-lg app-card app-hover transition-colors flex items-center justify-between gap-2"
                               >
                                 <div className="min-w-0 flex items-center gap-2">
                                   <span
@@ -345,12 +345,12 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                                   </span>
                                   <div className="min-w-0">
                                     <div className="text-[11px] font-semibold truncate">{g.title}</div>
-                                    <div className="text-[10px] v3-muted">
+                                    <div className="text-[10px] app-muted">
                                       {g.date} · {g.moveCount}m
                                     </div>
                                   </div>
                                 </div>
-                                <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-bold v3-accent-text shrink-0">
+                                <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-bold app-accent-text shrink-0">
                                   <Play className="w-2.5 h-2.5" />
                                   {g.result}
                                 </span>
@@ -370,18 +370,18 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
               <div className="space-y-2.5">
                 {!hasLi ? (
                   <div className="text-center py-3 space-y-1.5">
-                    <p className="text-[11px] v3-muted">No Lichess username linked yet.</p>
+                    <p className="text-[11px] app-muted">No Lichess username linked yet.</p>
                     <button
                       type="button"
                       onClick={onEditHandles}
-                      className="text-[11px] font-semibold v3-accent-text hover:underline"
+                      className="text-[11px] font-semibold app-accent-text hover:underline"
                     >
                       Add Lichess username
                     </button>
                   </div>
                 ) : liLoading ? (
-                  <div className="py-5 flex items-center justify-center gap-2 text-xs v3-muted">
-                    <Loader2 className="w-4 h-4 animate-spin v3-accent-text" />
+                  <div className="py-5 flex items-center justify-center gap-2 text-xs app-muted">
+                    <Loader2 className="w-4 h-4 animate-spin app-accent-text" />
                     Loading Lichess stats &amp; games…
                   </div>
                 ) : liError ? (
@@ -389,7 +389,7 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                 ) : (
                   <>
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-mono v3-muted">
+                      <span className="font-mono app-muted">
                         @{player.lichessUsername}
                       </span>
                       {liBundle?.url && (
@@ -397,7 +397,7 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                           href={liBundle.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 v3-accent-text hover:underline"
+                          className="inline-flex items-center gap-1 app-accent-text hover:underline"
                         >
                           Profile <ExternalLink className="w-2.5 h-2.5" />
                         </a>
@@ -409,11 +409,11 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                         {liBundle.perfs.map((p) => (
                           <div
                             key={p.label}
-                            className="p-2 rounded-lg v3-card"
+                            className="p-2 rounded-lg app-card"
                           >
                             <div className="flex items-center justify-between text-[10px]">
-                              <span className="font-semibold v3-muted">{p.label}</span>
-                              <span className="font-mono v3-muted">{p.games}g</span>
+                              <span className="font-semibold app-muted">{p.label}</span>
+                              <span className="font-mono app-muted">{p.games}g</span>
                             </div>
                             <div className="font-mono text-sm font-bold tabular-nums">
                               {p.rating}
@@ -430,7 +430,7 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                           Last {liBundle?.recentGames.length ?? 0} Games (Lichess)
                         </span>
                         {(liBundle?.recentGames.length ?? 0) > 0 && (
-                          <span className="font-mono text-[10px] v3-muted">
+                          <span className="font-mono text-[10px] app-muted">
                             <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{liRecord.wins}W</span>{' '}
                             <span className="text-amber-600 dark:text-amber-400 font-semibold">{liRecord.draws}D</span>{' '}
                             <span className="text-rose-600 dark:text-rose-400 font-semibold">{liRecord.losses}L</span>
@@ -452,7 +452,7 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                       )}
 
                       {!liBundle || liBundle.recentGames.length === 0 ? (
-                        <p className="text-[11px] v3-muted text-center py-2">No recent games found.</p>
+                        <p className="text-[11px] app-muted text-center py-2">No recent games found.</p>
                       ) : (
                         <div className="space-y-1 max-h-56 overflow-y-auto thin-scroll pr-0.5">
                           {liBundle.recentGames.map((g, idx) => {
@@ -462,7 +462,7 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                                 key={g.id}
                                 type="button"
                                 onClick={() => onLoadGame(g)}
-                                className="w-full text-left px-2.5 py-2 rounded-lg v3-card v3-hover transition-colors flex items-center justify-between gap-2"
+                                className="w-full text-left px-2.5 py-2 rounded-lg app-card app-hover transition-colors flex items-center justify-between gap-2"
                               >
                                 <div className="min-w-0 flex items-center gap-2">
                                   <span
@@ -472,12 +472,12 @@ export const PlayerQuickProfile: React.FC<PlayerQuickProfileProps> = ({
                                   </span>
                                   <div className="min-w-0">
                                     <div className="text-[11px] font-semibold truncate">{g.title}</div>
-                                    <div className="text-[10px] v3-muted">
+                                    <div className="text-[10px] app-muted">
                                       {g.date} · {g.moveCount}m
                                     </div>
                                   </div>
                                 </div>
-                                <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-bold v3-accent-text shrink-0">
+                                <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-bold app-accent-text shrink-0">
                                   <Play className="w-2.5 h-2.5" />
                                   {g.result}
                                 </span>

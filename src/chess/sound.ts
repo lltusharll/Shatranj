@@ -55,43 +55,44 @@ export function playChessSound(kind: SoundKind, enabled = true): void {
 
   switch (kind) {
     case 'move':
-      tone(280, 120, 0.075, 0.16, 'triangle');
-      tone(620, 260, 0.035, 0.06, 'sine');
+      // Crisp, dry wooden tap without low-end rumble or buzzing
+      tone(520, 340, 0.042, 0.11, 'sine');
+      tone(980, 620, 0.018, 0.04, 'sine');
       break;
     case 'capture':
-      tone(220, 85, 0.1, 0.22, 'sawtooth');
-      tone(520, 180, 0.055, 0.12, 'triangle');
+      tone(440, 260, 0.055, 0.14, 'triangle');
+      tone(860, 480, 0.028, 0.06, 'sine');
       break;
     case 'castle':
-      tone(260, 120, 0.07, 0.14, 'triangle', 0);
-      tone(310, 140, 0.075, 0.15, 'triangle', 0.085);
+      tone(500, 340, 0.04, 0.1, 'sine', 0);
+      tone(560, 370, 0.042, 0.1, 'sine', 0.075);
       break;
     case 'check':
-      tone(580, 440, 0.09, 0.13, 'sine', 0);
-      tone(820, 620, 0.14, 0.1, 'triangle', 0.05);
+      tone(660, 520, 0.075, 0.1, 'sine', 0);
+      tone(880, 680, 0.1, 0.075, 'sine', 0.045);
       break;
     case 'promote':
-      tone(440, 554, 0.09, 0.12, 'sine', 0);
-      tone(659, 880, 0.16, 0.12, 'triangle', 0.07);
+      tone(494, 622, 0.075, 0.1, 'sine', 0);
+      tone(740, 988, 0.13, 0.1, 'sine', 0.065);
       break;
     case 'brilliant':
-      tone(523, 523, 0.1, 0.1, 'sine', 0);
-      tone(659, 659, 0.12, 0.1, 'sine', 0.07);
-      tone(1046, 1046, 0.24, 0.11, 'triangle', 0.14);
+      tone(523, 523, 0.09, 0.09, 'sine', 0);
+      tone(659, 659, 0.11, 0.09, 'sine', 0.07);
+      tone(1046, 1046, 0.2, 0.09, 'sine', 0.13);
       break;
     case 'blunder':
-      tone(180, 110, 0.18, 0.14, 'sawtooth', 0);
+      tone(320, 220, 0.12, 0.09, 'triangle', 0);
       break;
     case 'end':
-      tone(392, 392, 0.16, 0.11, 'triangle', 0);
-      tone(523, 523, 0.24, 0.12, 'triangle', 0.12);
+      tone(440, 440, 0.14, 0.09, 'sine', 0);
+      tone(554, 554, 0.22, 0.1, 'sine', 0.11);
       break;
     case 'puzzle-ok':
-      tone(523, 659, 0.1, 0.12, 'sine', 0);
-      tone(784, 1046, 0.2, 0.12, 'triangle', 0.08);
+      tone(523, 659, 0.09, 0.1, 'sine', 0);
+      tone(784, 1046, 0.18, 0.1, 'sine', 0.07);
       break;
     case 'puzzle-fail':
-      tone(220, 165, 0.18, 0.14, 'triangle', 0);
+      tone(330, 250, 0.12, 0.09, 'triangle', 0);
       break;
   }
 }

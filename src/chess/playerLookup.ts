@@ -477,24 +477,26 @@ export async function findFidePlayerTournamentsAndBoards(playerName: string): Pr
     return cleanTokens.some((tok) => hay.includes(tok));
   });
 
-  // Also scan round boards from matched broadcasts (up to 2 broadcasts) so user can open the player's actual games
+  // Also scan round boards from matched broadcasts in parallel (up to 2 broadcasts) so user can open the player's actual games fast
   const matchedGames: Array<{tournamentName: string; game: LiveBoardGame}> = [];
   const toInspect = matchedBroadcasts.slice(0, 2);
-  for (const b of toInspect) {
-    const rid = b.rounds.find((r) => r.ongoing)?.id ?? b.defaultRoundId ?? b.rounds[0]?.id;
-    if (!rid) continue;
-    try {
-      const games = await fetchBroadcastRoundGames(rid);
-      for (const g of games) {
-        const gHay = `${g.white} ${g.black}`.toLowerCase();
-        if (cleanTokens.some((tok) => gHay.includes(tok))) {
-          matchedGames.push({tournamentName: b.name, game: g});
+  await Promise.allSettled(
+    toInspect.map(async (b) => {
+      const rid = b.rounds.find((r) => r.ongoing)?.id ?? b.defaultRoundId ?? b.rounds[0]?.id;
+      if (!rid) return;
+      try {
+        const games = await fetchBroadcastRoundGames(rid);
+        for (const g of games) {
+          const gHay = `${g.white} ${g.black}`.toLowerCase();
+          if (cleanTokens.some((tok) => gHay.includes(tok))) {
+            matchedGames.push({tournamentName: b.name, game: g});
+          }
         }
+      } catch {
+        // ignore individual round errors
       }
-    } catch {
-      // ignore individual round errors
-    }
-  }
+    })
+  );
 
   return {
     broadcasts: matchedBroadcasts.length > 0 ? matchedBroadcasts : broadcasts.slice(0, 5),

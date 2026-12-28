@@ -59,149 +59,149 @@
 /* ============================================================================
  * Shatranj Design System Helpers
  * ============================================================================ */
-.v3-root {
-  background-color: var(--v3-bg);
-  color: var(--v3-text);
+.app-root {
+  background-color: var(--app-bg);
+  color: var(--app-text);
   transition: background-color 220ms cubic-bezier(0.16, 1, 0.3, 1),
     color 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.v3-surface {
-  background-color: var(--v3-surface);
-  border: 1px solid var(--v3-border);
-  backdrop-filter: blur(var(--v3-blur)) saturate(var(--v3-saturate));
-  -webkit-backdrop-filter: blur(var(--v3-blur)) saturate(var(--v3-saturate));
-  box-shadow: var(--v3-card-shadow);
+.app-surface {
+  background-color: var(--app-surface);
+  border: 1px solid var(--app-border);
+  backdrop-filter: blur(var(--app-blur)) saturate(var(--app-saturate));
+  -webkit-backdrop-filter: blur(var(--app-blur)) saturate(var(--app-saturate));
+  box-shadow: var(--app-card-shadow);
   transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
     border-color 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.v3-surface-subtle {
-  background-color: var(--v3-surface-subtle);
-  border: 1px solid var(--v3-border-subtle);
+.app-surface-subtle {
+  background-color: var(--app-surface-subtle);
+  border: 1px solid var(--app-border-subtle);
 }
 
-.v3-dock {
-  background-color: var(--v3-dock-bg);
-  border: 1px solid var(--v3-dock-border);
-  backdrop-filter: blur(var(--v3-dock-blur)) saturate(var(--v3-saturate));
-  -webkit-backdrop-filter: blur(var(--v3-dock-blur)) saturate(var(--v3-saturate));
-  box-shadow: var(--v3-dock-shadow);
+.app-dock {
+  background-color: var(--app-dock-bg);
+  border: 1px solid var(--app-dock-border);
+  backdrop-filter: blur(var(--app-dock-blur)) saturate(var(--app-saturate));
+  -webkit-backdrop-filter: blur(var(--app-dock-blur)) saturate(var(--app-saturate));
+  box-shadow: var(--app-dock-shadow);
 }
 
-.v3-dock-item {
+.app-dock-item {
   transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
     background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
     color 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .v3-dock-item:hover {
+  .app-dock-item:hover {
     transform: translateY(-4px) scale(1.06);
   }
 }
 
 @media (hover: hover) and (pointer: fine) and (min-width: 768px) {
-  .v3-dock-vertical .v3-dock-item:hover {
+  .app-dock-vertical .app-dock-item:hover {
     transform: scale(1.06);
   }
 }
 
-.v3-dock-item:active {
+.app-dock-item:active {
   transform: scale(0.95);
 }
 
-.v3-primary-btn {
-  background-color: var(--v3-primary);
-  color: var(--v3-primary-ink);
+.app-primary-btn {
+  background-color: var(--app-primary);
+  color: var(--app-primary-ink);
   transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
     filter 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.v3-primary-btn:hover:not(:disabled) {
+.app-primary-btn:hover:not(:disabled) {
   filter: brightness(1.07);
 }
 
-.v3-primary-btn:active:not(:disabled) {
+.app-primary-btn:active:not(:disabled) {
   transform: scale(0.985);
 }
 
-.v3-secondary-btn {
-  background-color: var(--v3-secondary-soft);
-  color: var(--v3-text);
-  border: 1px solid var(--v3-secondary-border);
+.app-secondary-btn {
+  background-color: var(--app-secondary-soft);
+  color: var(--app-text);
+  border: 1px solid var(--app-secondary-border);
   transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.v3-secondary-btn:hover:not(:disabled) {
-  background-color: var(--v3-secondary-soft-hover);
+.app-secondary-btn:hover:not(:disabled) {
+  background-color: var(--app-secondary-soft-hover);
 }
 
-.v3-input {
-  background-color: var(--v3-input-bg);
-  border: 1px solid var(--v3-border);
-  color: var(--v3-text);
+.app-input {
+  background-color: var(--app-input-bg);
+  border: 1px solid var(--app-border);
+  color: var(--app-text);
 }
 
-.v3-input::placeholder {
-  color: var(--v3-muted);
+.app-input::placeholder {
+  color: var(--app-muted);
 }
 
-.v3-input:focus {
+.app-input:focus {
   outline: none;
-  border-color: var(--v3-primary);
-  box-shadow: 0 0 0 3px var(--v3-primary-soft);
+  border-color: var(--app-primary);
+  box-shadow: 0 0 0 3px var(--app-primary-soft);
 }
 
-.v3-drawer {
-  background-color: var(--v3-drawer-bg);
-  color: var(--v3-text);
-  border-color: var(--v3-border);
-  backdrop-filter: blur(var(--v3-dock-blur)) saturate(var(--v3-saturate));
-  -webkit-backdrop-filter: blur(var(--v3-dock-blur)) saturate(var(--v3-saturate));
+.app-drawer {
+  background-color: var(--app-drawer-bg);
+  color: var(--app-text);
+  border-color: var(--app-border);
+  backdrop-filter: blur(var(--app-dock-blur)) saturate(var(--app-saturate));
+  -webkit-backdrop-filter: blur(var(--app-dock-blur)) saturate(var(--app-saturate));
 }
 
-.v3-modal {
-  background-color: var(--v3-drawer-bg);
-  color: var(--v3-text);
-  border: 1px solid var(--v3-border);
-  backdrop-filter: blur(var(--v3-dock-blur)) saturate(var(--v3-saturate));
-  -webkit-backdrop-filter: blur(var(--v3-dock-blur)) saturate(var(--v3-saturate));
-  box-shadow: var(--v3-dock-shadow);
+.app-modal {
+  background-color: var(--app-drawer-bg);
+  color: var(--app-text);
+  border: 1px solid var(--app-border);
+  backdrop-filter: blur(var(--app-dock-blur)) saturate(var(--app-saturate));
+  -webkit-backdrop-filter: blur(var(--app-dock-blur)) saturate(var(--app-saturate));
+  box-shadow: var(--app-dock-shadow);
 }
 
-.v3-card {
-  background-color: var(--v3-surface-subtle);
-  border: 1px solid var(--v3-border-subtle);
-  color: var(--v3-text);
+.app-card {
+  background-color: var(--app-surface-subtle);
+  border: 1px solid var(--app-border-subtle);
+  color: var(--app-text);
 }
 
-.v3-border {
-  border-color: var(--v3-border);
+.app-border {
+  border-color: var(--app-border);
 }
 
-.v3-border-subtle {
-  border-color: var(--v3-border-subtle);
+.app-border-subtle {
+  border-color: var(--app-border-subtle);
 }
 
-.v3-muted {
-  color: var(--v3-muted);
+.app-muted {
+  color: var(--app-muted);
 }
 
-.v3-accent-text {
-  color: var(--v3-primary);
+.app-accent-text {
+  color: var(--app-primary);
 }
 
-.v3-accent-soft {
-  background-color: var(--v3-primary-soft);
-  border: 1px solid var(--v3-primary-border);
-  color: var(--v3-text);
+.app-accent-soft {
+  background-color: var(--app-primary-soft);
+  border: 1px solid var(--app-primary-border);
+  color: var(--app-text);
 }
 
-.v3-hover:hover {
-  background-color: var(--v3-surface-subtle);
+.app-hover:hover {
+  background-color: var(--app-surface-subtle);
 }
 
-.v3-range {
-  accent-color: var(--v3-primary);
+.app-range {
+  accent-color: var(--app-primary);
 }

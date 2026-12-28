@@ -1,14 +1,14 @@
 import React from 'react';
 import {EyeOff, GraduationCap, List, Newspaper, Puzzle, Sparkles, Swords} from 'lucide-react';
-import {V3DockPosition} from './v3Theme';
+import {AppDockPosition} from './AppTheme';
 
-export type V3Tab = 'play' | 'analyze' | 'blindfold' | 'training' | 'puzzles' | 'feed' | 'more';
+export type AppTab = 'play' | 'analyze' | 'blindfold' | 'training' | 'puzzles' | 'feed' | 'more';
 
-interface V3DockProps {
-  activeTab: V3Tab;
-  onSelectTab: (tab: V3Tab) => void;
+interface AppDockProps {
+  activeTab: AppTab;
+  onSelectTab: (tab: AppTab) => void;
   hasActiveMoreTool: boolean;
-  dockPosition?: V3DockPosition;
+  dockPosition?: AppDockPosition;
 }
 
 /**
@@ -16,22 +16,22 @@ interface V3DockProps {
  * On mobile viewports it stays centered along the bottom edge; on desktop (md+)
  * users can anchor it to the bottom, left, or right edge cleanly.
  */
-export const V3Dock: React.FC<V3DockProps> = ({
+export const AppDock: React.FC<AppDockProps> = ({
   activeTab,
   onSelectTab,
   hasActiveMoreTool,
   dockPosition = 'bottom',
 }) => {
   const items: Array<{
-    id: V3Tab;
+    id: AppTab;
     label: string;
     icon: React.ReactNode;
   }> = [
     {id: 'play', label: 'Play', icon: <Swords className="w-[18px] h-[18px]" />},
     {id: 'analyze', label: 'Analyze', icon: <Sparkles className="w-[18px] h-[18px]" />},
-    {id: 'blindfold', label: 'Blindfold', icon: <EyeOff className="w-[18px] h-[18px]" />},
     {id: 'training', label: 'Training', icon: <GraduationCap className="w-[18px] h-[18px]" />},
     {id: 'puzzles', label: 'Puzzles', icon: <Puzzle className="w-[18px] h-[18px]" />},
+    {id: 'blindfold', label: 'Blindfold', icon: <EyeOff className="w-[18px] h-[18px]" />},
     {id: 'feed', label: 'Feed', icon: <Newspaper className="w-[18px] h-[18px]" />},
     {id: 'more', label: 'More', icon: <List className="w-[18px] h-[18px]" />},
   ];
@@ -46,8 +46,8 @@ export const V3Dock: React.FC<V3DockProps> = ({
       : 'fixed bottom-[max(0.65rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-1rem)]';
 
   const containerClass = isSideDesktop
-    ? 'v3-dock v3-dock-vertical rounded-[24px] p-1.5 flex md:flex-col items-center gap-1 overflow-x-auto md:overflow-y-auto md:max-h-[calc(100dvh-5rem)] thin-scroll'
-    : 'v3-dock rounded-[24px] p-1.5 flex items-center gap-1 overflow-x-auto thin-scroll';
+    ? 'app-dock app-dock-vertical rounded-[24px] p-1.5 flex md:flex-col items-center gap-1 overflow-x-auto md:overflow-y-auto md:max-h-[calc(100dvh-5rem)] thin-scroll'
+    : 'app-dock rounded-[24px] p-1.5 flex items-center gap-1 overflow-x-auto thin-scroll';
 
   const dotPositionClass =
     dockPosition === 'left'
@@ -71,17 +71,17 @@ export const V3Dock: React.FC<V3DockProps> = ({
               onClick={() => onSelectTab(item.id)}
               aria-current={isActive ? 'page' : undefined}
               title={item.label}
-              className={`v3-dock-item relative min-w-[46px] sm:min-w-[60px] min-h-[46px] sm:min-h-[48px] ${
+              className={`app-dock-item relative min-w-[46px] sm:min-w-[60px] min-h-[46px] sm:min-h-[48px] ${
                 isSideDesktop ? 'md:min-w-[62px] md:min-h-[52px] md:px-2' : 'px-1.5 sm:px-2.5'
               } px-1.5 sm:px-2.5 py-1.5 rounded-[16px] flex flex-col items-center justify-center gap-0.5 whitespace-nowrap shrink-0`}
               style={
                 isActive
                   ? {
-                      backgroundColor: 'var(--v3-primary-soft)',
-                      color: 'var(--v3-primary)',
+                      backgroundColor: 'var(--app-primary-soft)',
+                      color: 'var(--app-primary)',
                     }
                   : {
-                      color: 'var(--v3-muted)',
+                      color: 'var(--app-muted)',
                     }
               }
             >
@@ -97,7 +97,7 @@ export const V3Dock: React.FC<V3DockProps> = ({
                 aria-hidden="true"
                 className={dotPositionClass}
                 style={{
-                  backgroundColor: 'var(--v3-primary)',
+                  backgroundColor: 'var(--app-primary)',
                   opacity: isActive ? 1 : 0,
                 }}
               />

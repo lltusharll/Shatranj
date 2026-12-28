@@ -2,10 +2,10 @@ import React, {createContext, useContext, useEffect, useMemo, useRef, useState} 
 import {Check, Grid, Layers, Moon, Palette, PanelBottom, PanelLeft, PanelRight, RotateCcw, Sun, X} from 'lucide-react';
 import {BOARD_THEMES, BoardThemeId, resolveBoardTheme} from '../chess/types';
 
-export type V3SurfaceMode = 'solid' | 'glass';
-export type V3DockPosition = 'bottom' | 'left' | 'right';
+export type SurfaceMode = 'solid' | 'glass';
+export type AppDockPosition = 'bottom' | 'left' | 'right';
 
-export interface V3ThemePreset {
+export interface AppThemePreset {
   id: string;
   label: string;
   primary: string;
@@ -13,7 +13,7 @@ export interface V3ThemePreset {
   note: string;
 }
 
-export const V3_THEME_PRESETS: V3ThemePreset[] = [
+export const APP_THEME_PRESETS: AppThemePreset[] = [
   {
     id: 'saga-sage',
     label: 'Saga Sage',
@@ -51,16 +51,16 @@ export const V3_THEME_PRESETS: V3ThemePreset[] = [
   },
 ];
 
-export interface V3ThemeConfig {
+export interface AppThemeConfig {
   presetId: string;
   primary: string;
   secondary: string;
   includeBackground: boolean;
-  surfaceMode: V3SurfaceMode;
-  dockPosition: V3DockPosition;
+  surfaceMode: SurfaceMode;
+  dockPosition: AppDockPosition;
 }
 
-export const DEFAULT_V3_THEME: V3ThemeConfig = {
+export const DEFAULT_APP_THEME: AppThemeConfig = {
   presetId: 'saga-sage',
   primary: '#4f7a65',
   secondary: '#9a8460',
@@ -123,15 +123,15 @@ export function getReadableInk(bgHex: string): string {
   return lum > 0.42 ? '#111815' : '#f8faf8';
 }
 
-function readStoredTheme(): V3ThemeConfig {
+function readStoredTheme(): AppThemeConfig {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_V3_THEME;
-    const parsed = JSON.parse(raw) as Partial<V3ThemeConfig>;
+    if (!raw) return DEFAULT_APP_THEME;
+    const parsed = JSON.parse(raw) as Partial<AppThemeConfig>;
     return {
-      presetId: typeof parsed.presetId === 'string' ? parsed.presetId : DEFAULT_V3_THEME.presetId,
-      primary: normalizeHex(parsed.primary ?? DEFAULT_V3_THEME.primary, DEFAULT_V3_THEME.primary),
-      secondary: normalizeHex(parsed.secondary ?? DEFAULT_V3_THEME.secondary, DEFAULT_V3_THEME.secondary),
+      presetId: typeof parsed.presetId === 'string' ? parsed.presetId : DEFAULT_APP_THEME.presetId,
+      primary: normalizeHex(parsed.primary ?? DEFAULT_APP_THEME.primary, DEFAULT_APP_THEME.primary),
+      secondary: normalizeHex(parsed.secondary ?? DEFAULT_APP_THEME.secondary, DEFAULT_APP_THEME.secondary),
       includeBackground: Boolean(parsed.includeBackground),
       surfaceMode: parsed.surfaceMode === 'glass' ? 'glass' : 'solid',
       dockPosition:
@@ -140,42 +140,42 @@ function readStoredTheme(): V3ThemeConfig {
           : 'bottom',
     };
   } catch {
-    return DEFAULT_V3_THEME;
+    return DEFAULT_APP_THEME;
   }
 }
 
-interface V3ThemeContextValue {
-  theme: V3ThemeConfig;
+interface AppThemeContextValue {
+  theme: AppThemeConfig;
   darkMode: boolean;
-  setTheme: (patch: Partial<V3ThemeConfig>) => void;
-  applyPreset: (preset: V3ThemePreset) => void;
+  setTheme: (patch: Partial<AppThemeConfig>) => void;
+  applyPreset: (preset: AppThemePreset) => void;
   resetTheme: () => void;
   onToggleDark: () => void;
   cssVars: React.CSSProperties;
 }
 
-const V3ThemeContext = createContext<V3ThemeContextValue | null>(null);
+const AppThemeContext = createContext<AppThemeContextValue | null>(null);
 
-export const useV3Theme = (): V3ThemeContextValue => {
-  const ctx = useContext(V3ThemeContext);
+export const useAppTheme = (): AppThemeContextValue => {
+  const ctx = useContext(AppThemeContext);
   if (!ctx) {
-    throw new Error('useV3Theme must be used inside V3ThemeProvider');
+    throw new Error('useAppTheme must be used inside AppThemeProvider');
   }
   return ctx;
 };
 
-interface V3ThemeProviderProps {
+interface AppThemeProviderProps {
   darkMode: boolean;
   onToggleDark: () => void;
   children: React.ReactNode;
 }
 
-export const V3ThemeProvider: React.FC<V3ThemeProviderProps> = ({
+export const AppThemeProvider: React.FC<AppThemeProviderProps> = ({
   darkMode,
   onToggleDark,
   children,
 }) => {
-  const [theme, setThemeState] = useState<V3ThemeConfig>(readStoredTheme);
+  const [theme, setThemeState] = useState<AppThemeConfig>(readStoredTheme);
 
   useEffect(() => {
     try {
@@ -185,7 +185,7 @@ export const V3ThemeProvider: React.FC<V3ThemeProviderProps> = ({
     }
   }, [theme]);
 
-  const setTheme = (patch: Partial<V3ThemeConfig>) => {
+  const setTheme = (patch: Partial<AppThemeConfig>) => {
     setThemeState((prev) => ({
       ...prev,
       ...patch,
@@ -194,7 +194,7 @@ export const V3ThemeProvider: React.FC<V3ThemeProviderProps> = ({
     }));
   };
 
-  const applyPreset = (preset: V3ThemePreset) => {
+  const applyPreset = (preset: AppThemePreset) => {
     setThemeState((prev) => ({
       ...prev,
       presetId: preset.id,
@@ -203,7 +203,7 @@ export const V3ThemeProvider: React.FC<V3ThemeProviderProps> = ({
     }));
   };
 
-  const resetTheme = () => setThemeState(DEFAULT_V3_THEME);
+  const resetTheme = () => setThemeState(DEFAULT_APP_THEME);
 
   const cssVars = useMemo<React.CSSProperties>(() => {
     const isGlass = theme.surfaceMode === 'glass';
@@ -336,31 +336,31 @@ export const V3ThemeProvider: React.FC<V3ThemeProviderProps> = ({
       : mixHex(boardLight, '#ffffff', 0.28);
 
     return {
-      ['--v3-primary' as string]: activePrimary,
-      ['--v3-primary-ink' as string]: getReadableInk(activePrimary),
-      ['--v3-primary-soft' as string]: hexToRgba(activePrimary, darkMode ? 0.2 : 0.14),
-      ['--v3-primary-border' as string]: hexToRgba(activePrimary, darkMode ? 0.42 : 0.34),
-      ['--v3-secondary' as string]: activeSecondary,
-      ['--v3-secondary-ink' as string]: getReadableInk(activeSecondary),
-      ['--v3-secondary-soft' as string]: hexToRgba(activeSecondary, darkMode ? 0.18 : 0.13),
-      ['--v3-secondary-soft-hover' as string]: hexToRgba(activeSecondary, darkMode ? 0.26 : 0.2),
-      ['--v3-secondary-border' as string]: hexToRgba(activeSecondary, darkMode ? 0.36 : 0.28),
-      ['--v3-bg' as string]: bg,
-      ['--v3-surface' as string]: surface,
-      ['--v3-drawer-bg' as string]: drawerBg,
-      ['--v3-surface-subtle' as string]: surfaceSubtle,
-      ['--v3-border' as string]: border,
-      ['--v3-border-subtle' as string]: borderSubtle,
-      ['--v3-text' as string]: text,
-      ['--v3-muted' as string]: muted,
-      ['--v3-input-bg' as string]: inputBg,
-      ['--v3-dock-bg' as string]: dockBg,
-      ['--v3-dock-border' as string]: dockBorder,
-      ['--v3-dock-shadow' as string]: dockShadow,
-      ['--v3-card-shadow' as string]: cardShadow,
-      ['--v3-blur' as string]: isGlass ? '20px' : '0px',
-      ['--v3-dock-blur' as string]: isGlass ? '24px' : '10px',
-      ['--v3-saturate' as string]: isGlass ? '160%' : '100%',
+      ['--app-primary' as string]: activePrimary,
+      ['--app-primary-ink' as string]: getReadableInk(activePrimary),
+      ['--app-primary-soft' as string]: hexToRgba(activePrimary, darkMode ? 0.2 : 0.14),
+      ['--app-primary-border' as string]: hexToRgba(activePrimary, darkMode ? 0.42 : 0.34),
+      ['--app-secondary' as string]: activeSecondary,
+      ['--app-secondary-ink' as string]: getReadableInk(activeSecondary),
+      ['--app-secondary-soft' as string]: hexToRgba(activeSecondary, darkMode ? 0.18 : 0.13),
+      ['--app-secondary-soft-hover' as string]: hexToRgba(activeSecondary, darkMode ? 0.26 : 0.2),
+      ['--app-secondary-border' as string]: hexToRgba(activeSecondary, darkMode ? 0.36 : 0.28),
+      ['--app-bg' as string]: bg,
+      ['--app-surface' as string]: surface,
+      ['--app-drawer-bg' as string]: drawerBg,
+      ['--app-surface-subtle' as string]: surfaceSubtle,
+      ['--app-border' as string]: border,
+      ['--app-border-subtle' as string]: borderSubtle,
+      ['--app-text' as string]: text,
+      ['--app-muted' as string]: muted,
+      ['--app-input-bg' as string]: inputBg,
+      ['--app-dock-bg' as string]: dockBg,
+      ['--app-dock-border' as string]: dockBorder,
+      ['--app-dock-shadow' as string]: dockShadow,
+      ['--app-card-shadow' as string]: cardShadow,
+      ['--app-blur' as string]: isGlass ? '20px' : '0px',
+      ['--app-dock-blur' as string]: isGlass ? '24px' : '10px',
+      ['--app-saturate' as string]: isGlass ? '160%' : '100%',
       ['--board-light' as string]: boardLight,
       ['--board-dark' as string]: boardDark,
       ['--board-last-light' as string]: boardLastLight,
@@ -374,8 +374,8 @@ export const V3ThemeProvider: React.FC<V3ThemeProviderProps> = ({
   // Sync browser/Android status bar color, root color-scheme, and body background/text
   useEffect(() => {
     const vars = cssVars as Record<string, string>;
-    const bg = vars['--v3-bg'] ?? (darkMode ? '#101512' : '#f4f5f2');
-    const text = vars['--v3-text'] ?? (darkMode ? '#edf2ee' : '#16201b');
+    const bg = vars['--app-bg'] ?? (darkMode ? '#101512' : '#f4f5f2');
+    const text = vars['--app-text'] ?? (darkMode ? '#edf2ee' : '#16201b');
     document.documentElement.style.colorScheme = darkMode ? 'dark' : 'light';
     document.body.style.backgroundColor = bg;
     document.body.style.color = text;
@@ -386,11 +386,11 @@ export const V3ThemeProvider: React.FC<V3ThemeProviderProps> = ({
   }, [cssVars, darkMode]);
 
   return (
-    <V3ThemeContext.Provider
+    <AppThemeContext.Provider
       value={{theme, darkMode, setTheme, applyPreset, resetTheme, onToggleDark, cssVars}}
     >
       {children}
-    </V3ThemeContext.Provider>
+    </AppThemeContext.Provider>
   );
 };
 
@@ -414,7 +414,7 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
   boardTheme = 'slate',
   onChangeBoardTheme,
 }) => {
-  const {theme, darkMode, setTheme, applyPreset, resetTheme, onToggleDark, cssVars} = useV3Theme();
+  const {theme, darkMode, setTheme, applyPreset, resetTheme, onToggleDark, cssVars} = useAppTheme();
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -442,12 +442,12 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
       ref={panelRef}
       role="dialog"
       aria-label="Theme Studio"
-      className="fixed top-[calc(3.5rem+env(safe-area-inset-top))] right-3 sm:right-5 z-[70] w-[min(92vw,356px)] max-h-[calc(100dvh-4.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto thin-scroll rounded-3xl p-4 v3-modal space-y-4"
-      style={{boxShadow: 'var(--v3-dock-shadow)'}}
+      className="fixed top-[calc(3.5rem+env(safe-area-inset-top))] right-3 sm:right-5 z-[70] w-[min(92vw,356px)] max-h-[calc(100dvh-4.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto thin-scroll rounded-3xl p-4 app-modal space-y-4"
+      style={{boxShadow: 'var(--app-dock-shadow)'}}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Palette className="w-4 h-4" style={{color: 'var(--v3-primary)'}} />
+          <Palette className="w-4 h-4" style={{color: 'var(--app-primary)'}} />
           <h2 className="font-display text-sm font-bold">Theme Studio</h2>
         </div>
         <div className="flex items-center gap-1">
@@ -456,7 +456,7 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
             onClick={resetTheme}
             title="Reset to Saga Sage default"
             className="min-h-[30px] px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 hover:opacity-80"
-            style={{color: 'var(--v3-muted)'}}
+            style={{color: 'var(--app-muted)'}}
           >
             <RotateCcw className="w-3 h-3" />
             <span>Reset</span>
@@ -466,7 +466,7 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
             onClick={onClose}
             aria-label="Close Theme Studio"
             className="min-h-[30px] min-w-[30px] rounded-lg inline-flex items-center justify-center hover:opacity-80"
-            style={{color: 'var(--v3-muted)'}}
+            style={{color: 'var(--app-muted)'}}
           >
             <X className="w-4 h-4" />
           </button>
@@ -475,7 +475,7 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
 
       {/* Mode & Surface style: Light/Dark + Solid/Glass */}
       <div className="grid grid-cols-2 gap-2">
-        <div className="p-1 rounded-xl flex items-center gap-1 v3-surface-subtle" role="group" aria-label="Color appearance">
+        <div className="p-1 rounded-xl flex items-center gap-1 app-surface-subtle" role="group" aria-label="Color appearance">
           <button
             type="button"
             onClick={() => {
@@ -484,8 +484,8 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
             className="flex-1 min-h-[32px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 transition-all"
             style={
               !darkMode
-                ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                : {color: 'var(--v3-muted)'}
+                ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                : {color: 'var(--app-muted)'}
             }
           >
             <Sun className="w-3.5 h-3.5" />
@@ -499,8 +499,8 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
             className="flex-1 min-h-[32px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 transition-all"
             style={
               darkMode
-                ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                : {color: 'var(--v3-muted)'}
+                ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                : {color: 'var(--app-muted)'}
             }
           >
             <Moon className="w-3.5 h-3.5" />
@@ -508,7 +508,7 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
           </button>
         </div>
 
-        <div className="p-1 rounded-xl flex items-center gap-1 v3-surface-subtle" role="group" aria-label="Surface style">
+        <div className="p-1 rounded-xl flex items-center gap-1 app-surface-subtle" role="group" aria-label="Surface style">
           {(['solid', 'glass'] as const).map((mode) => {
             const active = theme.surfaceMode === mode;
             return (
@@ -519,8 +519,8 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
                 className="flex-1 min-h-[32px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 transition-all"
                 style={
                   active
-                    ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                    : {color: 'var(--v3-muted)'}
+                    ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                    : {color: 'var(--app-muted)'}
                 }
               >
                 {mode === 'glass' && <Layers className="w-3 h-3" />}
@@ -534,9 +534,9 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
       {/* Chessboard Theme Picker — right at top for instant access */}
       {onChangeBoardTheme && (
         <div className="space-y-1.5">
-          <div className="text-[11px] font-medium flex items-center justify-between gap-1.5" style={{color: 'var(--v3-muted)'}}>
+          <div className="text-[11px] font-medium flex items-center justify-between gap-1.5" style={{color: 'var(--app-muted)'}}>
             <span className="inline-flex items-center gap-1.5">
-              <Grid className="w-3 h-3" style={{color: 'var(--v3-primary)'}} />
+              <Grid className="w-3 h-3" style={{color: 'var(--app-primary)'}} />
               <span>Board theme</span>
             </span>
             <span className="text-[10px] opacity-75">Synced &amp; curated</span>
@@ -554,12 +554,12 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
                   style={
                     active
                       ? {
-                          backgroundColor: 'var(--v3-primary-soft)',
-                          border: '1px solid var(--v3-primary-border)',
+                          backgroundColor: 'var(--app-primary-soft)',
+                          border: '1px solid var(--app-primary-border)',
                         }
                       : {
-                          backgroundColor: 'var(--v3-surface-subtle)',
-                          border: '1px solid var(--v3-border-subtle)',
+                          backgroundColor: 'var(--app-surface-subtle)',
+                          border: '1px solid var(--app-border-subtle)',
                         }
                   }
                 >
@@ -590,10 +590,10 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
 
       {/* Desktop Dock Position */}
       <div className="hidden md:block space-y-1.5">
-        <div className="text-[11px] font-medium" style={{color: 'var(--v3-muted)'}}>
+        <div className="text-[11px] font-medium" style={{color: 'var(--app-muted)'}}>
           Desktop dock position
         </div>
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl v3-surface-subtle">
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl app-surface-subtle">
           {(
             [
               {id: 'bottom', label: 'Bottom', icon: <PanelBottom className="w-3.5 h-3.5" />},
@@ -610,8 +610,8 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
                 className="min-h-[32px] px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all"
                 style={
                   active
-                    ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                    : {color: 'var(--v3-muted)'}
+                    ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                    : {color: 'var(--app-muted)'}
                 }
               >
                 {opt.icon}
@@ -624,11 +624,11 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
 
       {/* Curated Presets */}
       <div className="space-y-1.5">
-        <div className="text-[11px] font-medium" style={{color: 'var(--v3-muted)'}}>
+        <div className="text-[11px] font-medium" style={{color: 'var(--app-muted)'}}>
           Curated palettes
         </div>
         <div className="grid grid-cols-1 gap-1">
-          {V3_THEME_PRESETS.map((preset) => {
+          {APP_THEME_PRESETS.map((preset) => {
             const active = theme.presetId === preset.id;
             return (
               <button
@@ -639,8 +639,8 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
                 style={
                   active
                     ? {
-                        backgroundColor: 'var(--v3-primary-soft)',
-                        border: '1px solid var(--v3-primary-border)',
+                        backgroundColor: 'var(--app-primary-soft)',
+                        border: '1px solid var(--app-primary-border)',
                       }
                     : {border: '1px solid transparent'}
                 }
@@ -658,12 +658,12 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
                   </span>
                   <div className="min-w-0">
                     <div className="text-xs font-semibold truncate">{preset.label}</div>
-                    <div className="text-[10.5px] truncate" style={{color: 'var(--v3-muted)'}}>
+                    <div className="text-[10.5px] truncate" style={{color: 'var(--app-muted)'}}>
                       {preset.note}
                     </div>
                   </div>
                 </div>
-                {active && <Check className="w-3.5 h-3.5 shrink-0" style={{color: 'var(--v3-primary)'}} />}
+                {active && <Check className="w-3.5 h-3.5 shrink-0" style={{color: 'var(--app-primary)'}} />}
               </button>
             );
           })}
@@ -671,9 +671,9 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
       </div>
 
       {/* Dynamic Primary & Secondary pickers */}
-      <div className="grid grid-cols-2 gap-3 pt-1 border-t" style={{borderColor: 'var(--v3-border-subtle)'}}>
+      <div className="grid grid-cols-2 gap-3 pt-1 border-t" style={{borderColor: 'var(--app-border-subtle)'}}>
         <div className="space-y-1.5">
-          <label className="text-[11px] font-medium block" style={{color: 'var(--v3-muted)'}}>
+          <label className="text-[11px] font-medium block" style={{color: 'var(--app-muted)'}}>
             Primary color
           </label>
           <div className="flex items-center gap-2">
@@ -696,7 +696,7 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
                 className="w-5 h-5 rounded-full border border-white/30 transition-transform hover:scale-110"
                 style={{
                   backgroundColor: hex,
-                  outline: theme.primary === hex ? '2px solid var(--v3-text)' : 'none',
+                  outline: theme.primary === hex ? '2px solid var(--app-text)' : 'none',
                   outlineOffset: 1,
                 }}
               />
@@ -705,7 +705,7 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-[11px] font-medium block" style={{color: 'var(--v3-muted)'}}>
+          <label className="text-[11px] font-medium block" style={{color: 'var(--app-muted)'}}>
             Secondary color
           </label>
           <div className="flex items-center gap-2">
@@ -728,7 +728,7 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
                 className="w-5 h-5 rounded-full border border-white/30 transition-transform hover:scale-110"
                 style={{
                   backgroundColor: hex,
-                  outline: theme.secondary === hex ? '2px solid var(--v3-text)' : 'none',
+                  outline: theme.secondary === hex ? '2px solid var(--app-text)' : 'none',
                   outlineOffset: 1,
                 }}
               />
@@ -741,18 +741,18 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
       <button
         type="button"
         onClick={() => setTheme({includeBackground: !theme.includeBackground})}
-        className="w-full min-h-[42px] px-3 rounded-xl flex items-center justify-between gap-3 v3-surface-subtle text-left"
+        className="w-full min-h-[42px] px-3 rounded-xl flex items-center justify-between gap-3 app-surface-subtle text-left"
       >
         <div>
           <div className="text-xs font-semibold">Tint app background</div>
-          <div className="text-[10.5px]" style={{color: 'var(--v3-muted)'}}>
+          <div className="text-[10.5px]" style={{color: 'var(--app-muted)'}}>
             Blend primary &amp; secondary into the canvas
           </div>
         </div>
         <span
           className="w-10 h-6 rounded-full relative transition-colors shrink-0"
           style={{
-            backgroundColor: theme.includeBackground ? 'var(--v3-primary)' : 'rgba(128,136,132,0.32)',
+            backgroundColor: theme.includeBackground ? 'var(--app-primary)' : 'rgba(128,136,132,0.32)',
           }}
         >
           <span

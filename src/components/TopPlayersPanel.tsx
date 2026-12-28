@@ -17,9 +17,9 @@ import {
 } from '../chess/playerProfileCache';
 import {getFederationInfo} from '../chess/countries';
 import {FollowedPlayer} from '../chess/types';
-import {PlayerAvatar} from '../components/PlayerAvatar';
+import {PlayerAvatar} from './PlayerAvatar';
 
-interface V3TopPlayersPanelProps {
+interface TopPlayersPanelProps {
   followedPlayers: FollowedPlayer[];
   onToggleFollow: (player: FollowedPlayer) => void;
   isOnline: boolean;
@@ -67,7 +67,7 @@ function getRecentRecord(cached?: FullPlayerProfile | null) {
  * title, live/cached Classical/Rapid/Blitz split, recent form & online game counts,
  * plus interactive Country, Title, and Sort filters.
  */
-export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
+export const TopPlayersPanel: React.FC<TopPlayersPanelProps> = ({
   followedPlayers,
   onToggleFollow,
   isOnline,
@@ -81,10 +81,25 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
 
   const list = category === 'open' ? FIDE_TOP_25_OPEN : FIDE_TOP_25_WOMEN;
 
-  // Refresh cached profiles periodically so background preloads reflect immediately
+  // Refresh cached profiles periodically so background preloads reflect immediately without redundant re-renders
   useEffect(() => {
-    setCacheSnapshot(loadAllCachedProfiles());
-    const id = window.setInterval(() => setCacheSnapshot(loadAllCachedProfiles()), 4000);
+    const syncCache = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const next = loadAllCachedProfiles();
+      setCacheSnapshot((prev) => {
+        const nextKeys = Object.keys(next);
+        const prevKeys = Object.keys(prev);
+        if (
+          nextKeys.length === prevKeys.length &&
+          nextKeys.every((k) => prev[k]?.updatedAt === next[k]?.updatedAt)
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    };
+    syncCache();
+    const id = window.setInterval(syncCache, 4000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -126,17 +141,6 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
     return cacheSnapshot[key] ?? null;
   };
 
-  // Country counts present in the current Top 25 (for top nation summary)
-  const federations = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const p of list) {
-      counts.set(p.federation, (counts.get(p.federation) ?? 0) + 1);
-    }
-    return Array.from(counts.entries())
-      .map(([code, count]) => ({code, count, info: getFederationInfo(code)}))
-      .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
-  }, [list]);
-
   const enriched = useMemo(() => {
     return list.map((p) => {
       const live = liveMap[p.name];
@@ -174,13 +178,6 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
     [enriched]
   );
 
-  const summary = useMemo(() => {
-    const avg = Math.round(enriched.reduce((s, r) => s + r.classical, 0) / enriched.length);
-    const youngest = [...enriched].sort((a, b) => a.age - b.age)[0];
-    const topFed = federations[0];
-    return {avg, youngest, topFed};
-  }, [enriched, federations]);
-
   const isFollowed = (p: FideTopPlayer) =>
     isSeedFollowed(
       {
@@ -195,7 +192,7 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
     <div className="space-y-3">
       {/* Category & summary header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl v3-surface-subtle">
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl app-surface-subtle">
           {(
             [
               {id: 'open', label: 'Open (Men)'},
@@ -211,8 +208,8 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
                 className="min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap"
                 style={
                   active
-                    ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                    : {color: 'var(--v3-muted)'}
+                    ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                    : {color: 'var(--app-muted)'}
                 }
               >
                 {tab.label}
@@ -221,30 +218,8 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
           })}
         </div>
 
-        <div className="text-[11px] tabular-nums" style={{color: 'var(--v3-muted)'}}>
+        <div className="text-[11px] tabular-nums" style={{color: 'var(--app-muted)'}}>
           {FIDE_SNAPSHOT_LABEL}
-        </div>
-      </div>
-
-      {/* Compact editorial summary strip */}
-      <div className="grid grid-cols-3 gap-2">
-        <div className="rounded-2xl p-2.5 v3-surface-subtle">
-          <div className="text-[10.5px]" style={{color: 'var(--v3-muted)'}}>Avg rating</div>
-          <div className="font-mono text-base font-bold tabular-nums">{summary.avg}</div>
-        </div>
-        <div className="rounded-2xl p-2.5 v3-surface-subtle min-w-0">
-          <div className="text-[10.5px]" style={{color: 'var(--v3-muted)'}}>Youngest</div>
-          <div className="text-xs font-semibold truncate mt-0.5">
-            {summary.youngest?.player.name.split(' ').slice(-1)[0]}{' '}
-            <span className="font-mono tabular-nums opacity-70">({summary.youngest?.age})</span>
-          </div>
-        </div>
-        <div className="rounded-2xl p-2.5 v3-surface-subtle min-w-0">
-          <div className="text-[10.5px]" style={{color: 'var(--v3-muted)'}}>Top nation</div>
-          <div className="text-xs font-semibold truncate mt-0.5">
-            {summary.topFed?.info?.flag} {summary.topFed?.code}{' '}
-            <span className="font-mono tabular-nums opacity-70">({summary.topFed?.count})</span>
-          </div>
         </div>
       </div>
 
@@ -257,7 +232,7 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
             return (
               <div
                 key={`${p.category}-${p.rank}`}
-                className="rounded-2xl p-3 v3-surface-subtle transition-colors"
+                className="rounded-2xl p-3 app-surface-subtle transition-colors"
               >
                 <div className="flex items-start gap-2.5">
                   <button
@@ -281,8 +256,8 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
                       <span
                         className="absolute -bottom-1 -right-1 font-mono text-[10px] font-bold px-1 rounded-md tabular-nums leading-tight"
                         style={{
-                          backgroundColor: 'var(--v3-bg)',
-                          border: '1px solid var(--v3-border)',
+                          backgroundColor: 'var(--app-bg)',
+                          border: '1px solid var(--app-border)',
                         }}
                       >
                         {p.rank}
@@ -294,7 +269,7 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
                         {row.title && (
                           <span
                             className="font-mono text-[10.5px] font-bold shrink-0"
-                            style={{color: 'var(--v3-primary)'}}
+                            style={{color: 'var(--app-primary)'}}
                           >
                             {row.title}
                           </span>
@@ -305,7 +280,7 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
                       </div>
 
                       {/* Clean unboxed country, federation & age metadata */}
-                      <div className="text-[11px] truncate mt-0.5 tabular-nums" style={{color: 'var(--v3-muted)'}}>
+                      <div className="text-[11px] truncate mt-0.5 tabular-nums" style={{color: 'var(--app-muted)'}}>
                         <span>{row.fed?.flag ?? '🏳️'} {row.fed?.name ?? row.fedCode}</span>
                         <span aria-hidden="true"> · </span>
                         <span className="font-mono">{row.fedCode}</span>
@@ -325,8 +300,8 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
                       className="min-h-[32px] px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
                       style={
                         followed
-                          ? {backgroundColor: 'var(--v3-primary-soft)', color: 'var(--v3-primary)'}
-                          : {border: '1px solid var(--v3-border)', color: 'var(--v3-text)'}
+                          ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}
+                          : {border: '1px solid var(--app-border)', color: 'var(--app-text)'}
                       }
                     >
                       {followed ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
@@ -346,26 +321,26 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
                 {/* Classical / Rapid / Blitz rating split + real recent form & online games count */}
                 <div
                   className="grid grid-cols-4 gap-2 pt-2.5 mt-2.5 border-t tabular-nums"
-                  style={{borderColor: 'var(--v3-border-subtle)'}}
+                  style={{borderColor: 'var(--app-border-subtle)'}}
                 >
                   <div>
-                    <div className="text-[10px]" style={{color: 'var(--v3-muted)'}}>Classical</div>
+                    <div className="text-[10px]" style={{color: 'var(--app-muted)'}}>Classical</div>
                     <div className="font-mono text-[13px] font-bold">{row.classical}</div>
                   </div>
                   <div>
-                    <div className="text-[10px]" style={{color: 'var(--v3-muted)'}}>Rapid</div>
+                    <div className="text-[10px]" style={{color: 'var(--app-muted)'}}>Rapid</div>
                     <div className="font-mono text-[13px] font-semibold">
                       {row.rapid ?? '—'}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px]" style={{color: 'var(--v3-muted)'}}>Blitz</div>
+                    <div className="text-[10px]" style={{color: 'var(--app-muted)'}}>Blitz</div>
                     <div className="font-mono text-[13px] font-semibold">
                       {row.blitz ?? '—'}
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-[10px]" style={{color: 'var(--v3-muted)'}}>
+                    <div className="text-[10px]" style={{color: 'var(--app-muted)'}}>
                       {totalRecent > 0 ? 'Recent W-D-L' : 'Online games'}
                     </div>
                     {totalRecent > 0 && row.record ? (
@@ -382,10 +357,10 @@ export const V3TopPlayersPanel: React.FC<V3TopPlayersPanelProps> = ({
 
                 {/* Subtle secondary line if both recent form & total online games exist */}
                 {totalRecent > 0 && row.gamesCount !== null && (
-                  <div className="flex items-center justify-between mt-1.5 text-[10.5px] tabular-nums" style={{color: 'var(--v3-muted)'}}>
+                  <div className="flex items-center justify-between mt-1.5 text-[10.5px] tabular-nums" style={{color: 'var(--app-muted)'}}>
                     <span>
                       Form:{' '}
-                      <span className="font-mono tracking-wider font-semibold" style={{color: 'var(--v3-text)'}}>
+                      <span className="font-mono tracking-wider font-semibold" style={{color: 'var(--app-text)'}}>
                         {row.record?.form.slice(0, 6).join(' ')}
                       </span>
                     </span>

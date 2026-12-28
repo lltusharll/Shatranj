@@ -2,11 +2,12 @@ import {fetchChessComGames} from './importer';
 import {
   fetchActiveArenas,
   fetchBroadcastRoundGames,
+  fetchFideTournaments,
   fetchLiveBroadcasts,
   fetchLiveGameById,
 } from './liveTournaments';
 import {fetchChessComTournamentDetail} from './playerLookup';
-import {FollowedPlayer, LiveBoardGame, SavedGame} from './types';
+import {Color, FollowedPlayer, LiveBoardGame, LiveBroadcastTournament, SavedGame} from './types';
 
 const FEED_CACHE_KEY = 'shatranj_following_feed_cache_v1';
 
@@ -22,6 +23,12 @@ export interface FollowedPlayingItem {
   timeControl?: string;
   isLiveGame: boolean;
   liveGameId?: string;
+  liveRoundId?: string;
+  moveCount?: number;
+  turn?: Color;
+  lastMoveAt?: number;
+  clocksMs?: {w: number; b: number};
+  clockConfig?: {baseSeconds: number; incrementSeconds: number};
   savedGame?: SavedGame;
   externalUrl?: string;
   updatedAt?: number;
@@ -200,7 +207,7 @@ function matchPlayersInText(text: string, players: FollowedPlayer[]): Array<{id:
   return matched;
 }
 
-function liveBoardToSavedGame(b: LiveBoardGame, label?: string): SavedGame {
+export function liveBoardToSavedGame(b: LiveBoardGame, label?: string): SavedGame {
   const wLabel = `${b.whiteTitle ? `${b.whiteTitle} ` : ''}${b.white}${b.whiteRating ? ` (${b.whiteRating})` : ''}`;
   const bLabel = `${b.blackTitle ? `${b.blackTitle} ` : ''}${b.black}${b.blackRating ? ` (${b.blackRating})` : ''}`;
   return {
@@ -216,6 +223,11 @@ function liveBoardToSavedGame(b: LiveBoardGame, label?: string): SavedGame {
     openingName: b.openingName,
     clocksMs: b.clocksMs,
     clockConfig: b.clockConfig,
+    isLive: b.isLive,
+    liveGameId: b.id,
+    liveRoundId: b.roundId,
+    lastMoveAt: b.lastMoveAt,
+    moveClocksMs: b.moveClocksMs,
   };
 }
 
@@ -341,6 +353,7 @@ export async function fetchFollowingFeed(players: FollowedPlayer[]): Promise<Fol
     lichessStreamersRes,
     ccStreamersRes,
     broadcastsRes,
+    fideBroadcastsRes,
     arenasRes,
     ccNewsRes,
     fideNewsRes,
@@ -349,7 +362,7 @@ export async function fetchFollowingFeed(players: FollowedPlayer[]): Promise<Fol
     lichessHandles.length > 0
       ? fetch(
           `https://lichess.org/api/users/status?ids=${encodeURIComponent(lichessHandles.join(','))}&withGameIds=true`,
-          {headers: {Accept: 'application/json'}}
+          {headers: {Accept: 'application/json'}, cache: 'no-store'}
         ).then((r) => (r.ok ? r.json() : []))
       : Promise.resolve([]),
     fetch('https://lichess.org/api/streamer/live', {headers: {Accept: 'application/json'}}).then((r) =>
@@ -359,6 +372,7 @@ export async function fetchFollowingFeed(players: FollowedPlayer[]): Promise<Fol
       ? fetch('https://api.chess.com/pub/streamers').then((r) => (r.ok ? r.json() : {streamers: []}))
       : Promise.resolve({streamers: []}),
     fetchLiveBroadcasts(24),
+    fetchFideTournaments(),
     fetchActiveArenas(),
     fetchRssSource('https://www.chess.com/rss/news', 'Chess.com News', players),
     fetchRssSource('https://www.fide.com/feed', 'FIDE', players),
@@ -431,7 +445,15 @@ export async function fetchFollowingFeed(players: FollowedPlayer[]): Promise<Fol
           timeControl: game.speed,
           isLiveGame: game.isLive,
           liveGameId: game.id,
-          savedGame: liveBoardToSavedGame(game, 'Live'),
+          moveCount: game.moveCount,
+          turn: game.turn,
+          lastMoveAt: game.lastMoveAt ?? (game.isLive && game.clocksMs ? now : undefined),
+          clocksMs: game.clocksMs,
+          clockConfig: game.clockConfig,
+          savedGame: liveBoardToSavedGame(
+            {...game, lastMoveAt: game.lastMoveAt ?? (game.isLive && game.clocksMs ? now : undefined)},
+            'Live'
+          ),
           externalUrl: game.sourceUrl,
           updatedAt: now,
         });
@@ -506,8 +528,18 @@ export async function fetchFollowingFeed(players: FollowedPlayer[]): Promise<Fol
   }
 
   // ── C. Official OTB Broadcasts: Live Games + Next Match Schedules ──────────
+  const mergedBroadcastsMap = new Map<string, LiveBroadcastTournament>();
   if (broadcastsRes.status === 'fulfilled') {
-    const broadcasts = broadcastsRes.value;
+    for (const b of broadcastsRes.value) mergedBroadcastsMap.set(b.id, b);
+  }
+  if (fideBroadcastsRes.status === 'fulfilled') {
+    for (const b of fideBroadcastsRes.value) {
+      if (!mergedBroadcastsMap.has(b.id)) mergedBroadcastsMap.set(b.id, b);
+    }
+  }
+  const allBroadcasts = Array.from(mergedBroadcastsMap.values());
+
+  if (allBroadcasts.length > 0) {
     const broadcastsToInspect: Array<{
       tournamentName: string;
       roundId: string;
@@ -516,7 +548,7 @@ export async function fetchFollowingFeed(players: FollowedPlayer[]): Promise<Fol
       matchedPlayers: Array<{id: string; name: string}>;
     }> = [];
 
-    for (const b of broadcasts) {
+    for (const b of allBroadcasts) {
       const matchedInSummary = matchPlayersInText(`${b.name} ${b.playersSummary ?? ''}`, players);
 
       // Build Next Match / Live Round schedule items
@@ -539,8 +571,12 @@ export async function fetchFollowingFeed(players: FollowedPlayer[]): Promise<Fol
             url: ongoingRound.url || b.url,
           });
         }
-        // Inspect live rounds for matched broadcasts OR top-tier OTB events (so even if playersSummary omitted a name, we check the pairings!)
-        if (matchedInSummary.length > 0 || broadcastsToInspect.length < 4) {
+        // Inspect all matched broadcasts plus top ongoing OTB/FIDE events so pairings aren't missed
+        if (
+          matchedInSummary.length > 0 ||
+          /\bfide\b/i.test(b.name) ||
+          broadcastsToInspect.length < 8
+        ) {
           broadcastsToInspect.push({
             tournamentName: b.name,
             roundId: ongoingRound.id,
@@ -564,12 +600,31 @@ export async function fetchFollowingFeed(players: FollowedPlayer[]): Promise<Fol
           });
         }
       }
+
+      // Also inspect the latest finished round when a broadcast isn't live right now
+      // so recently finished games of followed players (e.g. Carlsen, Pragg) still show up
+      if (!ongoingRound && (matchedInSummary.length > 0 || /\bfide\b/i.test(b.name) || (b.tier ?? 0) >= 4)) {
+        const latestFinished = [...b.rounds]
+          .filter((r) => r.finished)
+          .sort((a, bRound) => (bRound.startsAt ?? 0) - (a.startsAt ?? 0))[0];
+        if (latestFinished) {
+          broadcastsToInspect.push({
+            tournamentName: b.name,
+            roundId: latestFinished.id,
+            roundName: latestFinished.name,
+            ongoing: false,
+            matchedPlayers: matchedInSummary,
+          });
+        }
+      }
     }
 
-    // Fetch round games for live broadcasts and check boards against followed players
+    // Sort matched broadcasts first, cap at 10 concurrent round fetches for responsiveness
+    broadcastsToInspect.sort((a, b) => b.matchedPlayers.length - a.matchedPlayers.length);
+
     if (players.length > 0 && broadcastsToInspect.length > 0) {
       const roundGameResults = await Promise.allSettled(
-        broadcastsToInspect.slice(0, 5).map(async (item) => ({
+        broadcastsToInspect.slice(0, 10).map(async (item) => ({
           item,
           games: await fetchBroadcastRoundGames(item.roundId),
         }))
@@ -581,6 +636,12 @@ export async function fetchFollowingFeed(players: FollowedPlayer[]): Promise<Fol
         for (const g of games) {
           const hits = matchPlayersInText(`${g.white} ${g.black}`, players);
           if (hits.length === 0) continue;
+          const liveLastMoveAt = g.isLive && g.clocksMs ? now : undefined;
+          const enriched: LiveBoardGame = {
+            ...g,
+            roundId: g.roundId ?? item.roundId,
+            lastMoveAt: g.lastMoveAt ?? liveLastMoveAt,
+          };
           for (const hit of hits) {
             nowPlaying.push({
               id: `otb-${item.roundId}-${g.id}-${hit.id}`,
@@ -589,12 +650,18 @@ export async function fetchFollowingFeed(players: FollowedPlayer[]): Promise<Fol
               platform: 'FIDE OTB',
               status: g.isLive ? 'live' : 'recent',
               headline: `${g.white} vs ${g.black}`,
-              subline: `${item.tournamentName} (${item.roundName}) · ${g.isLive ? 'Live' : g.result}`,
+              subline: `${item.tournamentName} (${item.roundName}) · ${g.isLive ? `Live · Move ${g.moveCount}` : g.result}`,
               openingName: g.openingName,
               timeControl: g.speed,
               isLiveGame: g.isLive,
-              liveGameId: g.isLive ? g.id : undefined,
-              savedGame: liveBoardToSavedGame(g, item.tournamentName),
+              liveGameId: g.id,
+              liveRoundId: enriched.roundId,
+              moveCount: g.moveCount,
+              turn: g.turn,
+              lastMoveAt: enriched.lastMoveAt,
+              clocksMs: g.clocksMs,
+              clockConfig: g.clockConfig,
+              savedGame: liveBoardToSavedGame(enriched, item.tournamentName),
               externalUrl: g.sourceUrl,
               updatedAt: now,
             });

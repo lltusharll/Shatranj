@@ -1,6 +1,7 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   CalendarClock,
+  Clock,
   ExternalLink,
   Loader2,
   Newspaper,
@@ -16,11 +17,19 @@ import {
 import {
   buildPlayerAliases,
   fetchFollowingFeed,
+  FollowedPlayingItem,
   FollowingFeedBundle,
+  liveBoardToSavedGame,
   loadCachedFollowingFeed,
   STAR_PLAYERS,
   starPresetToFollowedPlayer,
 } from '../chess/followingFeed';
+import {
+  formatLiveClock,
+  streamBroadcastRound,
+  streamLichessGame,
+} from '../chess/liveTournaments';
+import {resolveFollowedPlayerByName} from '../chess/playerProfileCache';
 import {FollowedPlayer, SavedGame} from '../chess/types';
 import {PlayerQuickProfile} from './PlayerQuickProfile';
 import {PlayerAvatar} from './PlayerAvatar';
@@ -82,6 +91,9 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
   const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
   const [editCc, setEditCc] = useState('');
   const [editLichess, setEditLichess] = useState('');
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const feedRef = useRef<FollowingFeedBundle | null>(feed);
+  feedRef.current = feed;
 
   const refreshFeed = useCallback(async () => {
     if (!isOnline) return;
@@ -99,6 +111,214 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
       void refreshFeed();
     }
   }, [isOnline, refreshFeed]);
+
+  // Unique active broadcast rounds & Lichess online games among followed players
+  const liveRoundKey = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of feed?.nowPlaying ?? []) {
+      if (item.isLiveGame && item.liveRoundId) ids.add(item.liveRoundId);
+    }
+    return Array.from(ids).sort().join(',');
+  }, [feed?.nowPlaying]);
+
+  const liveLichessGameKey = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of feed?.nowPlaying ?? []) {
+      if (item.isLiveGame && !item.liveRoundId && item.liveGameId && item.platform === 'Lichess') {
+        ids.add(item.liveGameId);
+      }
+    }
+    return Array.from(ids).sort().join(',');
+  }, [feed?.nowPlaying]);
+
+  // Real-time stream for live FIDE / OTB broadcast rounds containing followed players
+  useEffect(() => {
+    if (!isOnline || !liveRoundKey) return;
+    const roundIds = liveRoundKey.split(',').filter(Boolean);
+    const stops = roundIds.map((roundId) =>
+      streamBroadcastRound(roundId, {
+        onGame: (incoming) => {
+          const receivedAt = Date.now();
+          setFeed((prev) => {
+            if (!prev) return prev;
+            let changedAny = false;
+            const updatedItems = prev.nowPlaying.map((item) => {
+              if (item.liveRoundId !== roundId) return item;
+              if (item.liveGameId !== incoming.id) return item;
+              const prevPgn = item.savedGame?.pgn;
+              const moved =
+                prevPgn !== incoming.pgn ||
+                item.moveCount !== incoming.moveCount ||
+                item.savedGame?.result !== incoming.result;
+              changedAny = true;
+              const enriched = {
+                ...incoming,
+                roundId,
+                lastMoveAt:
+                  incoming.isLive && incoming.clocksMs
+                    ? moved
+                      ? receivedAt
+                      : item.lastMoveAt ?? receivedAt
+                    : undefined,
+              };
+              const tourPrefix = item.savedGame?.title?.split(':')[0] || 'FIDE OTB';
+              const nextSubline = item.subline.replace(
+                /·\s*(Live(?:\s*·\s*Move\s*\d+)?|\*|1-0|0-1|1\/2-1\/2).*$/,
+                `· ${enriched.isLive ? `Live · Move ${enriched.moveCount}` : enriched.result}`
+              );
+              return {
+                ...item,
+                status: enriched.isLive ? ('live' as const) : ('recent' as const),
+                isLiveGame: enriched.isLive,
+                moveCount: enriched.moveCount,
+                turn: enriched.turn,
+                lastMoveAt: enriched.lastMoveAt,
+                clocksMs: enriched.clocksMs ?? item.clocksMs,
+                clockConfig: enriched.clockConfig ?? item.clockConfig,
+                openingName: enriched.openingName ?? item.openingName,
+                subline: nextSubline,
+                savedGame: liveBoardToSavedGame(enriched, tourPrefix),
+                updatedAt: moved ? receivedAt : item.updatedAt,
+              };
+            });
+            return changedAny ? {...prev, nowPlaying: updatedItems} : prev;
+          });
+        },
+      })
+    );
+    return () => {
+      for (const stop of stops) stop();
+    };
+  }, [isOnline, liveRoundKey]);
+
+  // Real-time NDJSON stream for live online Lichess games played by followed players
+  useEffect(() => {
+    if (!isOnline || !liveLichessGameKey) return;
+    const gameIds = liveLichessGameKey.split(',').filter(Boolean).slice(0, 6);
+    const stops = gameIds.map((gameId) =>
+      streamLichessGame(gameId, {
+        onUpdate: (upd) => {
+          const receivedAt = Date.now();
+          setFeed((prev) => {
+            if (!prev) return prev;
+            let changedAny = false;
+            const updatedItems = prev.nowPlaying.map((item) => {
+              if (item.liveGameId !== gameId || item.liveRoundId) return item;
+              changedAny = true;
+              const nextClocks =
+                typeof upd.wc === 'number' || typeof upd.bc === 'number'
+                  ? {
+                      w: typeof upd.wc === 'number' ? Math.round(upd.wc * 1000) : item.clocksMs?.w ?? 0,
+                      b: typeof upd.bc === 'number' ? Math.round(upd.bc * 1000) : item.clocksMs?.b ?? 0,
+                    }
+                  : item.clocksMs;
+              const nextTurn = upd.fen ? (upd.fen.split(' ')[1] === 'b' ? 'b' : 'w') : item.turn;
+              const nextIsLive = upd.isFinished ? false : item.isLiveGame;
+              const resultLabel = upd.isFinished
+                ? upd.winner === 'white'
+                  ? '1-0'
+                  : upd.winner === 'black'
+                  ? '0-1'
+                  : '1/2-1/2'
+                : '*';
+              return {
+                ...item,
+                status: nextIsLive ? ('live' as const) : ('recent' as const),
+                isLiveGame: nextIsLive,
+                turn: nextTurn,
+                clocksMs: nextClocks,
+                lastMoveAt: nextIsLive && nextClocks ? receivedAt : undefined,
+                subline: nextIsLive
+                  ? `Live Lichess ${item.timeControl || 'game'}${item.moveCount ? ` · Move ${item.moveCount}` : ''}`
+                  : `Finished · ${resultLabel}`,
+                savedGame: item.savedGame
+                  ? {
+                      ...item.savedGame,
+                      isLive: nextIsLive,
+                      result: resultLabel,
+                      clocksMs: nextClocks,
+                      lastMoveAt: nextIsLive && nextClocks ? receivedAt : undefined,
+                    }
+                  : item.savedGame,
+                updatedAt: receivedAt,
+              };
+            });
+            return changedAny ? {...prev, nowPlaying: updatedItems} : prev;
+          });
+        },
+      })
+    );
+    return () => {
+      for (const stop of stops) stop();
+    };
+  }, [isOnline, liveLichessGameKey]);
+
+  // Periodically check if any followed Lichess player just started a new game
+  useEffect(() => {
+    if (!isOnline || followedPlayers.length === 0) return;
+    const handles = Array.from(
+      new Set(followedPlayers.map((p) => p.lichessUsername?.trim()).filter((x): x is string => Boolean(x)))
+    ).slice(0, 50);
+    if (handles.length === 0) return;
+
+    const timer = window.setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      try {
+        const res = await fetch(
+          `https://lichess.org/api/users/status?ids=${encodeURIComponent(handles.join(','))}&withGameIds=true`,
+          {headers: {Accept: 'application/json'}, cache: 'no-store'}
+        );
+        if (!res.ok) return;
+        const statuses = (await res.json()) as Array<{playing?: boolean; playingId?: string}>;
+        const currentLiveIds = new Set(
+          (feedRef.current?.nowPlaying ?? [])
+            .filter((i) => i.isLiveGame && i.liveGameId)
+            .map((i) => i.liveGameId!)
+        );
+        const hasNewLiveGame = statuses.some((st) => st.playing && st.playingId && !currentLiveIds.has(st.playingId));
+        if (hasNewLiveGame) {
+          void refreshFeed();
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    }, 30_000);
+
+    return () => window.clearInterval(timer);
+  }, [isOnline, followedPlayers, refreshFeed]);
+
+  // Live 1s clock ticker while any followed player is playing with clocks
+  const hasAnyLiveClock = useMemo(
+    () => (feed?.nowPlaying ?? []).some((i) => i.isLiveGame && Boolean(i.clocksMs)),
+    [feed?.nowPlaying]
+  );
+
+  useEffect(() => {
+    if (!hasAnyLiveClock) return;
+    setNowTick(Date.now());
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [hasAnyLiveClock]);
+
+  const livePlayerIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const i of feed?.nowPlaying ?? []) {
+      if (i.isLiveGame || i.status === 'live') set.add(i.playerId);
+    }
+    return set;
+  }, [feed?.nowPlaying]);
+
+  const getItemTickingClocks = (item: FollowedPlayingItem): {w: number; b: number} | null => {
+    if (!item.clocksMs) return null;
+    let w = item.clocksMs.w;
+    let b = item.clocksMs.b;
+    if (item.isLiveGame && item.lastMoveAt && item.turn) {
+      const elapsed = Math.max(0, Math.min(3_600_000, nowTick - item.lastMoveAt));
+      if (item.turn === 'w') w = Math.max(0, w - elapsed);
+      else b = Math.max(0, b - elapsed);
+    }
+    return {w, b};
+  };
 
   const startEditingHandles = (p: FollowedPlayer) => {
     if (editingPlayerId === p.id) {
@@ -146,11 +366,11 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
         <div className="min-w-0">
           <div className="text-xs font-bold flex items-center gap-1.5">
             <span>Following Feed</span>
-            <span className="font-mono text-[10.5px] px-1.5 py-0.5 rounded v3-accent-soft">
+            <span className="font-mono text-[10.5px] px-1.5 py-0.5 rounded app-accent-soft">
               {followedPlayers.length}
             </span>
           </div>
-          <div className="text-[10.5px] v3-muted truncate">
+          <div className="text-[10.5px] app-muted truncate">
             {feed?.syncedAt
               ? `Updated ${formatNewsAge(Date.parse(feed.syncedAt), 'recently')}${!isOnline ? ' · Offline cache' : ''}`
               : isOnline
@@ -163,7 +383,7 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
           <button
             type="button"
             onClick={() => setShowSuggestions((v) => !v)}
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg v3-card v3-hover text-[11px] font-medium transition-colors"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg app-card app-hover text-[11px] font-medium transition-colors"
             title="Quick-follow top players"
           >
             <UserPlus className="w-3.5 h-3.5" />
@@ -173,7 +393,7 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
             type="button"
             onClick={() => void refreshFeed()}
             disabled={!isOnline || loading}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg v3-primary-btn disabled:opacity-50 text-[11px] font-semibold transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg app-primary-btn disabled:opacity-50 text-[11px] font-semibold transition-colors"
           >
             {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
             <span>{loading ? 'Syncing' : 'Refresh'}</span>
@@ -191,7 +411,7 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
 
       {/* Quick Follow Stars / Suggestions */}
       {(showSuggestions || followedPlayers.length === 0) && (
-        <div className="p-3 rounded-xl v3-card space-y-2.5">
+        <div className="p-3 rounded-xl app-card space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold">
               {followedPlayers.length === 0
@@ -201,7 +421,7 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
             <button
               type="button"
               onClick={onOpenFindPlayer}
-              className="inline-flex items-center gap-1 text-[11px] font-semibold v3-accent-text hover:underline shrink-0"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold app-accent-text hover:underline shrink-0"
             >
               <UserSearch className="w-3 h-3" />
               <span>Search Anyone</span>
@@ -219,8 +439,8 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                   onClick={() => onToggleFollow(existing ?? starPresetToFollowedPlayer(preset))}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors ${
                     followed
-                      ? 'v3-accent-soft'
-                      : 'v3-card v3-hover'
+                      ? 'app-accent-soft'
+                      : 'app-card app-hover'
                   }`}
                 >
                   <span>{preset.displayName}</span>
@@ -248,8 +468,8 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                   key={p.id}
                   className={`inline-flex items-center gap-1 pl-2 pr-1 py-1 rounded-lg border text-[11px] transition-colors ${
                     isSelected
-                      ? 'v3-accent-soft'
-                      : 'v3-card'
+                      ? 'app-accent-soft'
+                      : 'app-card'
                   }`}
                 >
                   <button
@@ -266,6 +486,12 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                       sizeClass="w-5 h-5"
                       roundedClass="rounded-md"
                     />
+                    {livePlayerIds.has(p.id) && (
+                      <span
+                        className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0"
+                        title="Playing live right now"
+                      />
+                    )}
                     {p.title && (
                       <span className="font-mono text-[9.5px] font-bold text-amber-600 dark:text-amber-400">
                         {p.title}
@@ -305,12 +531,12 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
           {editingPlayer && (
             <form
               onSubmit={(e) => saveEditingHandles(e, editingPlayer)}
-              className="p-2.5 rounded-xl v3-card space-y-2"
+              className="p-2.5 rounded-xl app-card space-y-2"
             >
               <div className="flex items-center justify-between text-[11px] font-semibold">
                 <span>Linked IDs for {editingPlayer.displayName}</span>
                 {editingPlayer.fideId && (
-                  <span className="font-mono text-[10px] v3-muted">FIDE #{editingPlayer.fideId}</span>
+                  <span className="font-mono text-[10px] app-muted">FIDE #{editingPlayer.fideId}</span>
                 )}
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -319,27 +545,27 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                   value={editCc}
                   onChange={(e) => setEditCc(e.target.value)}
                   placeholder="Chess.com username"
-                  className="px-2.5 py-1.5 rounded-lg v3-input text-[11px]"
+                  className="px-2.5 py-1.5 rounded-lg app-input text-[11px]"
                 />
                 <input
                   type="text"
                   value={editLichess}
                   onChange={(e) => setEditLichess(e.target.value)}
                   placeholder="Lichess username"
-                  className="px-2.5 py-1.5 rounded-lg v3-input text-[11px]"
+                  className="px-2.5 py-1.5 rounded-lg app-input text-[11px]"
                 />
               </div>
               <div className="flex items-center justify-end gap-1.5">
                 <button
                   type="button"
                   onClick={() => setEditingPlayerId(null)}
-                  className="px-2.5 py-1 rounded-md text-[11px] v3-muted v3-hover"
+                  className="px-2.5 py-1 rounded-md text-[11px] app-muted app-hover"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-2.5 py-1 rounded-md v3-primary-btn text-[11px] font-semibold"
+                  className="px-2.5 py-1 rounded-md app-primary-btn text-[11px] font-semibold"
                 >
                   Save Handles
                 </button>
@@ -350,7 +576,7 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
       )}
 
       {/* Feed Filter Switcher */}
-      <div className="grid grid-cols-3 gap-1 p-1 rounded-lg v3-card">
+      <div className="grid grid-cols-3 gap-1 p-1 rounded-lg app-card">
         {(
           [
             ['playing', 'Playing'],
@@ -364,8 +590,8 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
             onClick={() => setSection(id)}
             className={`py-1 rounded-md text-[11px] font-medium transition-colors ${
               section === id
-                ? 'v3-primary-btn shadow-sm'
-                : 'v3-muted v3-hover'
+                ? 'app-primary-btn shadow-sm'
+                : 'app-muted app-hover'
             }`}
           >
             {label}
@@ -374,8 +600,8 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
       </div>
 
       {loading && !feed && (
-        <div className="py-8 flex items-center justify-center gap-2 text-xs v3-muted">
-          <Loader2 className="w-4 h-4 animate-spin v3-accent-text" />
+        <div className="py-8 flex items-center justify-center gap-2 text-xs app-muted">
+          <Loader2 className="w-4 h-4 animate-spin app-accent-text" />
           Checking live games, next rounds &amp; chess news…
         </div>
       )}
@@ -384,19 +610,19 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
       {showPlaying && (
         <section className="space-y-2">
           <div className="flex items-center justify-between">
-            <h3 className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider v3-muted">
-              <Radio className="w-3.5 h-3.5 v3-accent-text" />
+            <h3 className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider app-muted">
+              <Radio className="w-3.5 h-3.5 app-accent-text" />
               Who&apos;s Playing &amp; Recent Activity
             </h3>
             {feed && (
-              <span className="text-[10.5px] font-mono v3-muted">
+              <span className="text-[10.5px] font-mono app-muted">
                 {feed.nowPlaying.length}
               </span>
             )}
           </div>
 
           {!feed || feed.nowPlaying.length === 0 ? (
-            <div className="p-3 rounded-xl border border-dashed v3-border text-xs v3-muted">
+            <div className="p-3 rounded-xl border border-dashed app-border text-xs app-muted">
               {followedPlayers.length === 0
                 ? 'Follow at least one player above to see their live OTB/online games and recent matches here.'
                 : 'None of your followed players have an active live game right now. Check Schedule or News.'}
@@ -408,10 +634,10 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                   key={item.id}
                   className={`p-2.5 rounded-xl border transition-colors ${
                     item.status === 'live'
-                      ? 'v3-accent-soft'
+                      ? 'app-accent-soft'
                       : item.status === 'streaming'
                       ? 'border-purple-500/35 bg-purple-500/[0.06]'
-                      : 'v3-card'
+                      : 'app-card'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -450,7 +676,7 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                         >
                           {item.playerName}
                         </button>
-                        <span className="px-1.5 py-0.5 rounded v3-card text-[9.5px] font-mono v3-muted">
+                        <span className="px-1.5 py-0.5 rounded app-card text-[9.5px] font-mono app-muted">
                           {item.platform}
                         </span>
                       </div>
@@ -458,10 +684,38 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                       <div className="text-xs font-semibold truncate">
                         {item.headline}
                       </div>
-                      <div className="text-[10.5px] v3-muted truncate">
+                      <div className="text-[10.5px] app-muted truncate">
                         {item.subline}
                         {item.openingName ? ` · ${item.openingName}` : ''}
                       </div>
+                      {(() => {
+                        const clks = getItemTickingClocks(item);
+                        if (!clks) return null;
+                        return (
+                          <div className="inline-flex items-center gap-1.5 font-mono text-[10.5px] tabular-nums pt-0.5">
+                            <Clock className="w-3 h-3 opacity-60" />
+                            <span
+                              className={
+                                item.isLiveGame && item.turn === 'w'
+                                  ? 'font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                  : 'opacity-80'
+                              }
+                            >
+                              {formatLiveClock(clks.w)}
+                            </span>
+                            <span className="opacity-35">/</span>
+                            <span
+                              className={
+                                item.isLiveGame && item.turn === 'b'
+                                  ? 'font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                  : 'opacity-80'
+                              }
+                            >
+                              {formatLiveClock(clks.b)}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {item.savedGame ? (
@@ -474,8 +728,8 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                         }
                         className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
                           item.isLiveGame
-                            ? 'v3-primary-btn'
-                            : 'v3-card v3-hover'
+                            ? 'app-primary-btn'
+                            : 'app-card app-hover'
                         }`}
                       >
                         {item.isLiveGame ? <Tv className="w-3 h-3" /> : <Play className="w-3 h-3" />}
@@ -486,7 +740,7 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                         href={item.externalUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg v3-card v3-hover text-[10.5px] font-medium"
+                        className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg app-card app-hover text-[10.5px] font-medium"
                       >
                         <span>Open</span>
                         <ExternalLink className="w-2.5 h-2.5" />
@@ -504,19 +758,19 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
       {showUpcoming && (
         <section className="space-y-2">
           <div className="flex items-center justify-between">
-            <h3 className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider v3-muted">
-              <CalendarClock className="w-3.5 h-3.5 v3-accent-text" />
+            <h3 className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider app-muted">
+              <CalendarClock className="w-3.5 h-3.5 app-accent-text" />
               Next Matches &amp; Rounds
             </h3>
             {feed && (
-              <span className="text-[10.5px] font-mono v3-muted">
+              <span className="text-[10.5px] font-mono app-muted">
                 {feed.upcomingMatches.length}
               </span>
             )}
           </div>
 
           {!feed || feed.upcomingMatches.length === 0 ? (
-            <div className="p-3 rounded-xl border border-dashed v3-border text-xs v3-muted">
+            <div className="p-3 rounded-xl border border-dashed app-border text-xs app-muted">
               No upcoming tournament rounds scheduled right now.
             </div>
           ) : (
@@ -526,8 +780,8 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                   key={m.id}
                   className={`p-2.5 rounded-xl border ${
                     m.matchedPlayers.length > 0
-                      ? 'v3-accent-soft'
-                      : 'v3-card'
+                      ? 'app-accent-soft'
+                      : 'app-card'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -537,12 +791,12 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                           className={`px-1.5 py-0.5 rounded font-mono text-[9.5px] font-bold ${
                             m.status === 'live'
                               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'v3-accent-soft'
+                              : 'app-accent-soft'
                           }`}
                         >
                           {m.status === 'live' ? 'LIVE NOW' : formatCountdown(m.startsAt)}
                         </span>
-                        <span className="text-[10px] font-medium v3-muted">
+                        <span className="text-[10px] font-medium app-muted">
                           {m.platform}
                           {m.timeControl ? ` · ${m.timeControl}` : ''}
                         </span>
@@ -551,19 +805,29 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                       <div className="text-xs font-semibold truncate">
                         {m.title}
                       </div>
-                      <div className="text-[10.5px] v3-muted truncate">
+                      <div className="text-[10.5px] app-muted truncate">
                         {m.subtitle}
                       </div>
 
                       {m.matchedPlayers.length > 0 && (
                         <div className="flex flex-wrap gap-1 pt-0.5">
                           {m.matchedPlayers.map((mp) => (
-                            <span
+                            <button
                               key={mp.id}
-                              className="px-1.5 py-0.5 rounded v3-accent-soft text-[10px] font-semibold"
+                              type="button"
+                              onClick={() => {
+                                const target = resolveFollowedPlayerByName(mp.name, followedPlayers);
+                                if (target && onOpenPlayerProfile) {
+                                  onOpenPlayerProfile(target);
+                                } else {
+                                  setSelectedPlayerId(mp.id);
+                                }
+                              }}
+                              className="px-1.5 py-0.5 rounded app-accent-soft text-[10px] font-semibold hover:underline"
+                              title={`Open ${mp.name} profile`}
                             >
                               ★ {mp.name}
-                            </span>
+                            </button>
                           ))}
                         </div>
                       )}
@@ -574,7 +838,7 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
                         href={m.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="shrink-0 p-1.5 rounded-lg v3-muted v3-hover"
+                        className="shrink-0 p-1.5 rounded-lg app-muted app-hover"
                         title="Open event details"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
@@ -592,19 +856,19 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
       {showNews && (
         <section className="space-y-2">
           <div className="flex items-center justify-between">
-            <h3 className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider v3-muted">
-              <Newspaper className="w-3.5 h-3.5 v3-accent-text" />
+            <h3 className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider app-muted">
+              <Newspaper className="w-3.5 h-3.5 app-accent-text" />
               Chess News &amp; Headlines
             </h3>
             {feed && (
-              <span className="text-[10.5px] font-mono v3-muted">
+              <span className="text-[10.5px] font-mono app-muted">
                 {feed.news.length}
               </span>
             )}
           </div>
 
           {!feed || feed.news.length === 0 ? (
-            <div className="p-3 rounded-xl border border-dashed v3-border text-xs v3-muted">
+            <div className="p-3 rounded-xl border border-dashed app-border text-xs app-muted">
               {isOnline
                 ? 'No recent chess news items loaded. Tap Refresh above to sync headlines.'
                 : 'Chess news requires an internet connection unless previously cached.'}
@@ -612,50 +876,71 @@ export const FollowingFeedPanel: React.FC<FollowingFeedPanelProps> = ({
           ) : (
             <div className="space-y-2">
               {feed.news.map((article) => (
-                <a
+                <div
                   key={article.id}
-                  href={article.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block p-2.5 rounded-xl border v3-card v3-hover transition-colors"
+                  className="p-2.5 rounded-xl border app-card app-hover transition-colors"
                 >
                   <div className="flex items-start gap-2.5">
                     {article.thumbnailUrl && (
-                      <img
-                        src={article.thumbnailUrl}
-                        alt=""
-                        loading="lazy"
-                        className="w-16 h-12 rounded-lg object-cover shrink-0 border v3-border-subtle"
-                      />
+                      <a
+                        href={article.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="shrink-0"
+                      >
+                        <img
+                          src={article.thumbnailUrl}
+                          alt=""
+                          loading="lazy"
+                          className="w-16 h-12 rounded-lg object-cover border app-border-subtle"
+                        />
+                      </a>
                     )}
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
-                        <span className="px-1.5 py-0.5 rounded font-semibold v3-accent-soft">
+                        <span className="px-1.5 py-0.5 rounded font-semibold app-accent-soft">
                           {article.source}
                         </span>
-                        <span className="v3-muted">
+                        <span className="app-muted">
                           {formatNewsAge(article.publishedMs, article.publishedAt)}
                         </span>
                         {article.matchedPlayers.map((mp) => (
-                          <span
+                          <button
                             key={mp.id}
-                            className="px-1.5 py-0.5 rounded v3-accent-soft font-semibold"
+                            type="button"
+                            onClick={() => {
+                              const target = resolveFollowedPlayerByName(mp.name, followedPlayers);
+                              if (target && onOpenPlayerProfile) {
+                                onOpenPlayerProfile(target);
+                              } else {
+                                setSelectedPlayerId(mp.id);
+                              }
+                            }}
+                            className="px-1.5 py-0.5 rounded app-accent-soft font-semibold hover:underline"
+                            title={`Open ${mp.name} profile`}
                           >
                             ★ {mp.name}
-                          </span>
+                          </button>
                         ))}
                       </div>
-                      <div className="text-xs font-semibold leading-snug line-clamp-2">
-                        {article.title}
-                      </div>
-                      {article.summary && (
-                        <div className="text-[11px] v3-muted leading-snug line-clamp-2">
-                          {article.summary}
+                      <a
+                        href={article.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block space-y-1 group"
+                      >
+                        <div className="text-xs font-semibold leading-snug line-clamp-2 group-hover:underline">
+                          {article.title}
                         </div>
-                      )}
+                        {article.summary && (
+                          <div className="text-[11px] app-muted leading-snug line-clamp-2">
+                            {article.summary}
+                          </div>
+                        )}
+                      </a>
                     </div>
                   </div>
-                </a>
+                </div>
               ))}
             </div>
           )}

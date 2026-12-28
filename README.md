@@ -51,17 +51,11 @@ Shatranj is a local-first Progressive Web App for playing chess against rating-m
 │   └── .nojekyll               # GitHub Pages static serving helper
 ├── src/
 │   ├── main.tsx                # App entry point
-│   ├── RootApp.tsx             # Root shell rendering V3App
+│   ├── RootApp.tsx             # Root shell rendering App
+│   ├── App.tsx                 # Main workspace, board stage, modals & routing
 │   ├── index.css               # Tailwind CSS v4 + Shatranj CSS theme variables
-│   ├── v3/
-│   │   ├── V3App.tsx           # Main workspace, board stage, modals & routing
-│   │   ├── V3Dock.tsx          # Floating rounded dock (bottom/left/right)
-│   │   ├── V3GamesPanel.tsx    # Top 25, Following feed & Live FIDE tournaments
-│   │   ├── V3PracticePanel.tsx # Openings & Endgames workspace
-│   │   ├── V3TopPlayersPanel.tsx # Filterable FIDE Top 25 showcase
-│   │   └── v3Theme.tsx         # Theme Studio provider, presets & dock settings
-│   ├── components/             # Reusable board, charts, drawers, clock, editor & trainer UIs
-│   └── chess/                  # Engine wrapper, classifier, explainer, Glicko-2, APIs & storage
+│   ├── components/             # Dock, board, coach bar, panels, charts, clock, editor & trainers
+│   └── chess/                  # Engine wrapper, classifier, explainer, batch review, APIs & storage
 ├── .github/workflows/
 │   └── deploy-pages.yml        # Automated GitHub Pages build & deploy workflow
 └── vite.config.ts              # Vite + VitePWA configuration (supports VITE_BASE_PATH)

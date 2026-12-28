@@ -193,6 +193,119 @@ export function profileToFollowedPlayer(profile: FullPlayerProfile): FollowedPla
   };
 }
 
+export function cleanRawPlayerLabel(rawName: string): {
+  displayName: string;
+  title?: string;
+  rating?: number;
+} {
+  let s = (rawName || '').trim();
+  const ratingMatch = s.match(/\((\d{3,4})\)\s*$/);
+  const rating = ratingMatch ? Number(ratingMatch[1]) : undefined;
+  if (ratingMatch) {
+    s = s.slice(0, ratingMatch.index).trim();
+  }
+  const titleMatch = s.match(/^(GM|IM|FM|CM|NM|WGM|WIM|WFM|WCM|AGM|AIM)\s+(.+)$/);
+  const title = titleMatch ? titleMatch[1] : undefined;
+  if (titleMatch) {
+    s = titleMatch[2].trim();
+  }
+  return {displayName: s, title, rating};
+}
+
+export function isGenericPlayerLabel(rawName: string): boolean {
+  const {displayName} = cleanRawPlayerLabel(rawName);
+  const clean = displayName.trim();
+  if (!clean || clean.length < 2) return true;
+  if (/^(white|black|you|guest|free board|waiting|waiting\.\.\.|waiting…|player\s*[12]?(\s*\((white|black)\))?)$/i.test(clean)) {
+    return true;
+  }
+  if (/^stockfish/i.test(clean) || /\belo\)\s*$/i.test(rawName)) {
+    return true;
+  }
+  // Personality bot labels start with an emoji prefix and rating e.g. "🤖 ...", "👑 ..."
+  if (/^\p{Extended_Pictographic}/u.test(clean)) {
+    return true;
+  }
+  return false;
+}
+
+export function resolveFollowedPlayerByName(
+  rawName: string,
+  followedPlayers: FollowedPlayer[],
+  hints?: {
+    fideId?: string;
+    title?: string;
+    federation?: string;
+    rating?: number;
+  }
+): FollowedPlayer | null {
+  if (isGenericPlayerLabel(rawName)) return null;
+  const parsed = cleanRawPlayerLabel(rawName);
+  const targetName = parsed.displayName;
+  const targetKey = normalizePlayerKey(targetName);
+  const targetTokens = targetKey.split(' ').filter(Boolean);
+
+  // 1. Exact match in followedPlayers
+  const followedMatch = followedPlayers.find((fp) => {
+    if (hints?.fideId && fp.fideId && fp.fideId === String(hints.fideId)) return true;
+    if (normalizePlayerKey(fp.displayName) === targetKey) return true;
+    if (fp.chessComUsername && fp.chessComUsername.toLowerCase() === targetName.toLowerCase()) return true;
+    if (fp.lichessUsername && fp.lichessUsername.toLowerCase() === targetName.toLowerCase()) return true;
+    return (fp.aliases ?? []).some((a) => normalizePlayerKey(a) === targetKey);
+  });
+  if (followedMatch) {
+    return {
+      ...followedMatch,
+      fideId: followedMatch.fideId ?? (hints?.fideId ? String(hints.fideId) : undefined),
+      title: followedMatch.title ?? hints?.title ?? parsed.title,
+      federation: followedMatch.federation ?? hints?.federation,
+    };
+  }
+
+  // 2. Match FIDE Top 25 Open & Women
+  const allTop = [...FIDE_TOP_25_OPEN, ...FIDE_TOP_25_WOMEN];
+  const topMatch = allTop.find((tp) => {
+    const tk = normalizePlayerKey(tp.name);
+    if (tk === targetKey) return true;
+    if (tp.chessComUsername && tp.chessComUsername.toLowerCase() === targetName.toLowerCase()) return true;
+    if (tp.lichessUsername && tp.lichessUsername.toLowerCase() === targetName.toLowerCase()) return true;
+    const tTokens = tk.split(' ').filter(Boolean);
+    // Reversed two tokens or single initial + surname (e.g. "D Gukesh" vs "Gukesh D")
+    if (targetTokens.length >= 2 && tTokens.length >= 2) {
+      const aSet = new Set(targetTokens);
+      if (tTokens.every((t) => aSet.has(t))) return true;
+    }
+    return false;
+  });
+  if (topMatch) {
+    return topPlayerToFollowedPlayer(topMatch, hints?.fideId);
+  }
+
+  // 3. Construct lookup FollowedPlayer so PlayerProfileView can fetch FIDE/Chess.com/Lichess stats live
+  const resolvedRating = hints?.rating ?? parsed.rating;
+  const resolvedTitle = hints?.title ?? parsed.title;
+  const fideIdStr = hints?.fideId ? String(hints.fideId) : undefined;
+  const slug = targetKey.replace(/\s+/g, '-') || 'player';
+  const looksLikeHandle = /^[a-zA-Z0-9_-]{2,28}$/.test(targetName) && !/\s/.test(targetName);
+
+  return {
+    id: fideIdStr ? `fide:${fideIdStr}` : `lookup:${slug}`,
+    displayName: targetName,
+    title: resolvedTitle,
+    federation: hints?.federation,
+    fideId: fideIdStr,
+    chessComUsername: looksLikeHandle ? targetName.toLowerCase() : undefined,
+    lichessUsername: looksLikeHandle ? targetName.toLowerCase() : undefined,
+    ratingsSnapshot: resolvedRating ? {fideStandard: resolvedRating} : undefined,
+    aliases: buildPlayerAliases(
+      targetName,
+      looksLikeHandle ? targetName.toLowerCase() : undefined,
+      looksLikeHandle ? targetName.toLowerCase() : undefined
+    ),
+    followedAt: new Date().toISOString(),
+  };
+}
+
 export function isSeedFollowed(seed: {displayName: string; fideId?: string; chessComUsername?: string; lichessUsername?: string}, followed: FollowedPlayer[]): boolean {
   const key = normalizePlayerKey(seed.displayName);
   return followed.some((fp) => {
@@ -340,8 +453,8 @@ export async function fetchAndCacheFullProfile(
     if (options?.light) return existing;
   }
 
-  const followedShape: FollowedPlayer = profileToFollowedPlayer(base);
-  const skipSocialAndFide = Boolean(options?.personal || options?.light);
+  const _skipUnused: FollowedPlayer = profileToFollowedPlayer(base);
+  void _skipUnused;
 
   const [fideRes, ccBundleRes, ccGamesRes, liBundleRes, feedRes, bcRes] = await Promise.allSettled([
     options?.personal
@@ -355,8 +468,8 @@ export async function fetchAndCacheFullProfile(
     ccUser ? fetchChessComPlayerBundle(ccUser) : Promise.resolve(null),
     ccUser ? fetchPlayerRecentChessComGames(ccUser, targetGames) : Promise.resolve([] as SavedGame[]),
     liUser ? fetchLichessPlayerBundle(liUser, targetGames) : Promise.resolve(null),
-    skipSocialAndFide ? Promise.resolve(null) : fetchFollowingFeed([followedShape]),
-    skipSocialAndFide ? Promise.resolve(null) : findFidePlayerTournamentsAndBoards(base.displayName),
+    Promise.resolve(null as Awaited<ReturnType<typeof fetchFollowingFeed>> | null),
+    Promise.resolve(null as Awaited<ReturnType<typeof findFidePlayerTournamentsAndBoards>> | null),
   ]);
 
   let updated: FullPlayerProfile = {

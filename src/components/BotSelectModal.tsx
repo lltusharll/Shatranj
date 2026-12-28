@@ -53,23 +53,23 @@ export const BotSelectModal: React.FC<BotSelectModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl rounded-3xl v3-modal p-5 sm:p-6 space-y-4 max-h-[85dvh] flex flex-col shadow-2xl animate-in fade-in zoom-in-95">
+      <div className="w-full max-w-2xl rounded-3xl app-modal p-5 sm:p-6 space-y-4 max-h-[85dvh] flex flex-col shadow-2xl animate-in fade-in zoom-in-95">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 shrink-0">
           <div>
             <h2 className="text-base font-bold flex items-center gap-2">
-              <Swords className="w-4 h-4" style={{color: 'var(--v3-primary)'}} />
+              <Swords className="w-4 h-4" style={{color: 'var(--app-primary)'}} />
               <span>Choose Chess Bot Opponent</span>
             </h2>
-            <p className="text-xs" style={{color: 'var(--v3-muted)'}}>
-              Over 20+ bots across all levels with distinct openings and personalities
+            <p className="text-xs" style={{color: 'var(--app-muted)'}}>
+              Over 20+ bots across all levels with distinct openings and playing styles
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="w-8 h-8 rounded-full v3-surface-subtle inline-flex items-center justify-center hover:opacity-80 shrink-0"
+            className="w-8 h-8 rounded-full app-surface-subtle inline-flex items-center justify-center hover:opacity-80 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -84,13 +84,13 @@ export const BotSelectModal: React.FC<BotSelectModalProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search bots by name, rating, or style…"
-              className="w-full min-h-[38px] pl-9 pr-3 rounded-xl text-xs v3-input font-medium"
+              className="w-full min-h-[38px] pl-9 pr-3 rounded-xl text-xs app-input font-medium"
             />
           </div>
           <button
             type="button"
             onClick={handlePickRandomMatching}
-            className="min-h-[38px] px-3.5 rounded-xl text-xs font-semibold v3-primary-btn inline-flex items-center justify-center gap-1.5 shrink-0"
+            className="min-h-[38px] px-3.5 rounded-xl text-xs font-semibold app-primary-btn inline-flex items-center justify-center gap-1.5 shrink-0"
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>Random Bot (~{userRating} Elo)</span>
@@ -105,8 +105,8 @@ export const BotSelectModal: React.FC<BotSelectModalProps> = ({
             className="min-h-[32px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors shrink-0"
             style={
               activeCategory === 'all'
-                ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                : {backgroundColor: 'var(--v3-surface-subtle)', color: 'var(--v3-muted)'}
+                ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                : {backgroundColor: 'var(--app-surface-subtle)', color: 'var(--app-muted)'}
             }
           >
             All Bots ({BOT_PROFILES.length})
@@ -122,8 +122,8 @@ export const BotSelectModal: React.FC<BotSelectModalProps> = ({
                 className="min-h-[32px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors shrink-0 inline-flex items-center gap-1.5"
                 style={
                   active
-                    ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                    : {backgroundColor: 'var(--v3-surface-subtle)', color: 'var(--v3-muted)'}
+                    ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                    : {backgroundColor: 'var(--app-surface-subtle)', color: 'var(--app-muted)'}
                 }
               >
                 {cat.icon}
@@ -153,27 +153,27 @@ export const BotSelectModal: React.FC<BotSelectModalProps> = ({
                   style={
                     active
                       ? {
-                          backgroundColor: 'var(--v3-primary-soft)',
-                          borderColor: 'var(--v3-primary)',
-                          color: 'var(--v3-primary)',
+                          backgroundColor: 'var(--app-primary-soft)',
+                          borderColor: 'var(--app-primary)',
+                          color: 'var(--app-primary)',
                         }
                       : {
-                          backgroundColor: 'var(--v3-surface-subtle)',
-                          borderColor: 'var(--v3-border-subtle)',
+                          backgroundColor: 'var(--app-surface-subtle)',
+                          borderColor: 'var(--app-border-subtle)',
                         }
                   }
                 >
-                  <span className="text-2xl p-2 rounded-xl v3-card shrink-0 flex items-center justify-center">
+                  <span className="text-2xl p-2 rounded-xl app-card shrink-0 flex items-center justify-center">
                     {bot.avatar}
                   </span>
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold truncate text-sm">{bot.name}</span>
-                      <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-lg v3-card shrink-0">
+                      <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-lg app-card shrink-0">
                         {bot.rating} Elo
                       </span>
                     </div>
-                    <p className="text-[11px] leading-relaxed line-clamp-2" style={{color: 'var(--v3-muted)'}}>
+                    <p className="text-[11px] leading-relaxed line-clamp-2" style={{color: 'var(--app-muted)'}}>
                       {bot.description}
                     </p>
                   </div>
@@ -182,7 +182,7 @@ export const BotSelectModal: React.FC<BotSelectModalProps> = ({
             })}
           </div>
           {filteredBots.length === 0 && (
-            <div className="py-12 text-center text-xs" style={{color: 'var(--v3-muted)'}}>
+            <div className="py-12 text-center text-xs" style={{color: 'var(--app-muted)'}}>
               No bots found matching "{searchQuery}".
             </div>
           )}

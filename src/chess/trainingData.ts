@@ -37,6 +37,17 @@ export interface StrategyQuiz {
   explanation: string;
 }
 
+export interface TrapLine {
+  id: string;
+  name: string;
+  kind: 'execute' | 'refute';
+  /** Full SAN sequence starting from the standard starting position (Move 1 White = index 0) */
+  movesSan: string[];
+  /** Number of setup plies from Move 0 before the interactive trap/refutation moves start */
+  drillStartPly: number;
+  summary: string;
+}
+
 export interface OpeningTrap {
   id: string;
   name: string;
@@ -51,6 +62,8 @@ export interface OpeningTrap {
   refuteBranchAt: number;
   /** Sequence from `refuteBranchAt` demonstrating how the defending side refutes the trap */
   refuteMovesSan: string[];
+  /** Multiple full-from-Move-0 lines covering main traps, sidelines, and refutations */
+  lines: TrapLine[];
   summary: string;
   keyIdea: string;
 }
@@ -489,6 +502,40 @@ export const OPENING_TRAPS: OpeningTrap[] = [
     executeMovesSan: ['Bh5', 'Nxe5', 'Bxd1', 'Bxf7+', 'Ke7', 'Nd5#'],
     refuteBranchAt: 11,
     refuteMovesSan: ['Nxe5', 'Qxh5', 'Nxc4'],
+    lines: [
+      {
+        id: 'legal-main',
+        name: "Main Légal's Mate (6.Nxe5 Bxd1)",
+        kind: 'execute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'd6', 'Nc3', 'Bg4', 'h3', 'Bh5', 'Nxe5', 'Bxd1', 'Bxf7+', 'Ke7', 'Nd5#'],
+        drillStartPly: 9,
+        summary: 'White sacrifices the pinned queen on d1 after 5...Bh5? so 7.Bxf7+ Ke7 8.Nd5# delivers pure minor-piece checkmate.',
+      },
+      {
+        id: 'legal-declined',
+        name: 'Black Captures on e5 Pawn (6...dxe5)',
+        kind: 'execute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'd6', 'Nc3', 'Bg4', 'h3', 'Bh5', 'Nxe5', 'dxe5', 'Qxh5', 'g6', 'Qf3'],
+        drillStartPly: 9,
+        summary: 'If Black senses the trap and recaptures 6...dxe5 instead of Bxd1, 7.Qxh5 wins a clean central pawn with a f7 threat.',
+      },
+      {
+        id: 'legal-refute-nxe5',
+        name: 'Refutation: Take the Knight (6...Nxe5!)',
+        kind: 'refute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'd6', 'Nc3', 'Bg4', 'h3', 'Bh5', 'Nxe5', 'Nxe5', 'Qxh5', 'Nxc4'],
+        drillStartPly: 11,
+        summary: 'Because White already committed h3 before castling, 6...Nxe5! 7.Qxh5 Nxc4 wins a full knight outright.',
+      },
+      {
+        id: 'legal-avoid-be6',
+        name: 'Safe Sidestep (5...Be6)',
+        kind: 'refute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'd6', 'Nc3', 'Bg4', 'h3', 'Be6', 'Bb3', 'Bxb3', 'axb3', 'Nf6'],
+        drillStartPly: 9,
+        summary: 'Black challenges White’s c4 bishop directly with 5...Be6, eliminating Bxf7+ tactics completely.',
+      },
+    ],
     summary:
       'In the Philidor-style pin, White lures Black’s bishop into capturing the pinned queen—only to spring Bxf7+ Ke7 Nd5#.',
     keyIdea:
@@ -504,6 +551,56 @@ export const OPENING_TRAPS: OpeningTrap[] = [
     executeMovesSan: ['Nxd5', 'Nxf7', 'Kxf7', 'Qf3+', 'Ke6', 'Nc3'],
     refuteBranchAt: 9,
     refuteMovesSan: ['Na5', 'Bb5+', 'c6', 'dxc6', 'bxc6'],
+    lines: [
+      {
+        id: 'fl-main',
+        name: 'Main Fried Liver (6.Nxf7! Ke6)',
+        kind: 'execute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'd5', 'exd5', 'Nxd5', 'Nxf7', 'Kxf7', 'Qf3+', 'Ke6', 'Nc3', 'Nb4', 'Qe4', 'c6', 'a3', 'Na6', 'd4'],
+        drillStartPly: 9,
+        summary: 'Recapturing 5...Nxd5 allows 6.Nxf7! Kxf7 7.Qf3+ Ke6 8.Nc3, putting Black’s king under lethal central fire.',
+      },
+      {
+        id: 'fl-kg8',
+        name: 'King Retreat Blunder (7...Kg8 8.Bxd5+)',
+        kind: 'execute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'd5', 'exd5', 'Nxd5', 'Nxf7', 'Kxf7', 'Qf3+', 'Kg8', 'Bxd5+', 'Qxd5', 'Qxd5+', 'Be6', 'Qxe6#'],
+        drillStartPly: 13,
+        summary: 'If Black ducks back with 7...Kg8? instead of 7...Ke6, 8.Bxd5+ wins the queen and forces immediate checkmate.',
+      },
+      {
+        id: 'fl-lolli',
+        name: 'Lolli Attack (6.d4 exd4 7.O-O)',
+        kind: 'execute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'd5', 'exd5', 'Nxd5', 'd4', 'exd4', 'O-O', 'Be7', 'Nxf7', 'Kxf7', 'Qf3+', 'Ke6', 'Re1+'],
+        drillStartPly: 9,
+        summary: 'White can delay 6.Nxf7 with 6.d4! and 7.O-O, opening the e-file so Re1+ crushes Black even faster.',
+      },
+      {
+        id: 'fl-polerio',
+        name: 'Refutation: Polerio Defense (5...Na5)',
+        kind: 'refute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'd5', 'exd5', 'Na5', 'Bb5+', 'c6', 'dxc6', 'bxc6', 'Be2', 'h6', 'Nf3', 'e4'],
+        drillStartPly: 9,
+        summary: 'GM-standard defense: 5...Na5! sacrifices a pawn for tempo on the bishop and sweeping initiative with ...h6 and ...e4.',
+      },
+      {
+        id: 'fl-traxler',
+        name: 'Traxler Counterattack (4...Bc5!?)',
+        kind: 'refute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'Bc5', 'Nxf7', 'Bxf2+', 'Kxf2', 'Nxe4+', 'Kg1', 'Qh4'],
+        drillStartPly: 7,
+        summary: 'Wild counter-gambit: Black ignores f7 completely with 4...Bc5!?, answering 5.Nxf7 with 5...Bxf2+! to raid White’s king.',
+      },
+      {
+        id: 'fl-fritz',
+        name: 'Fritz Variation (5...Nd4)',
+        kind: 'refute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'd5', 'exd5', 'Nd4', 'c3', 'b5', 'Bf1', 'Nxd5', 'cxd4', 'Qxg5', 'Bxb5+', 'Kd8'],
+        drillStartPly: 9,
+        summary: 'Sharp sideline 5...Nd4 leaps toward the center and answers 6.c3 with 6...b5!, sidestepping all Fried Liver sacrifices.',
+      },
+    ],
     summary:
       'After 4.Ng5 d5 5.exd5, recapturing with Nxd5 walks straight into the famous 6.Nxf7! sacrifice ripping open Black’s king.',
     keyIdea:
@@ -519,6 +616,40 @@ export const OPENING_TRAPS: OpeningTrap[] = [
     executeMovesSan: ['Qb4+', 'Bd2', 'Qxb2', 'Bc3', 'Bb4', 'Qd2', 'Bxc3', 'Qxc3', 'Qc1#'],
     refuteBranchAt: 7,
     refuteMovesSan: ['Qb4+', 'Nc3', 'Qxb2', 'Bd2', 'Bb4', 'Rb1'],
+    lines: [
+      {
+        id: 'eng-main',
+        name: 'Back-Rank Mate Trap (6.Bc3 Bb4 8...Qc1#)',
+        kind: 'execute',
+        movesSan: ['d4', 'e5', 'dxe5', 'Nc6', 'Nf3', 'Qe7', 'Bf4', 'Qb4+', 'Bd2', 'Qxb2', 'Bc3', 'Bb4', 'Qd2', 'Bxc3', 'Qxc3', 'Qc1#'],
+        drillStartPly: 7,
+        summary: 'If White blocks on d2 then chases with 6.Bc3?, 6...Bb4 pins the bishop and ends cleanly in 8...Qc1#.',
+      },
+      {
+        id: 'eng-qd2',
+        name: 'Queen Block Trap (5.Qd2 Qxb2 6.Qc3 Bb4)',
+        kind: 'execute',
+        movesSan: ['d4', 'e5', 'dxe5', 'Nc6', 'Nf3', 'Qe7', 'Bf4', 'Qb4+', 'Qd2', 'Qxb2', 'Qc3', 'Bb4', 'Qxb4', 'Qxb4+'],
+        drillStartPly: 7,
+        summary: 'Trying 5.Qd2? fails just the same: 5...Qxb2 6.Qc3 Bb4 pins the White queen to the king.',
+      },
+      {
+        id: 'eng-refute-nc3',
+        name: 'Refutation: 5.Nc3! Qxb2 6.Bd2 Bb4 7.Rb1',
+        kind: 'refute',
+        movesSan: ['d4', 'e5', 'dxe5', 'Nc6', 'Nf3', 'Qe7', 'Bf4', 'Qb4+', 'Nc3', 'Qxb2', 'Bd2', 'Bb4', 'Rb1', 'Qa3', 'Rb3', 'Qa5', 'a3'],
+        drillStartPly: 8,
+        summary: 'Calmly developing 5.Nc3! protects c3-tactics and allows 6.Bd2 + 7.Rb1 to trap Black’s queen across the queenside.',
+      },
+      {
+        id: 'eng-refute-bd2-nc3',
+        name: 'Refutation: 5.Bd2 Qxb2 6.Nc3! Bb4 7.Rb1',
+        kind: 'refute',
+        movesSan: ['d4', 'e5', 'dxe5', 'Nc6', 'Nf3', 'Qe7', 'Bf4', 'Qb4+', 'Bd2', 'Qxb2', 'Nc3', 'Bb4', 'Rb1', 'Qa3', 'Nb5', 'Qa5', 'a3'],
+        drillStartPly: 10,
+        summary: 'Even after 5.Bd2 Qxb2, playing 6.Nc3! instead of 6.Bc3 keeps complete control and wins huge time with Rb1 and Nb5.',
+      },
+    ],
     summary:
       'Black baits White with Qb4+ and Qxb2. If White defends carelessly with Bc3 and Qd2, Bb4 pins the bishop and ends in Qc1#!',
     keyIdea:
@@ -534,6 +665,40 @@ export const OPENING_TRAPS: OpeningTrap[] = [
     executeMovesSan: ['Nxe5', 'Qg5', 'Nxf7', 'Qxg2', 'Rf1', 'Qxe4+', 'Be2', 'Nf3#'],
     refuteBranchAt: 6,
     refuteMovesSan: ['Nxd4', 'exd4', 'O-O'],
+    lines: [
+      {
+        id: 'blk-main',
+        name: 'Smothered Mate (4.Nxe5? Qg5 5.Nxf7 Qxg2)',
+        kind: 'execute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nd4', 'Nxe5', 'Qg5', 'Nxf7', 'Qxg2', 'Rf1', 'Qxe4+', 'Be2', 'Nf3#'],
+        drillStartPly: 6,
+        summary: 'After White greedily takes 4.Nxe5?, 4...Qg5 forks e5 & g2 and ends with 7...Nf3# smothered checkmate.',
+      },
+      {
+        id: 'blk-bxf7',
+        name: 'Bishop Sac Bailout (5.Bxf7+ Ke7 6.O-O)',
+        kind: 'execute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nd4', 'Nxe5', 'Qg5', 'Bxf7+', 'Ke7', 'O-O', 'Qxe5'],
+        drillStartPly: 6,
+        summary: 'If White tries to muddy the waters with 5.Bxf7+ Ke7 6.O-O, Black calmly captures 6...Qxe5 a full piece up.',
+      },
+      {
+        id: 'blk-refute-nxd4',
+        name: 'Refutation: Trade Knight (4.Nxd4! exd4 5.O-O)',
+        kind: 'refute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nd4', 'Nxd4', 'exd4', 'O-O', 'Bc5', 'c3', 'dxc3', 'Nxc3'],
+        drillStartPly: 6,
+        summary: 'White ignores the poisoned e5 pawn, trades knights with 4.Nxd4! exd4 5.O-O, and builds a dominant center.',
+      },
+      {
+        id: 'blk-refute-castle',
+        name: 'Refutation: Simple Castle (4.O-O!)',
+        kind: 'refute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nd4', 'O-O', 'Nxf3+', 'Qxf3', 'Nf6', 'd4', 'd6'],
+        drillStartPly: 6,
+        summary: 'Castles 4.O-O! takes Black’s knight off the board smoothly while threatening the f7 square with rapid lead in development.',
+      },
+    ],
     summary:
       'Black leaves e5 undefended with Nd4. If White grabs e5, Qg5! attacks g2 and e5 simultaneously and ends in a smothered-style Nf3#.',
     keyIdea:
@@ -549,6 +714,40 @@ export const OPENING_TRAPS: OpeningTrap[] = [
     executeMovesSan: ['d3', 'Bc5', 'Bg5', 'Nxe4', 'Bxd8', 'Bxf2+', 'Ke2', 'Bg4#'],
     refuteBranchAt: 8,
     refuteMovesSan: ['Nc3', 'Bc5', 'Qe2'],
+    lines: [
+      {
+        id: 'stf-main',
+        name: 'Legal-Style Mate (6.Bg5? Nxe4!! 8...Bg4#)',
+        kind: 'execute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nf6', 'Nxe5', 'Nc6', 'Nxc6', 'dxc6', 'd3', 'Bc5', 'Bg5', 'Nxe4', 'Bxd8', 'Bxf2+', 'Ke2', 'Bg4#'],
+        drillStartPly: 8,
+        summary: 'After 5.d3 Bc5 6.Bg5?, Black unleashes 6...Nxe4!! sacrificing the queen for forced mate on f2 and g4.',
+      },
+      {
+        id: 'stf-dxe4',
+        name: 'White Spots Mate (7.dxe4 Bxf2+)',
+        kind: 'execute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nf6', 'Nxe5', 'Nc6', 'Nxc6', 'dxc6', 'd3', 'Bc5', 'Bg5', 'Nxe4', 'dxe4', 'Bxf2+', 'Kxf2', 'Qxd1'],
+        drillStartPly: 8,
+        summary: 'Even if White declines the queen on d8 with 7.dxe4, 7...Bxf2+! deflects the White king and wins the queen on d1.',
+      },
+      {
+        id: 'stf-refute-nc3',
+        name: 'Refutation: 5.Nc3! (Solid Guard)',
+        kind: 'refute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nf6', 'Nxe5', 'Nc6', 'Nxc6', 'dxc6', 'Nc3', 'Bc5', 'Qe2', 'O-O', 'd3'],
+        drillStartPly: 8,
+        summary: '5.Nc3! defends e4, neutralizes ...Bc5 tactics with Qe2/Be3, and keeps White a clean, healthy pawn ahead.',
+      },
+      {
+        id: 'stf-refute-be2',
+        name: 'Refutation: 5.d3 Bc5 6.Be2!',
+        kind: 'refute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nf6', 'Nxe5', 'Nc6', 'Nxc6', 'dxc6', 'd3', 'Bc5', 'Be2', 'Be6', 'O-O', 'Qd7', 'c3'],
+        drillStartPly: 10,
+        summary: 'Developing 6.Be2! instead of pinning with Bg5? shuts down both ...Nxe4 tricks and dark-square kingside raids.',
+      },
+    ],
     summary:
       'After 5.d3 Bc5, if White pins with 6.Bg5?, Black unleashes 6...Nxe4!! sacrificing the queen for instant checkmate on the light squares.',
     keyIdea:
@@ -564,6 +763,32 @@ export const OPENING_TRAPS: OpeningTrap[] = [
     executeMovesSan: ['Nxd5', 'Nxd5', 'Bxd8', 'Bb4+', 'Qd2', 'Bxd2+', 'Kxd2', 'Kxd8'],
     refuteBranchAt: 10,
     refuteMovesSan: ['e3', 'c6', 'Bd3'],
+    lines: [
+      {
+        id: 'ele-main',
+        name: 'Main Elephant Trap (6.Nxd5? Nxd5 7.Bxd8 Bb4+!)',
+        kind: 'execute',
+        movesSan: ['d4', 'd5', 'c4', 'e6', 'Nc3', 'Nf6', 'Bg5', 'Nbd7', 'cxd5', 'exd5', 'Nxd5', 'Nxd5', 'Bxd8', 'Bb4+', 'Qd2', 'Bxd2+', 'Kxd2', 'Kxd8'],
+        drillStartPly: 10,
+        summary: 'The d5 pawn is poisoned! After 6.Nxd5? Nxd5 7.Bxd8 Bb4+!, Black wins back the queen and keeps an extra minor piece.',
+      },
+      {
+        id: 'ele-refute-e3',
+        name: 'Refutation: 6.e3! (Classical Development)',
+        kind: 'refute',
+        movesSan: ['d4', 'd5', 'c4', 'e6', 'Nc3', 'Nf6', 'Bg5', 'Nbd7', 'cxd5', 'exd5', 'e3', 'c6', 'Bd3', 'Be7', 'Qc2'],
+        drillStartPly: 10,
+        summary: 'White ignores the bait, completes kingside development with 6.e3! and 7.Bd3, and retains classic Carlsbad minority-attack pressure.',
+      },
+      {
+        id: 'ele-refute-qc2',
+        name: 'Refutation: 6.Qc2! (Guard e4 & c-File)',
+        kind: 'refute',
+        movesSan: ['d4', 'd5', 'c4', 'e6', 'Nc3', 'Nf6', 'Bg5', 'Nbd7', 'cxd5', 'exd5', 'Qc2', 'c6', 'e3', 'Be7', 'Bd3'],
+        drillStartPly: 10,
+        summary: '6.Qc2 prevents ...Bb4 check ideas while setting up e3, Bd3, and O-O-O or a standard Carlsbad attack.',
+      },
+    ],
     summary:
       'Black leaves d5 apparently undefended because Nxd5 runs into Nxd5 Bxd8 Bb4+!, winning a full minor piece at the end of the forcing line.',
     keyIdea:
@@ -579,6 +804,40 @@ export const OPENING_TRAPS: OpeningTrap[] = [
     executeMovesSan: ['Qxd4', 'c5', 'Qd5', 'Be6', 'Qc6+', 'Bd7', 'Qd5', 'c4'],
     refuteBranchAt: 14,
     refuteMovesSan: ['Bd5', 'Rb8', 'Qxd4'],
+    lines: [
+      {
+        id: 'na-main',
+        name: 'Main Bishop Trap (8.Qxd4? c5 9.Qd5 Be6 ... c4)',
+        kind: 'execute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'd6', 'd4', 'b5', 'Bb3', 'Nxd4', 'Nxd4', 'exd4', 'Qxd4', 'c5', 'Qd5', 'Be6', 'Qc6+', 'Bd7', 'Qd5', 'c4'],
+        drillStartPly: 14,
+        summary: 'Taking with 8.Qxd4? lets Black gain tempo with 8...c5, force 9.Qd5 Be6, and seal the b3 bishop in with 11...c4.',
+      },
+      {
+        id: 'na-qe3',
+        name: 'Queen Drops Back Early (8.Qxd4? c5 9.Qe3 c4)',
+        kind: 'execute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'd6', 'd4', 'b5', 'Bb3', 'Nxd4', 'Nxd4', 'exd4', 'Qxd4', 'c5', 'Qe3', 'c4', 'Bxc4', 'bxc4'],
+        drillStartPly: 14,
+        summary: 'Even retreating 9.Qe3 immediately cannot save the bishop: 9...c4 leaves the Spanish bishop entombed on b3.',
+      },
+      {
+        id: 'na-refute-bd5',
+        name: 'Refutation: 8.Bd5! (Rescue the Bishop)',
+        kind: 'refute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'd6', 'd4', 'b5', 'Bb3', 'Nxd4', 'Nxd4', 'exd4', 'Bd5', 'Rb8', 'Qxd4', 'Nf6', 'Bc6+'],
+        drillStartPly: 14,
+        summary: 'Play 8.Bd5! attacking a8 BEFORE recapturing on d4—now ...c5 can no longer trap the bishop!',
+      },
+      {
+        id: 'na-refute-c3',
+        name: 'Refutation: 8.c3! (Undermine d4 First)',
+        kind: 'refute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'd6', 'd4', 'b5', 'Bb3', 'Nxd4', 'Nxd4', 'exd4', 'c3', 'dxc3', 'Nxc3', 'Be6', 'O-O'],
+        drillStartPly: 14,
+        summary: '8.c3! clears an escape square on c2 and invites rapid knight development before Black can clamp down on the queenside.',
+      },
+    ],
     summary:
       'In the Steinitz Deferred Ruy Lopez, grabbing on d4 with Qxd4 runs into c5 and c4, trapping White’s prized Spanish bishop on b3!',
     keyIdea:
@@ -591,9 +850,43 @@ export const OPENING_TRAPS: OpeningTrap[] = [
     trapSide: 'b',
     difficulty: 'sharp',
     setupMovesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'Nf6', 'O-O', 'Ng4', 'h3', 'h5'],
-    executeMovesSan: ['hxg4', 'hxg4', 'Ne1', 'Qh4', 'f4', 'g3'],
+    executeMovesSan: ['hxg4', 'hxg4', 'Ne1', 'Qh4', 'f4', 'g3', 'Nf3', 'Qh1#'],
     refuteBranchAt: 10,
     refuteMovesSan: ['d3', 'd6', 'Nc3'],
+    lines: [
+      {
+        id: 'fp-main',
+        name: 'Open h-File Mate (6.hxg4? hxg4 7.Ne1 Qh4 8.f4 g3)',
+        kind: 'execute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'Nf6', 'O-O', 'Ng4', 'h3', 'h5', 'hxg4', 'hxg4', 'Ne1', 'Qh4', 'f4', 'g3', 'Nf3', 'Qh1#'],
+        drillStartPly: 10,
+        summary: 'Taking on g4 opens the h-file floodgates: 7...Qh4 threatens ...Qh1/Qh2 mate and 8.f4 g3 seals the escape.',
+      },
+      {
+        id: 'fp-nh2',
+        name: 'Knight Steps to h2 (7.Nh2? Qh4 8.Re1 Qxh2+)',
+        kind: 'execute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'Nf6', 'O-O', 'Ng4', 'h3', 'h5', 'hxg4', 'hxg4', 'Nh2', 'Qh4', 'Re1', 'Qxh2+', 'Kf1', 'Qh1+', 'Ke2', 'Nd4+'],
+        drillStartPly: 10,
+        summary: 'Trying 7.Nh2? allows 7...Qh4! forcing 8.Re1 Qxh2+, dragging the White king into the middle with 10...Nd4+.',
+      },
+      {
+        id: 'fp-refute-d3',
+        name: 'Refutation: 6.d3! (Ignore the Bait)',
+        kind: 'refute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'Nf6', 'O-O', 'Ng4', 'h3', 'h5', 'd3', 'd6', 'Nc3', 'Bd7', 'Nd5'],
+        drillStartPly: 10,
+        summary: 'Never capture on g4! Play 6.d3! + 7.Nc3; Black’s ...h5 weakening leaves dark squares ripe for exploitation.',
+      },
+      {
+        id: 'fp-refute-c3',
+        name: 'Refutation: 6.c3! & 7.d4 (Strike Center)',
+        kind: 'refute',
+        movesSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'Nf6', 'O-O', 'Ng4', 'h3', 'h5', 'c3', 'd6', 'd4', 'exd4', 'cxd4'],
+        drillStartPly: 10,
+        summary: 'Following classical rule: answer a flank attack with a central break—6.c3! + 7.d4 punishes Black’s uncastled king.',
+      },
+    ],
     summary:
       'Black dangles the g4 knight with h5; if White takes the bait with hxg4 hxg4, the h-file opens straight into Qh4 with unstoppable mate threats.',
     keyIdea:

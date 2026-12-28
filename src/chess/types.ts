@@ -315,6 +315,7 @@ export interface EngineSettings {
   showArrows: boolean;
   showBadges: boolean;
   autoAnalyze: boolean;
+  coachEnabled: boolean;
   soundEnabled: boolean;
   boardTheme: BoardThemeId;
   darkMode: boolean;
@@ -337,6 +338,7 @@ export const DEFAULT_SETTINGS: EngineSettings = {
   showArrows: true,
   showBadges: true,
   autoAnalyze: true,
+  coachEnabled: false,
   soundEnabled: true,
   boardTheme: 'match',
   darkMode: true,
@@ -362,9 +364,10 @@ export interface SavedGame {
   resultReason?: string;
   date: string;
   pgn: string;
+  fen?: string;
   startFen?: string;
   moveCount: number;
-  source: 'local' | 'lichess' | 'chess.com' | 'pgn';
+  source: 'local' | 'lichess' | 'chess.com' | 'pgn' | 'study';
   playerColor?: Color;
   engineElo?: number;
   playerRatingAfter?: number;
@@ -377,6 +380,11 @@ export interface SavedGame {
   analyzedMoves?: AnalyzedMove[];
   clocksMs?: {w: number; b: number};
   clockConfig?: {baseSeconds: number; incrementSeconds: number};
+  isLive?: boolean;
+  liveGameId?: string;
+  liveRoundId?: string;
+  lastMoveAt?: number;
+  moveClocksMs?: Array<number | null>;
 }
 
 export interface PartialGameState {
@@ -428,6 +436,9 @@ export interface LiveBroadcastTournament {
   url?: string;
   tier?: number;
   defaultRoundId?: string;
+  dates?: number[];
+  latestDateMs?: number;
+  isUpcoming?: boolean;
   rounds: BroadcastRoundSummary[];
 }
 
@@ -446,6 +457,8 @@ export interface LiveArenaTournament {
 
 export interface LiveBoardGame {
   id: string;
+  roundId?: string;
+  roundLabel?: string;
   white: string;
   black: string;
   whiteRating?: number;
@@ -458,11 +471,35 @@ export interface LiveBoardGame {
   openingName?: string;
   pgn: string;
   lastFen?: string;
+  lastMove?: {from: string; to: string};
   moveCount: number;
   isLive: boolean;
+  turn?: Color;
+  lastMoveAt?: number;
   sourceUrl?: string;
   clocksMs?: {w: number; b: number};
   clockConfig?: {baseSeconds: number; incrementSeconds: number};
+  moveClocksMs?: Array<number | null>;
+}
+
+export interface BroadcastStandingRow {
+  rank: number;
+  name: string;
+  title?: string;
+  rating?: number;
+  ratingDiff?: number;
+  fed?: string;
+  team?: string;
+  score: number;
+  played: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  hasWdl?: boolean;
+  performance?: number;
+  tiebreak?: number;
+  tiebreakCode?: string;
+  fideId?: string;
 }
 
 export interface EngineStatus {

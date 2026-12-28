@@ -183,6 +183,42 @@ function builtinSearchMultiPv(fen: string, multiPv: number): EngineLine[] {
 
 // Fetch Lichess Cloud Eval (real Stockfish 16/17 deep cache when online)
 const cloudCache = new Map<string, EngineLine[]>();
+// Cache recent single-shot local Stockfish evaluations so stepping back/forth & Coach checks are instant
+const evalOnceCache = new Map<string, EngineLine[]>();
+
+function isValidCacheableLines(lines: EngineLine[]): boolean {
+  return lines.length > 0 && lines[0].source !== 'Built-in Fallback' && lines[0].depth >= 4;
+}
+
+function getCachedEvalOnce(fen: string, minDepth: number, multiPv: number, skipCloud = false): EngineLine[] | null {
+  for (let mpv = multiPv; mpv <= 5; mpv++) {
+    const key = `${fen}|${mpv}`;
+    const hit = evalOnceCache.get(key);
+    if (
+      hit &&
+      hit.length >= multiPv &&
+      hit[0] &&
+      hit[0].depth >= minDepth &&
+      hit[0].source !== 'Built-in Fallback' &&
+      (!skipCloud || !hit[0].source?.includes('Cloud'))
+    ) {
+      return hit.slice(0, multiPv);
+    }
+  }
+  return null;
+}
+
+function setCachedEvalOnce(fen: string, multiPv: number, lines: EngineLine[]) {
+  if (!isValidCacheableLines(lines)) return;
+  const key = `${fen}|${multiPv}`;
+  const existing = evalOnceCache.get(key);
+  if (existing && existing[0] && existing[0].depth > lines[0].depth) return;
+  if (evalOnceCache.size > 200) {
+    const first = evalOnceCache.keys().next().value;
+    if (first) evalOnceCache.delete(first);
+  }
+  evalOnceCache.set(key, lines);
+}
 
 async function fetchLichessCloudEval(fen: string, multiPv: number, signal?: AbortSignal): Promise<EngineLine[] | null> {
   const key = `${fen}|${multiPv}`;
@@ -280,6 +316,8 @@ export class ChessEngineManager {
   private currentAbort: AbortController | null = null;
   private onLineCallback: ((line: string) => void) | null = null;
   private bestMoveResolver: ((uci: string | null) => void) | null = null;
+  private evalCancelResolver: (() => void) | null = null;
+  private evalActive = false;
   private statusListener: ((status: EngineStatus) => void) | null = null;
   private lastLines: EngineLine[] = [];
   private cloudAllowed = true;
@@ -434,6 +472,11 @@ export class ChessEngineManager {
         w.onmessage = (e) => {
           const text = typeof e.data === 'string' ? e.data : String(e.data ?? '');
           if (text.includes('uciok')) {
+            // Stockfish 2019 Multi-Variant defaults to Contempt=24 / Analysis Contempt=Both,
+            // which adds a massive alternating +/-100cp bias on every ply. Zero it out globally.
+            w.postMessage('setoption name Contempt value 0');
+            w.postMessage('setoption name Analysis Contempt value Off');
+            w.postMessage('setoption name UCI_AnalyseMode value true');
             w.postMessage('isready');
           } else if (text.includes('readyok') && !this.workerReady) {
             this.workerReady = true;
@@ -459,6 +502,31 @@ export class ChessEngineManager {
     });
   }
 
+  /**
+   * Cancel only continuous live analysis (never interrupts a running Coach/Review evaluateOnce).
+   */
+  stopAnalysis() {
+    this.searchToken++;
+    if (this.currentAbort) {
+      this.currentAbort.abort();
+      this.currentAbort = null;
+    }
+    if (!this.evalActive) {
+      this.onLineCallback = null;
+      if (this.worker && this.workerReady) {
+        try {
+          this.worker.postMessage('stop');
+        } catch {
+          // ignore
+        }
+      }
+      if (this.bestMoveResolver) {
+        this.bestMoveResolver(null);
+        this.bestMoveResolver = null;
+      }
+    }
+  }
+
   stop() {
     this.searchToken++;
     if (this.currentAbort) {
@@ -466,6 +534,11 @@ export class ChessEngineManager {
       this.currentAbort = null;
     }
     this.onLineCallback = null;
+    if (this.evalCancelResolver) {
+      const cancelEval = this.evalCancelResolver;
+      this.evalCancelResolver = null;
+      cancelEval();
+    }
     if (this.worker && this.workerReady) {
       try {
         this.worker.postMessage('stop');
@@ -487,7 +560,8 @@ export class ChessEngineManager {
     settings: EngineSettings,
     onUpdate: (lines: EngineLine[], status: EngineStatus) => void
   ): Promise<void> {
-    this.stop();
+    if (this.evalActive) return;
+    this.stopAnalysis();
     const token = ++this.searchToken;
     const chess = new Chess(fen);
     if (chess.isGameOver()) {
@@ -512,6 +586,7 @@ export class ChessEngineManager {
     if (this.cloudAllowed && settings.backend === 'auto' && typeof navigator !== 'undefined' && navigator.onLine) {
       fetchLichessCloudEval(fen, multiPv, abort.signal).then((cloudLines) => {
         if (token !== this.searchToken || !cloudLines || cloudLines.length === 0) return;
+        setCachedEvalOnce(fen, multiPv, cloudLines);
         const maxLocalDepth = this.lastLines[0]?.depth ?? 0;
         if (cloudLines[0].depth >= maxLocalDepth || linesMap.size === 0) {
           cloudResolved = true;
@@ -531,7 +606,7 @@ export class ChessEngineManager {
 
     // 2. Boot local Stockfish WASM worker
     const hasWorker = await this.ensureReady(settings);
-    if (token !== this.searchToken) return;
+    if (token !== this.searchToken || this.evalActive) return;
 
     if (!hasWorker || settings.backend === 'builtin' || !this.worker) {
       const lines = builtinSearchMultiPv(fen, multiPv);
@@ -544,17 +619,47 @@ export class ChessEngineManager {
       return;
     }
 
-    // 3. Configure and run local Stockfish MultiPV search
+    // 3. Configure and run local Stockfish MultiPV search (synchronized via isready so stale bestmove never interrupts)
     const w = this.worker;
     this.lastLines = [];
     let lastEmit = 0;
+    let startedGo = false;
+    let readyTimer: ReturnType<typeof setTimeout> | null = null;
+    const analysisMovetimeMs = 4500;
+
+    const startSearch = () => {
+      if (startedGo || token !== this.searchToken || this.evalActive) return;
+      startedGo = true;
+      if (readyTimer) {
+        clearTimeout(readyTimer);
+        readyTimer = null;
+      }
+      try {
+        w.postMessage('setoption name Contempt value 0');
+        w.postMessage('setoption name Analysis Contempt value Off');
+        w.postMessage('setoption name UCI_AnalyseMode value true');
+        w.postMessage(`setoption name MultiPV value ${multiPv}`);
+        w.postMessage(`setoption name Skill Level value 20`);
+        w.postMessage(`setoption name UCI_LimitStrength value false`);
+        w.postMessage(`position fen ${fen}`);
+        w.postMessage(`go depth ${settings.analysisDepth} movetime ${analysisMovetimeMs}`);
+      } catch {
+        const lines = builtinSearchMultiPv(fen, multiPv);
+        onUpdate(lines, {state: 'ready', name: 'Built-in JS Engine', depth: 2});
+      }
+    };
 
     this.onLineCallback = (rawLine: string) => {
       if (token !== this.searchToken) return;
+      if (!startedGo) {
+        if (rawLine.trim() === 'readyok') startSearch();
+        return;
+      }
       if (rawLine.startsWith('bestmove')) {
         const sorted = Array.from(linesMap.values()).sort((a, b) => a.multipv - b.multipv);
         if (sorted.length > 0 && !cloudResolved) {
           this.lastLines = sorted;
+          setCachedEvalOnce(fen, multiPv, sorted);
           const st: EngineStatus = {
             state: 'ready',
             name: this.workerName,
@@ -603,11 +708,8 @@ export class ChessEngineManager {
     };
 
     try {
-      w.postMessage(`setoption name MultiPV value ${multiPv}`);
-      w.postMessage(`setoption name Skill Level value 20`);
-      w.postMessage(`setoption name UCI_LimitStrength value false`);
-      w.postMessage(`position fen ${fen}`);
-      w.postMessage(`go depth ${settings.analysisDepth}`);
+      w.postMessage('isready');
+      readyTimer = setTimeout(startSearch, 180);
     } catch {
       const lines = builtinSearchMultiPv(fen, multiPv);
       onUpdate(lines, {state: 'ready', name: 'Built-in JS Engine', depth: 2});
@@ -617,15 +719,29 @@ export class ChessEngineManager {
   /**
    * Single-shot MultiPV evaluation (used during Full Game Review and Coach checking).
    * Automatically serialized via evalQueue so simultaneous evaluations never collide.
+   * Returns [] if cancelled by stop() so callers never mistake an abort for a blunder.
    */
-  async evaluateOnce(fen: string, depth: number, multiPv: number, settings: EngineSettings): Promise<EngineLine[]> {
-    const run = () => this.executeEvaluateOnce(fen, depth, multiPv, settings);
+  async evaluateOnce(
+    fen: string,
+    depth: number,
+    multiPv: number,
+    settings: EngineSettings,
+    options?: {skipCloud?: boolean}
+  ): Promise<EngineLine[]> {
+    const run = () => this.executeEvaluateOnce(fen, depth, multiPv, settings, options);
     const promise = this.evalQueue.then(run, run);
     this.evalQueue = promise.catch(() => {});
     return promise;
   }
 
-  private async executeEvaluateOnce(fen: string, depth: number, multiPv: number, settings: EngineSettings): Promise<EngineLine[]> {
+  private async executeEvaluateOnce(
+    fen: string,
+    depth: number,
+    multiPv: number,
+    settings: EngineSettings,
+    options?: {skipCloud?: boolean}
+  ): Promise<EngineLine[]> {
+    const skipCloud = Boolean(options?.skipCloud);
     const chess = new Chess(fen);
     if (chess.isGameOver()) {
       return [
@@ -637,35 +753,126 @@ export class ChessEngineManager {
             : {cp: 0, mate: null},
           pvUci: [],
           pvSan: [],
+          source: 'Game Over',
         },
       ];
     }
 
-    // Try Lichess Cloud Eval first in auto mode for super fast & super accurate review
-    if (this.cloudAllowed && settings.backend === 'auto' && typeof navigator !== 'undefined' && navigator.onLine) {
-      const cloud = await fetchLichessCloudEval(fen, Math.max(2, multiPv));
-      if (cloud && cloud.length > 0) return cloud;
+    // Fast in-memory cache hit for repeated checks (0ms)
+    const minCacheDepth = Math.min(depth, 8);
+    const cachedLocal = getCachedEvalOnce(fen, minCacheDepth, multiPv, skipCloud);
+    if (cachedLocal) return cachedLocal;
+
+    // Try Lichess Cloud Eval first in auto mode (unless caller requested local-only for apples-to-apples comparison)
+    if (!skipCloud && this.cloudAllowed && settings.backend === 'auto' && typeof navigator !== 'undefined' && navigator.onLine) {
+      const cloudCtrl = new AbortController();
+      const cloudTimer = setTimeout(() => cloudCtrl.abort(), 1100);
+      try {
+        const cloud = await fetchLichessCloudEval(fen, Math.max(2, multiPv), cloudCtrl.signal);
+        if (cloud && cloud.length > 0) {
+          setCachedEvalOnce(fen, cloud.length, cloud);
+          return cloud.slice(0, multiPv);
+        }
+      } finally {
+        clearTimeout(cloudTimer);
+      }
     }
 
+    return this.runLocalSearch(fen, depth, multiPv, settings);
+  }
+
+  /**
+   * Accurate apples-to-apples evaluation of a single move (fenBefore -> playedUci -> fenAfter).
+   * - If BOTH fenBefore & fenAfter hit Lichess Cloud Eval (Stockfish 17 NNUE), uses Cloud for both.
+   * - Otherwise evaluates BOTH best move AND played move on the EXACT SAME fenBefore at the same
+   *   even depth using `go depth D searchmoves <playedUci>`, with Contempt=0 & UCI_AnalyseMode=true.
+   *   This eliminates the classic Stockfish alternating tempo/contempt bias and Cloud-vs-Local mismatch.
+   */
+  async evaluateMove(
+    fenBefore: string,
+    fenAfter: string,
+    playedUci: string,
+    depth: number,
+    settings: EngineSettings
+  ): Promise<{beforeLines: EngineLine[]; afterLines: EngineLine[]} | null> {
+    const run = () => this.executeEvaluateMove(fenBefore, fenAfter, playedUci, depth, settings);
+    const promise = this.evalQueue.then(run, run);
+    this.evalQueue = promise.catch(() => {});
+    return promise;
+  }
+
+  private async runLocalSearch(
+    fen: string,
+    depth: number,
+    multiPv: number,
+    settings: EngineSettings,
+    searchMove?: string
+  ): Promise<EngineLine[]> {
     const hasWorker = await this.ensureReady(settings);
     if (!hasWorker || settings.backend === 'builtin' || !this.worker) {
       return builtinSearchMultiPv(fen, multiPv);
     }
 
+    const chess = new Chess(fen);
     const turn = chess.turn();
     const linesMap = new Map<number, EngineLine>();
     const w = this.worker;
+    const budgetMs = searchMove ? 1800 : depth <= 8 ? 2200 : depth <= 10 ? 3200 : 4800;
+    this.evalActive = true;
 
     return new Promise((resolve) => {
       let finished = false;
-      const finish = () => {
+      let startedGo = false;
+      let readyTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const finish = (cancelled = false) => {
         if (finished) return;
         finished = true;
+        this.evalActive = false;
         clearTimeout(timer);
-        this.onLineCallback = null;
+        if (readyTimer) clearTimeout(readyTimer);
+        if (this.evalCancelResolver === cancelEval) {
+          this.evalCancelResolver = null;
+        }
+        if (this.onLineCallback === handleLine) {
+          this.onLineCallback = null;
+        }
         this.bestMoveResolver = null;
+        if (cancelled) {
+          resolve([]);
+          return;
+        }
         const sorted = Array.from(linesMap.values()).sort((a, b) => a.multipv - b.multipv);
-        resolve(sorted.length > 0 ? sorted : builtinSearchMultiPv(fen, multiPv));
+        if (!searchMove && sorted.length > 0 && sorted[0].depth >= Math.min(depth, 4)) {
+          setCachedEvalOnce(fen, multiPv, sorted);
+        }
+        resolve(sorted);
+      };
+
+      const cancelEval = () => finish(true);
+      this.evalCancelResolver = cancelEval;
+
+      const startSearch = () => {
+        if (finished || startedGo) return;
+        startedGo = true;
+        if (readyTimer) {
+          clearTimeout(readyTimer);
+          readyTimer = null;
+        }
+        try {
+          w.postMessage('setoption name Contempt value 0');
+          w.postMessage('setoption name Analysis Contempt value Off');
+          w.postMessage('setoption name UCI_AnalyseMode value true');
+          w.postMessage(`setoption name MultiPV value ${searchMove ? 1 : multiPv}`);
+          w.postMessage('setoption name Skill Level value 20');
+          w.postMessage('setoption name UCI_LimitStrength value false');
+          w.postMessage(`position fen ${fen}`);
+          w.postMessage(
+            searchMove ? `go depth ${depth} searchmoves ${searchMove}` : `go depth ${depth}`
+          );
+        } catch {
+          finish(false);
+        }
       };
 
       const timer = setTimeout(() => {
@@ -674,16 +881,21 @@ export class ChessEngineManager {
         } catch {
           // ignore
         }
-        finish();
-      }, 6500);
+        finish(false);
+      }, budgetMs);
 
-      this.onLineCallback = (rawLine: string) => {
+      const handleLine = (rawLine: string) => {
+        if (!startedGo) {
+          if (rawLine.trim() === 'readyok') startSearch();
+          return;
+        }
         if (rawLine.startsWith('bestmove')) {
-          finish();
+          finish(false);
           return;
         }
         const parsed = parseUciInfoLine(rawLine, turn);
-        if (!parsed || parsed.multipv > multiPv) return;
+        const cap = searchMove ? 1 : multiPv;
+        if (!parsed || parsed.multipv > cap) return;
         linesMap.set(parsed.multipv, {
           multipv: parsed.multipv,
           depth: parsed.depth,
@@ -695,17 +907,113 @@ export class ChessEngineManager {
         });
       };
 
+      this.onLineCallback = handleLine;
+
       try {
         w.postMessage('stop');
-        w.postMessage(`setoption name MultiPV value ${multiPv}`);
-        w.postMessage(`setoption name Skill Level value 20`);
-        w.postMessage(`setoption name UCI_LimitStrength value false`);
-        w.postMessage(`position fen ${fen}`);
-        w.postMessage(`go depth ${depth}`);
+        w.postMessage('isready');
+        readyTimer = setTimeout(startSearch, 450);
       } catch {
-        finish();
+        finish(false);
       }
     });
+  }
+
+  private async executeEvaluateMove(
+    fenBefore: string,
+    fenAfter: string,
+    playedUci: string,
+    depth: number,
+    settings: EngineSettings
+  ): Promise<{beforeLines: EngineLine[]; afterLines: EngineLine[]} | null> {
+    const playedBase = playedUci.slice(0, 4);
+    const playedPromo = playedUci.length > 4 ? playedUci[4] : '';
+    const matchesPlayed = (candidate?: string) => {
+      if (!candidate) return false;
+      if (candidate.slice(0, 4) !== playedBase) return false;
+      const candPromo = candidate.length > 4 ? candidate[4] : '';
+      return !playedPromo || !candPromo || playedPromo === candPromo;
+    };
+
+    // Check game-over after move immediately
+    let afterGameOverLines: EngineLine[] | null = null;
+    try {
+      const afterChess = new Chess(fenAfter);
+      if (afterChess.isGameOver()) {
+        afterGameOverLines = [
+          {
+            multipv: 1,
+            depth: 0,
+            score: afterChess.isCheckmate()
+              ? {cp: afterChess.turn() === 'w' ? -10000 : 10000, mate: 0}
+              : {cp: 0, mate: null},
+            pvUci: [],
+            pvSan: [],
+            source: 'Game Over',
+          },
+        ];
+      }
+    } catch {
+      // ignore
+    }
+
+    // 1. Prefer pure Stockfish 17 NNUE Lichess Cloud Eval when BOTH positions are available
+    if (this.cloudAllowed && settings.backend === 'auto' && typeof navigator !== 'undefined' && navigator.onLine) {
+      const fetchCloudTimed = async (fen: string, mpv: number): Promise<EngineLine[] | null> => {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 1100);
+        try {
+          const lines = await fetchLichessCloudEval(fen, mpv, ctrl.signal);
+          if (lines && lines.length > 0) {
+            setCachedEvalOnce(fen, lines.length, lines);
+            return lines;
+          }
+          return null;
+        } finally {
+          clearTimeout(t);
+        }
+      };
+
+      const cloudBefore = await fetchCloudTimed(fenBefore, 3);
+      if (cloudBefore && cloudBefore.length > 0) {
+        if (afterGameOverLines) {
+          return {beforeLines: cloudBefore, afterLines: afterGameOverLines};
+        }
+        const matchedPv = cloudBefore.find((l) => matchesPlayed(l.pvUci[0]));
+        if (matchedPv) {
+          return {beforeLines: cloudBefore, afterLines: [matchedPv]};
+        }
+        const cloudAfter = await fetchCloudTimed(fenAfter, 1);
+        if (cloudAfter && cloudAfter.length > 0) {
+          return {beforeLines: cloudBefore, afterLines: cloudAfter};
+        }
+      }
+    }
+
+    // 2. Same-position local Stockfish evaluation (same turn, same even depth, Contempt=0, searchmoves)
+    const evenDepth = Math.max(8, depth % 2 === 1 ? depth + 1 : depth);
+    const cachedLocalBefore = getCachedEvalOnce(fenBefore, Math.min(evenDepth, 8), 2, true);
+    const beforeLines =
+      cachedLocalBefore ?? (await this.runLocalSearch(fenBefore, evenDepth, 2, settings));
+    if (beforeLines.length === 0) return null;
+
+    if (afterGameOverLines) {
+      return {beforeLines, afterLines: afterGameOverLines};
+    }
+
+    const matchedLocal = beforeLines.find((l) => matchesPlayed(l.pvUci[0]));
+    if (matchedLocal) {
+      return {beforeLines, afterLines: [matchedLocal]};
+    }
+
+    if (settings.backend === 'builtin' || beforeLines[0].source === 'Built-in Fallback') {
+      const fbAfter = await this.runLocalSearch(fenAfter, 2, 1, settings);
+      return fbAfter.length > 0 ? {beforeLines, afterLines: fbAfter} : null;
+    }
+
+    const playedLines = await this.runLocalSearch(fenBefore, evenDepth, 1, settings, playedUci);
+    if (playedLines.length === 0) return null;
+    return {beforeLines, afterLines: playedLines};
   }
 
   /**
@@ -714,7 +1022,8 @@ export class ChessEngineManager {
   async getBestMove(
     fen: string,
     settings: EngineSettings,
-    clock?: EngineClockContext
+    clock?: EngineClockContext,
+    options?: {maxThinkMs?: number}
   ): Promise<string | null> {
     this.stop();
     const token = this.searchToken;
@@ -725,7 +1034,9 @@ export class ChessEngineManager {
     const skill = settings.limitByElo
       ? Math.max(0, Math.min(20, Math.round(((settings.engineElo - 700) / 2100) * 20)))
       : settings.engineSkill;
-    const targetThinkMs = computeHumanEngineThinkMs(chess, skill, clock);
+    const rawTargetMs = computeHumanEngineThinkMs(chess, skill, clock);
+    const targetThinkMs =
+      typeof options?.maxThinkMs === 'number' ? Math.min(rawTargetMs, options.maxThinkMs) : rawTargetMs;
 
     const paceAndResolve = async (uci: string | null): Promise<string | null> => {
       if (token !== this.searchToken || !uci) return null;
@@ -755,21 +1066,30 @@ export class ChessEngineManager {
 
     const w = this.worker;
     const searchDepth =
-      skill <= 3 ? 3 : skill <= 7 ? 5 : skill <= 12 ? 8 : skill <= 16 ? 12 : Math.min(16, settings.analysisDepth);
+      options?.maxThinkMs && options.maxThinkMs <= 500
+        ? Math.min(10, Math.max(4, skill <= 7 ? 5 : 9))
+        : skill <= 3
+        ? 3
+        : skill <= 7
+        ? 5
+        : skill <= 12
+        ? 8
+        : skill <= 16
+        ? 12
+        : Math.min(16, settings.analysisDepth);
 
     const rawUci = await new Promise<string | null>((resolve) => {
-      const timer = setTimeout(() => {
-        if (this.bestMoveResolver) {
-          try {
-            w.postMessage('stop');
-          } catch {
-            // ignore
-          }
-        }
-      }, targetThinkMs + 2500);
+      let finished = false;
+      let startedGo = false;
+      let readyTimer: ReturnType<typeof setTimeout> | null = null;
 
-      this.bestMoveResolver = (uci) => {
+      const finish = (uci: string | null) => {
+        if (finished) return;
+        finished = true;
         clearTimeout(timer);
+        if (readyTimer) clearTimeout(readyTimer);
+        if (this.onLineCallback === waitForReady) this.onLineCallback = null;
+        if (this.bestMoveResolver === onBestMove) this.bestMoveResolver = null;
         if (uci) {
           resolve(uci);
         } else {
@@ -778,16 +1098,59 @@ export class ChessEngineManager {
         }
       };
 
+      const onBestMove = (uci: string | null) => {
+        if (!startedGo) return;
+        finish(uci);
+      };
+
+      const timer = setTimeout(() => {
+        try {
+          w.postMessage('stop');
+        } catch {
+          // ignore
+        }
+        finish(null);
+      }, targetThinkMs + 900);
+
+      const startSearch = () => {
+        if (finished || startedGo || token !== this.searchToken) {
+          finish(null);
+          return;
+        }
+        startedGo = true;
+        if (readyTimer) {
+          clearTimeout(readyTimer);
+          readyTimer = null;
+        }
+        if (this.onLineCallback === waitForReady) this.onLineCallback = null;
+        this.bestMoveResolver = onBestMove;
+        try {
+          w.postMessage('setoption name MultiPV value 1');
+          w.postMessage('setoption name UCI_AnalyseMode value false');
+          w.postMessage(`setoption name Skill Level value ${skill}`);
+          w.postMessage(`position fen ${fen}`);
+          w.postMessage(`go movetime ${targetThinkMs} depth ${searchDepth}`);
+        } catch {
+          finish(null);
+        }
+      };
+
+      const waitForReady = (rawLine: string) => {
+        if (token !== this.searchToken) {
+          finish(null);
+          return;
+        }
+        if (!startedGo && rawLine.trim() === 'readyok') {
+          startSearch();
+        }
+      };
+
+      this.onLineCallback = waitForReady;
       try {
-        w.postMessage('setoption name MultiPV value 1');
-        w.postMessage(`setoption name Skill Level value ${skill}`);
-        w.postMessage(`position fen ${fen}`);
-        w.postMessage(`go movetime ${targetThinkMs} depth ${searchDepth}`);
+        w.postMessage('isready');
+        readyTimer = setTimeout(startSearch, 180);
       } catch {
-        clearTimeout(timer);
-        this.bestMoveResolver = null;
-        const fallback = builtinSearchMultiPv(fen, 1);
-        resolve(fallback[0]?.pvUci[0] ?? null);
+        finish(null);
       }
     });
 

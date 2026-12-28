@@ -23,12 +23,13 @@ import {
   RepertoireMasteryEntry,
 } from '../chess/drillsStorage';
 import {AnalyzedMove, SavedGame} from '../chess/types';
+import {RepertoireDrillBoardStatus} from './BoardCoachBar';
 
-export type V3PracticeSubTab = 'openings' | 'endgames';
+export type PracticeSubTab = 'openings' | 'endgames';
 
-interface V3PracticePanelProps {
-  subTab: V3PracticeSubTab;
-  onSubTabChange?: (tab: V3PracticeSubTab) => void;
+interface PracticePanelProps {
+  subTab: PracticeSubTab;
+  onSubTabChange?: (tab: PracticeSubTab) => void;
   embeddedInPlay?: boolean;
   defaultOpponentElo: number;
   isStartPosition: boolean;
@@ -46,6 +47,7 @@ interface V3PracticePanelProps {
   onOpenBoardEditor?: () => void;
   savedGames?: SavedGame[];
   onStartEndgameConversionDrill?: (eg: EndgameItem) => void;
+  onDrillStatusChange?: (status: RepertoireDrillBoardStatus | null) => void;
 }
 
 const OPENING_TOKENS_BY_ID = new Map<string, string[]>(
@@ -68,10 +70,10 @@ function formatSanStep(san: string, plyZeroBased: number): string {
 }
 
 /**
- * Shatranj v3 Practice workspace: both Openings and Endgames present a clean
+ * Shatranj Practice workspace: both Openings and Endgames present a clean
  * filterable list of titles right in the panel, with instant board loading on tap.
  */
-export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
+export const PracticePanel: React.FC<PracticePanelProps> = ({
   subTab,
   onSubTabChange,
   embeddedInPlay = false,
@@ -91,6 +93,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
   onOpenBoardEditor,
   savedGames = [],
   onStartEndgameConversionDrill,
+  onDrillStatusChange,
 }) => {
   const [sideChoice, setSideChoice] = useState<Color>('w');
   const [customStrength, setCustomStrength] = useState(false);
@@ -102,6 +105,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
   const [mastery, setMastery] = useState<Record<string, RepertoireMasteryEntry>>(loadRepertoireMastery);
   const [drillOpening, setDrillOpening] = useState<PopularOpening | null>(null);
   const [drillFeedback, setDrillFeedback] = useState<string | null>(null);
+  const [drillStatus, setDrillStatus] = useState<'playing' | 'correct' | 'wrong' | 'done'>('playing');
 
   const activeBoardSans = useMemo(
     () => (subTab === 'openings' && isStartPosition ? moves.slice(0, currentPly).map((m) => m.san) : []),
@@ -144,7 +148,8 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
 
   const startOpeningDrill = (op: PopularOpening) => {
     setDrillOpening(op);
-    setDrillFeedback(null);
+    setDrillFeedback(`Play the opening line moves directly on the board.`);
+    setDrillStatus('playing');
     onResetPracticeBoard();
   };
 
@@ -156,21 +161,71 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
   // Check user's board moves against active repertoire drill
   useEffect(() => {
     if (!drillOpening || drillTokens.length === 0) return;
-    if (activeBoardSans.length === 0) return;
+    if (activeBoardSans.length === 0) {
+      setDrillStatus('playing');
+      setDrillFeedback(`Play ${drillTokens[0]} to start ${drillOpening.name}.`);
+      return;
+    }
     const lastIdx = activeBoardSans.length - 1;
     const expected = drillTokens[lastIdx];
     const played = activeBoardSans[lastIdx];
     if (!expected) return;
+    const targetLen = Math.min(drillTokens.length, 8);
     if (played !== expected) {
-      setDrillFeedback(`Oops! You played ${played}. Expected line move: ${expected}.`);
+      setDrillStatus('wrong');
+      setDrillFeedback(`You played ${played} — expected ${expected}. Tap Retry to try again.`);
       setMastery(recordRepertoireAttempt(drillOpening.id, false));
-    } else if (activeBoardSans.length >= Math.min(drillTokens.length, 8)) {
+    } else if (activeBoardSans.length >= targetLen) {
+      setDrillStatus('done');
       setDrillFeedback(`Perfect! ${drillOpening.name} drilled — next review scheduled.`);
       setMastery(recordRepertoireAttempt(drillOpening.id, true));
     } else {
-      setDrillFeedback(`Correct (${played})! Next move: play ${drillTokens[lastIdx + 1] ?? 'done'}.`);
+      setDrillStatus('correct');
+      setDrillFeedback(`Correct (${played})! Next move: ${drillTokens[lastIdx + 1] ?? 'done'}.`);
     }
   }, [activeBoardSans, drillOpening, drillTokens]);
+
+  useEffect(() => {
+    if (!onDrillStatusChange) return;
+    if (!drillOpening || subTab !== 'openings') {
+      onDrillStatusChange(null);
+      return;
+    }
+    const targetLen = Math.min(drillTokens.length, 8);
+    onDrillStatusChange({
+      openingName: drillOpening.name,
+      eco: drillOpening.eco,
+      progressCount: activeBoardSans.length,
+      totalCount: targetLen,
+      expectedSan: drillTokens[activeBoardSans.length],
+      feedback: drillFeedback,
+      status: drillStatus,
+      onUndoMove: () => {
+        if (currentPly > 0) onSelectPly(currentPly - 1);
+      },
+      onStop: () => {
+        setDrillOpening(null);
+        setDrillFeedback(null);
+        setDrillStatus('playing');
+      },
+    });
+  }, [
+    activeBoardSans.length,
+    currentPly,
+    drillFeedback,
+    drillOpening,
+    drillStatus,
+    drillTokens,
+    onDrillStatusChange,
+    onSelectPly,
+    subTab,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      onDrillStatusChange?.(null);
+    };
+  }, [onDrillStatusChange]);
 
   useEffect(() => {
     if (!customStrength && !selectedEndgame) {
@@ -243,15 +298,15 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
     <div className="space-y-3">
       {/* Segmented header (hidden when Play renders its own Standard/Openings/Endgames/Custom selector) */}
       {!embeddedInPlay && (
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl v3-surface-subtle">
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl app-surface-subtle">
           <button
             type="button"
             onClick={() => onSubTabChange?.('openings')}
             className="min-h-[36px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
             style={
               subTab === 'openings'
-                ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                : {color: 'var(--v3-muted)'}
+                ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                : {color: 'var(--app-muted)'}
             }
           >
             <BookOpen className="w-3.5 h-3.5" />
@@ -263,8 +318,8 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
             className="min-h-[36px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
             style={
               subTab === 'endgames'
-                ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                : {color: 'var(--v3-muted)'}
+                ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                : {color: 'var(--app-muted)'}
             }
           >
             <Crown className="w-3.5 h-3.5" />
@@ -275,7 +330,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
               type="button"
               onClick={onOpenBoardEditor}
               className="min-h-[36px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-              style={{color: 'var(--v3-primary)'}}
+              style={{color: 'var(--app-primary)'}}
             >
               <Grid className="w-3.5 h-3.5" />
               <span>Custom</span>
@@ -288,7 +343,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
       {subTab === 'openings' && (
         <div className="space-y-3">
           {/* Opening Repertoire Trainer (Spaced Repetition) */}
-          <div className="p-2.5 rounded-2xl v3-surface-subtle space-y-2">
+          <div className="p-2.5 rounded-2xl app-surface-subtle space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div className="text-[11px] font-bold inline-flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
@@ -317,11 +372,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                   Play the moves on the board ({activeBoardSans.length}/{Math.min(drillTokens.length, 8)}):{' '}
                   <span className="font-mono">{drillTokens.slice(0, Math.min(drillTokens.length, 8)).join(' ')}</span>
                 </div>
-                {drillFeedback && (
-                  <div className="font-semibold text-emerald-600 dark:text-emerald-400">
-                    {drillFeedback}
-                  </div>
-                )}
+                <div className="text-[10.5px] opacity-65">Live feedback appears below the board.</div>
               </div>
             ) : (
               <div className="space-y-1">
@@ -351,14 +402,14 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
             <div className="relative flex-1 min-w-0">
               <Search
                 className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                style={{color: 'var(--v3-muted)'}}
+                style={{color: 'var(--app-muted)'}}
               />
               <input
                 type="text"
                 value={openingQuery}
                 onChange={(e) => setOpeningQuery(e.target.value)}
                 placeholder={`Search ${POPULAR_OPENINGS.length} opening titles or ECO…`}
-                className="w-full min-h-[38px] pl-9 pr-8 rounded-xl text-xs v3-input"
+                className="w-full min-h-[38px] pl-9 pr-8 rounded-xl text-xs app-input"
               />
               {openingQuery && (
                 <button
@@ -366,7 +417,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                   onClick={() => setOpeningQuery('')}
                   aria-label="Clear opening search"
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md hover:opacity-80"
-                  style={{color: 'var(--v3-muted)'}}
+                  style={{color: 'var(--app-muted)'}}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -377,9 +428,9 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
               onClick={handleRandomOpening}
               title="Random opening"
               aria-label="Random opening"
-              className="min-h-[38px] px-2.5 rounded-xl v3-secondary-btn inline-flex items-center gap-1 text-[11px] font-semibold shrink-0"
+              className="min-h-[38px] px-2.5 rounded-xl app-secondary-btn inline-flex items-center gap-1 text-[11px] font-semibold shrink-0"
             >
-              <Shuffle className="w-3.5 h-3.5" style={{color: 'var(--v3-primary)'}} />
+              <Shuffle className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
             </button>
           </div>
 
@@ -396,8 +447,8 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                   className="min-h-[30px] px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
                   style={
                     active
-                      ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                      : {backgroundColor: 'var(--v3-surface-subtle)', color: 'var(--v3-muted)'}
+                      ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                      : {backgroundColor: 'var(--app-surface-subtle)', color: 'var(--app-muted)'}
                   }
                 >
                   {shortLabel}
@@ -411,8 +462,8 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
             <div
               className="rounded-2xl p-3 space-y-2.5"
               style={{
-                backgroundColor: 'var(--v3-primary-soft)',
-                border: '1px solid var(--v3-primary-border)',
+                backgroundColor: 'var(--app-primary-soft)',
+                border: '1px solid var(--app-primary-border)',
               }}
             >
               <div className="flex items-start justify-between gap-2">
@@ -429,7 +480,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                     type="button"
                     onClick={onAnalyzeCurrentPosition}
                     title="Inspect in Analysis"
-                    className="min-h-[28px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 v3-secondary-btn shrink-0"
+                    className="min-h-[28px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 app-secondary-btn shrink-0"
                   >
                     <Sparkles className="w-3 h-3" />
                     <span>Analyze</span>
@@ -445,8 +496,8 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                     className="px-2 py-0.5 rounded-lg text-[11px] font-mono transition-colors"
                     style={
                       currentPly === 0
-                        ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                        : {backgroundColor: 'var(--v3-surface-subtle)'}
+                        ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                        : {backgroundColor: 'var(--app-surface-subtle)'}
                     }
                   >
                     Start
@@ -459,8 +510,8 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                       className="px-2 py-0.5 rounded-lg text-[11px] font-mono transition-colors"
                       style={
                         currentPly === m.ply
-                          ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                          : {backgroundColor: 'var(--v3-surface-subtle)'}
+                          ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                          : {backgroundColor: 'var(--app-surface-subtle)'}
                       }
                     >
                       {m.color === 'w' ? `${Math.ceil(m.ply / 2)}.` : ''}
@@ -477,7 +528,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
               ) : (
                 <>
                   <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1 p-0.5 rounded-xl v3-surface-subtle">
+                    <div className="inline-flex items-center gap-1 p-0.5 rounded-xl app-surface-subtle">
                       {(['w', 'b'] as const).map((c) => (
                         <button
                           key={c}
@@ -486,8 +537,8 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                           className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold"
                           style={
                             sideChoice === c
-                              ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                              : {color: 'var(--v3-muted)'}
+                              ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                              : {color: 'var(--app-muted)'}
                           }
                         >
                           {c === 'w' ? 'White' : 'Black'}
@@ -497,7 +548,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                     <button
                       type="button"
                       onClick={() => setCustomStrength((v) => !v)}
-                      className="min-h-[30px] px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 v3-surface-subtle"
+                      className="min-h-[30px] px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 app-surface-subtle"
                     >
                       <SlidersHorizontal className="w-3 h-3" />
                       <span>{customStrength ? `${chosenElo} Elo` : `${defaultOpponentElo} Elo`}</span>
@@ -514,7 +565,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                         value={chosenElo}
                         onChange={(e) => setChosenElo(Number(e.target.value))}
                         className="w-full"
-                        style={{accentColor: 'var(--v3-primary)'}}
+                        style={{accentColor: 'var(--app-primary)'}}
                       />
                     </div>
                   )}
@@ -525,7 +576,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                       onClick={() =>
                         onPlayCurrentPosition(sideChoice, customStrength ? chosenElo : undefined, true)
                       }
-                      className="flex-1 min-h-[40px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 v3-primary-btn"
+                      className="flex-1 min-h-[40px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 app-primary-btn"
                     >
                       <Play className="w-3.5 h-3.5" />
                       <span>Play vs Stockfish</span>
@@ -533,7 +584,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                     <button
                       type="button"
                       onClick={onAnalyzeCurrentPosition}
-                      className="min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 v3-secondary-btn"
+                      className="min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 app-secondary-btn"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>Analyze</span>
@@ -552,7 +603,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
           >
             {matchingOpenings.length === 0 ? (
               <div className="py-8 text-center space-y-2">
-                <p className="text-xs" style={{color: 'var(--v3-muted)'}}>
+                <p className="text-xs" style={{color: 'var(--app-muted)'}}>
                   No openings match that filter.
                 </p>
                 <button
@@ -563,7 +614,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                     onResetPracticeBoard();
                   }}
                   className="text-xs font-semibold hover:underline"
-                  style={{color: 'var(--v3-primary)'}}
+                  style={{color: 'var(--app-primary)'}}
                 >
                   Show all openings
                 </button>
@@ -580,11 +631,11 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                     style={
                       active
                         ? {
-                            backgroundColor: 'var(--v3-primary-soft)',
-                            border: '1px solid var(--v3-primary-border)',
+                            backgroundColor: 'var(--app-primary-soft)',
+                            border: '1px solid var(--app-primary-border)',
                           }
                         : {
-                            backgroundColor: 'var(--v3-surface-subtle)',
+                            backgroundColor: 'var(--app-surface-subtle)',
                             border: '1px solid transparent',
                           }
                     }
@@ -593,12 +644,12 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                       <span className="text-xs font-semibold truncate">{op.name}</span>
                       <span
                         className="text-[10.5px] font-mono tabular-nums shrink-0"
-                        style={{color: 'var(--v3-primary)'}}
+                        style={{color: 'var(--app-primary)'}}
                       >
                         {op.eco} · {op.side === 'w' ? 'White' : op.side === 'b' ? 'Black' : 'Both'}
                       </span>
                     </div>
-                    <div className="text-[11px] font-mono truncate mt-0.5" style={{color: 'var(--v3-muted)'}}>
+                    <div className="text-[11px] font-mono truncate mt-0.5" style={{color: 'var(--app-muted)'}}>
                       {op.moves}
                     </div>
                   </button>
@@ -608,25 +659,25 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
           </div>
 
           {/* Optional collapsible Move Explorer */}
-          <div className="rounded-2xl v3-surface-subtle overflow-hidden">
+          <div className="rounded-2xl app-surface-subtle overflow-hidden">
             <button
               type="button"
               onClick={() => setExplorerOpen((v) => !v)}
               className="w-full px-3 py-2.5 flex items-center justify-between text-xs font-semibold"
             >
               <span className="inline-flex items-center gap-1.5">
-                <Compass className="w-3.5 h-3.5" style={{color: 'var(--v3-primary)'}} />
+                <Compass className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
                 <span>Explore by moves</span>
               </span>
               <ChevronDown
                 className={`w-4 h-4 transition-transform ${explorerOpen ? 'rotate-180' : ''}`}
-                style={{color: 'var(--v3-muted)'}}
+                style={{color: 'var(--app-muted)'}}
               />
             </button>
             {explorerOpen && (
-              <div className="px-3 pb-3 space-y-2 border-t pt-2" style={{borderColor: 'var(--v3-border-subtle)'}}>
+              <div className="px-3 pb-3 space-y-2 border-t pt-2" style={{borderColor: 'var(--app-border-subtle)'}}>
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-[11px] font-mono truncate" style={{color: 'var(--v3-muted)'}}>
+                  <div className="text-[11px] font-mono truncate" style={{color: 'var(--app-muted)'}}>
                     {activeBoardSans.length === 0
                       ? `Start position · ${matchingOpenings.length} lines`
                       : activeBoardSans
@@ -638,7 +689,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onSelectPly(Math.max(0, currentPly - 1))}
-                        className="px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 v3-input"
+                        className="px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 app-input"
                       >
                         <Undo2 className="w-3 h-3" />
                         <span>Back</span>
@@ -646,7 +697,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                       <button
                         type="button"
                         onClick={onResetPracticeBoard}
-                        className="px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 v3-input"
+                        className="px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 app-input"
                       >
                         <RotateCcw className="w-3 h-3" />
                         <span>Reset</span>
@@ -662,7 +713,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                         key={c.san}
                         type="button"
                         onClick={() => onPlayExplorerSan(c.san)}
-                        className="min-h-[32px] px-2.5 rounded-xl font-mono text-xs font-semibold v3-input hover:opacity-85 inline-flex items-center gap-1"
+                        className="min-h-[32px] px-2.5 rounded-xl font-mono text-xs font-semibold app-input hover:opacity-85 inline-flex items-center gap-1"
                       >
                         <span>{formatSanStep(c.san, activeBoardSans.length)}</span>
                         <span className="text-[10px] font-sans font-normal opacity-55">{c.count}</span>
@@ -691,7 +742,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                 handlePickEndgame(pick);
               }
             }}
-            className="w-full min-h-[40px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 v3-primary-btn"
+            className="w-full min-h-[40px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 app-primary-btn"
           >
             <Crown className="w-3.5 h-3.5" />
             <span>Start Endgame Conversion Drill (Winning → Mate)</span>
@@ -709,8 +760,8 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                     className="min-h-[32px] px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
                     style={
                       active
-                        ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                        : {backgroundColor: 'var(--v3-surface-subtle)', color: 'var(--v3-muted)'}
+                        ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                        : {backgroundColor: 'var(--app-surface-subtle)', color: 'var(--app-muted)'}
                     }
                   >
                     {cat}
@@ -722,9 +773,9 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
               type="button"
               onClick={handleRandomEndgame}
               title="Random endgame"
-              className="min-h-[32px] px-2.5 rounded-xl v3-secondary-btn inline-flex items-center gap-1 text-[11px] font-semibold shrink-0"
+              className="min-h-[32px] px-2.5 rounded-xl app-secondary-btn inline-flex items-center gap-1 text-[11px] font-semibold shrink-0"
             >
-              <Shuffle className="w-3.5 h-3.5" style={{color: 'var(--v3-primary)'}} />
+              <Shuffle className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
             </button>
           </div>
 
@@ -732,8 +783,8 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
             <div
               className="rounded-2xl p-3 space-y-2"
               style={{
-                backgroundColor: 'var(--v3-primary-soft)',
-                border: '1px solid var(--v3-primary-border)',
+                backgroundColor: 'var(--app-primary-soft)',
+                border: '1px solid var(--app-primary-border)',
               }}
             >
               <div className="flex items-start justify-between gap-2">
@@ -748,7 +799,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                   <button
                     type="button"
                     onClick={onAnalyzeCurrentPosition}
-                    className="min-h-[28px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 v3-secondary-btn shrink-0"
+                    className="min-h-[28px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 app-secondary-btn shrink-0"
                   >
                     <Sparkles className="w-3 h-3" />
                     <span>Analyze</span>
@@ -764,7 +815,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onPlayCurrentPosition(sideChoice, chosenElo, false)}
-                    className="flex-1 min-h-[40px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 v3-primary-btn"
+                    className="flex-1 min-h-[40px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 app-primary-btn"
                   >
                     <Play className="w-3.5 h-3.5" />
                     <span>Practice vs Stockfish ({chosenElo})</span>
@@ -772,7 +823,7 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                   <button
                     type="button"
                     onClick={onAnalyzeCurrentPosition}
-                    className="min-h-[40px] px-3.5 rounded-xl text-xs font-semibold v3-secondary-btn"
+                    className="min-h-[40px] px-3.5 rounded-xl text-xs font-semibold app-secondary-btn"
                   >
                     Analyze
                   </button>
@@ -797,22 +848,22 @@ export const V3PracticePanel: React.FC<V3PracticePanelProps> = ({
                   style={
                     active
                       ? {
-                          backgroundColor: 'var(--v3-primary-soft)',
-                          border: '1px solid var(--v3-primary-border)',
+                          backgroundColor: 'var(--app-primary-soft)',
+                          border: '1px solid var(--app-primary-border)',
                         }
                       : {
-                          backgroundColor: 'var(--v3-surface-subtle)',
+                          backgroundColor: 'var(--app-surface-subtle)',
                           border: '1px solid transparent',
                         }
                   }
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold truncate">{eg.name}</span>
-                    <span className="text-[10.5px] font-mono tabular-nums shrink-0" style={{color: 'var(--v3-primary)'}}>
+                    <span className="text-[10.5px] font-mono tabular-nums shrink-0" style={{color: 'var(--app-primary)'}}>
                       {eg.goal} · ~{eg.recommendedElo}
                     </span>
                   </div>
-                  <div className="text-[11px] mt-0.5 line-clamp-2" style={{color: 'var(--v3-muted)'}}>
+                  <div className="text-[11px] mt-0.5 line-clamp-2" style={{color: 'var(--app-muted)'}}>
                     {eg.difficulty} · {eg.description}
                   </div>
                 </button>

@@ -208,8 +208,8 @@ export function classifyMove(input: ClassifyInput): {
   }
   const isForced = legalCount === 1;
 
-  // Opening book check (early known theory)
-  if (sanHistoryUpToMove.length <= 10 && isBookPosition(sanHistoryUpToMove) && loss < 5) {
+  // Opening book check (known opening theory)
+  if (sanHistoryUpToMove.length <= 14 && isBookPosition(sanHistoryUpToMove) && loss < 8.5) {
     return {
       classification: 'book',
       winProbBefore: wpBefore,
@@ -261,8 +261,9 @@ export function classifyMove(input: ClassifyInput): {
   // Check for forced mate blunders / missed mates
   const sign = color === 'w' ? 1 : -1;
   const hadForcedMate = evalBefore.mate !== null && Math.sign(evalBefore.mate) === sign;
+  const alreadyGettingMated = evalBefore.mate !== null && Math.sign(evalBefore.mate) === -sign;
   const allowedForcedMate = evalAfter.mate !== null && Math.sign(evalAfter.mate) === -sign;
-  if (allowedForcedMate && !hadForcedMate) {
+  if (allowedForcedMate && !hadForcedMate && !alreadyGettingMated) {
     return {
       classification: 'blunder',
       winProbBefore: wpBefore,

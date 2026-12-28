@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import {playChessSound} from '../chess/sound';
 import {TIME_CONTROL_PRESETS, TimeControlConfig} from '../chess/types';
-import {useV3Theme} from '../v3/v3Theme';
+import {useAppTheme} from './AppTheme';
 
 export function formatClockMs(ms: number): string {
   const clamped = Math.max(0, ms);
@@ -63,7 +63,7 @@ function tryExitBrowserFullscreen() {
 }
 
 export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onBack}) => {
-  const {cssVars} = useV3Theme();
+  const {cssVars} = useAppTheme();
   const [selectedPresetId, setSelectedPresetId] = useState<string>('5+0');
   const [whiteMinutes, setWhiteMinutes] = useState<number>(5);
   const [whiteIncrement, setWhiteIncrement] = useState<number>(0);
@@ -268,9 +268,9 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
         style={
           isActive && !isLow && !isFlagged
             ? {
-                backgroundColor: 'var(--v3-primary)',
-                borderColor: 'var(--v3-primary-border)',
-                color: 'var(--v3-primary-ink)',
+                backgroundColor: 'var(--app-primary)',
+                borderColor: 'var(--app-primary-border)',
+                color: 'var(--app-primary-ink)',
               }
             : undefined
         }
@@ -312,11 +312,11 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
             role="dialog"
             aria-modal="true"
             aria-label="Full-screen chess clock"
-            className="v3-root fixed inset-0 z-[100] w-screen h-[100dvh] flex flex-col overflow-hidden px-3 sm:px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] select-none"
+            className="app-root fixed inset-0 z-[100] w-screen h-[100dvh] flex flex-col overflow-hidden px-3 sm:px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] select-none"
             style={{
               ...cssVars,
-              backgroundColor: 'var(--v3-bg)',
-              color: 'var(--v3-text)',
+              backgroundColor: 'var(--app-bg)',
+              color: 'var(--app-text)',
             }}
           >
             <div className="flex-1 min-h-0 flex flex-col lg:flex-row items-stretch gap-2.5 sm:gap-3.5">
@@ -328,7 +328,7 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
                   type="button"
                   onClick={() => activeSide && !flagged && setPaused((p) => !p)}
                   disabled={!activeSide || Boolean(flagged)}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-3.5 sm:px-4 rounded-2xl v3-card text-xs font-semibold hover:opacity-85 disabled:opacity-40 transition-opacity whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-3.5 sm:px-4 rounded-2xl app-card text-xs font-semibold hover:opacity-85 disabled:opacity-40 transition-opacity whitespace-nowrap"
                 >
                   {paused ? <Play className="w-4 h-4 shrink-0" /> : <Pause className="w-4 h-4 shrink-0" />}
                   <span>{paused ? 'Resume' : 'Pause'}</span>
@@ -339,7 +339,7 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
                   onClick={resetClocks}
                   aria-label="Reset clocks"
                   title="Reset clocks"
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-3 sm:px-4 rounded-2xl v3-card text-xs font-semibold hover:opacity-85 transition-opacity whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-3 sm:px-4 rounded-2xl app-card text-xs font-semibold hover:opacity-85 transition-opacity whitespace-nowrap"
                 >
                   <RotateCcw className="w-4 h-4 shrink-0" />
                   <span className="hidden xs:inline sm:inline">Reset</span>
@@ -351,7 +351,7 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
                   title={faceToFace ? 'Top clock rotated 180°' : 'Normal upright orientation'}
                   aria-label="Flip top clock"
                   className={`inline-flex items-center justify-center min-h-[46px] min-w-[46px] rounded-2xl text-xs font-medium transition-colors ${
-                    faceToFace ? 'v3-accent-soft' : 'v3-card v3-muted'
+                    faceToFace ? 'app-accent-soft' : 'app-card app-muted'
                   }`}
                 >
                   <Smartphone className="w-4 h-4" />
@@ -362,7 +362,7 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
                   onClick={() => setMuted((m) => !m)}
                   aria-label={muted ? 'Unmute clock sounds' : 'Mute clock sounds'}
                   title={muted ? 'Unmute sounds' : 'Mute sounds'}
-                  className="inline-flex items-center justify-center min-h-[46px] min-w-[46px] rounded-2xl v3-card v3-muted hover:opacity-85 transition-opacity"
+                  className="inline-flex items-center justify-center min-h-[46px] min-w-[46px] rounded-2xl app-card app-muted hover:opacity-85 transition-opacity"
                 >
                   {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                 </button>
@@ -371,7 +371,7 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
                   type="button"
                   onClick={exitFullscreen}
                   title="Change timing or exit full screen"
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-3.5 sm:px-4 rounded-2xl v3-secondary-btn text-xs font-semibold whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-3.5 sm:px-4 rounded-2xl app-secondary-btn text-xs font-semibold whitespace-nowrap"
                 >
                   <Minimize2 className="w-4 h-4 shrink-0" />
                   <span>Timings</span>
@@ -397,8 +397,8 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
                 type="button"
                 onClick={onBack}
                 aria-label="Back to More"
-                className="min-h-[40px] min-w-[40px] rounded-xl v3-surface-subtle inline-flex items-center justify-center hover:opacity-80 shrink-0"
-                style={{color: 'var(--v3-primary)'}}
+                className="min-h-[40px] min-w-[40px] rounded-xl app-surface-subtle inline-flex items-center justify-center hover:opacity-80 shrink-0"
+                style={{color: 'var(--app-primary)'}}
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
@@ -407,7 +407,7 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
               <h2 className="font-display text-base sm:text-lg font-bold leading-tight">
                 Over-the-Board Chess Clock
               </h2>
-              <p className="text-xs v3-muted truncate">
+              <p className="text-xs app-muted truncate">
                 Select a time control to launch the full-screen clock.
               </p>
             </div>
@@ -419,7 +419,7 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
               onClick={() => setFaceToFace((f) => !f)}
               title="Flip top clock 180° for face-to-face play"
               className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
-                faceToFace ? 'v3-accent-soft' : 'v3-card v3-muted'
+                faceToFace ? 'app-accent-soft' : 'app-card app-muted'
               }`}
             >
               <Smartphone className="w-3.5 h-3.5" />
@@ -429,7 +429,7 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
               type="button"
               onClick={() => setMuted((m) => !m)}
               aria-label={muted ? 'Unmute clock sounds' : 'Mute clock sounds'}
-              className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] rounded-xl v3-card v3-muted hover:opacity-85 transition-opacity"
+              className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] rounded-xl app-card app-muted hover:opacity-85 transition-opacity"
             >
               {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
@@ -446,11 +446,11 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
                 type="button"
                 onClick={() => applyPreset(p, true)}
                 className={`min-h-[68px] px-3 py-3 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-all ${
-                  active ? 'v3-accent-soft font-bold' : 'v3-card v3-hover font-semibold'
+                  active ? 'app-accent-soft font-bold' : 'app-card app-hover font-semibold'
                 }`}
               >
                 <span className="font-mono text-lg">{p.label}</span>
-                <span className="text-[10px] uppercase tracking-wider v3-muted">{p.category}</span>
+                <span className="text-[10px] uppercase tracking-wider app-muted">{p.category}</span>
               </button>
             );
           })}
@@ -460,8 +460,8 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
             onClick={() => setShowCustom((s) => !s)}
             className={`min-h-[68px] px-3 py-3 rounded-2xl flex flex-col items-center justify-center gap-1 transition-all ${
               showCustom || selectedPresetId === 'custom'
-                ? 'v3-primary-btn font-bold'
-                : 'v3-card v3-hover font-semibold'
+                ? 'app-primary-btn font-bold'
+                : 'app-card app-hover font-semibold'
             }`}
           >
             <Settings2 className="w-4 h-4" />
@@ -471,15 +471,15 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
 
         {/* Custom / Time Odds Setup */}
         {showCustom && (
-          <div className="p-4 rounded-2xl v3-card space-y-3">
+          <div className="p-4 rounded-2xl app-card space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold">Custom time control</span>
-              <label className="inline-flex items-center gap-2 text-xs v3-muted cursor-pointer">
+              <label className="inline-flex items-center gap-2 text-xs app-muted cursor-pointer">
                 <input
                   type="checkbox"
                   checked={timeOdds}
                   onChange={(e) => setTimeOdds(e.target.checked)}
-                  className="v3-range"
+                  className="app-range"
                 />
                 Different time per player (time odds)
               </label>
@@ -487,7 +487,7 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <label className="space-y-1 text-xs">
-                <span className="v3-muted">{timeOdds ? 'White min' : 'Minutes'}</span>
+                <span className="app-muted">{timeOdds ? 'White min' : 'Minutes'}</span>
                 <input
                   type="number"
                   min={0}
@@ -501,11 +501,11 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
                     }
                     setWhiteMinutes(Math.max(0, Math.min(180, Math.floor(Number(val)) || 0)));
                   }}
-                  className="w-full px-3 py-2 rounded-xl v3-input font-mono"
+                  className="w-full px-3 py-2 rounded-xl app-input font-mono"
                 />
               </label>
               <label className="space-y-1 text-xs">
-                <span className="v3-muted">{timeOdds ? 'White inc (s)' : 'Increment (s)'}</span>
+                <span className="app-muted">{timeOdds ? 'White inc (s)' : 'Increment (s)'}</span>
                 <input
                   type="number"
                   min={0}
@@ -519,13 +519,13 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
                     }
                     setWhiteIncrement(Math.max(0, Math.min(120, Math.floor(Number(val)) || 0)));
                   }}
-                  className="w-full px-3 py-2 rounded-xl v3-input font-mono"
+                  className="w-full px-3 py-2 rounded-xl app-input font-mono"
                 />
               </label>
               {timeOdds && (
                 <>
                   <label className="space-y-1 text-xs">
-                    <span className="v3-muted">Black min</span>
+                    <span className="app-muted">Black min</span>
                     <input
                       type="number"
                       min={0}
@@ -539,11 +539,11 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
                         }
                         setBlackMinutes(Math.max(0, Math.min(180, Math.floor(Number(val)) || 0)));
                       }}
-                      className="w-full px-3 py-2 rounded-xl v3-input font-mono"
+                      className="w-full px-3 py-2 rounded-xl app-input font-mono"
                     />
                   </label>
                   <label className="space-y-1 text-xs">
-                    <span className="v3-muted">Black inc (s)</span>
+                    <span className="app-muted">Black inc (s)</span>
                     <input
                       type="number"
                       min={0}
@@ -557,7 +557,7 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
                         }
                         setBlackIncrement(Math.max(0, Math.min(120, Math.floor(Number(val)) || 0)));
                       }}
-                      className="w-full px-3 py-2 rounded-xl v3-input font-mono"
+                      className="w-full px-3 py-2 rounded-xl app-input font-mono"
                     />
                   </label>
                 </>
@@ -567,7 +567,7 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
             <button
               type="button"
               onClick={applyCustomConfig}
-              className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-xl v3-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5"
             >
               <Maximize2 className="w-3.5 h-3.5" />
               <span>Start Full-Screen Clock</span>
@@ -579,7 +579,7 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
         <button
           type="button"
           onClick={enterFullscreen}
-          className="w-full min-h-[48px] rounded-2xl v3-primary-btn text-sm font-semibold inline-flex items-center justify-center gap-2"
+          className="w-full min-h-[48px] rounded-2xl app-primary-btn text-sm font-semibold inline-flex items-center justify-center gap-2"
         >
           <Maximize2 className="w-4 h-4" />
           <span>

@@ -112,13 +112,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-3xl v3-modal p-6 space-y-5 relative"
+        className="w-full max-w-sm rounded-3xl app-modal p-6 space-y-5 relative"
       >
         <button
           type="button"
           onClick={handleSafeClose}
           aria-label="Close"
-          className="absolute right-4 top-4 p-1.5 rounded-xl v3-muted v3-hover transition-colors"
+          className="absolute right-4 top-4 p-1.5 rounded-xl app-muted app-hover transition-colors"
         >
           <X className="w-4 h-4" />
         </button>
@@ -131,19 +131,19 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   src={currentUser.photoURL}
                   alt={currentUser.displayName || 'User'}
                   className="w-16 h-16 rounded-full mx-auto object-cover border-2 shadow-md"
-                  style={{borderColor: 'var(--v3-primary)'}}
+                  style={{borderColor: 'var(--app-primary)'}}
                 />
               ) : (
                 <div
-                  className="w-16 h-16 rounded-full mx-auto font-bold text-xl flex items-center justify-center v3-accent-soft"
-                  style={{color: 'var(--v3-primary)'}}
+                  className="w-16 h-16 rounded-full mx-auto font-bold text-xl flex items-center justify-center app-accent-soft"
+                  style={{color: 'var(--app-primary)'}}
                 >
                   {currentUser.displayName ? currentUser.displayName[0].toUpperCase() : 'U'}
                 </div>
               )}
               <span
                 className="absolute bottom-0 right-0 w-4 h-4 rounded-full border-2"
-                style={{backgroundColor: 'var(--v3-primary)', borderColor: 'var(--v3-drawer-bg)'}}
+                style={{backgroundColor: 'var(--app-primary)', borderColor: 'var(--app-drawer-bg)'}}
               />
             </div>
 
@@ -151,13 +151,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               <h2 className="font-display text-base font-bold">
                 {currentUser.displayName || 'Chess Player'}
               </h2>
-              <p className="text-xs v3-muted truncate max-w-xs mx-auto">
+              <p className="text-xs app-muted truncate max-w-xs mx-auto">
                 {currentUser.email}
               </p>
             </div>
 
-            <div className="p-3 rounded-2xl v3-accent-soft text-xs text-left flex items-start gap-2.5">
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" style={{color: 'var(--v3-primary)'}} />
+            <div className="p-3 rounded-2xl app-accent-soft text-xs text-left flex items-start gap-2.5">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" style={{color: 'var(--app-primary)'}} />
               <div className="space-y-0.5">
                 <span className="font-semibold block">Cloud Account Connected</span>
                 <span className="text-[11px] opacity-85 block">
@@ -175,7 +175,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   type="button"
                   onClick={onSyncNow}
                   disabled={syncing || loading}
-                  className="min-h-[42px] rounded-xl v3-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                  className="min-h-[42px] rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
                   <span>{syncing ? 'Syncing…' : 'Sync Now'}</span>
@@ -197,15 +197,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         ) : (
           <div className="space-y-4 pt-1 text-center">
             <div
-              className="w-12 h-12 rounded-2xl v3-accent-soft mx-auto flex items-center justify-center"
-              style={{color: 'var(--v3-primary)'}}
+              className="w-12 h-12 rounded-2xl app-accent-soft mx-auto flex items-center justify-center"
+              style={{color: 'var(--app-primary)'}}
             >
               <Cloud className="w-6 h-6" />
             </div>
 
             <div className="space-y-1">
               <h2 className="font-display text-lg font-bold">Sign in with Google</h2>
-              <p className="text-xs v3-muted leading-relaxed px-2">
+              <p className="text-xs app-muted leading-relaxed px-2">
                 Connect your account to sync games across devices, challenge friends online, and keep your Glicko-2 rating safe.
               </p>
             </div>
@@ -221,7 +221,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               type="button"
               onClick={handleGoogleSignIn}
               disabled={loading}
-              className="w-full min-h-[46px] rounded-2xl v3-card hover:opacity-90 font-medium text-xs flex items-center justify-center gap-3 transition-opacity shadow-sm disabled:opacity-50"
+              className="w-full min-h-[46px] rounded-2xl app-card hover:opacity-90 font-medium text-xs flex items-center justify-center gap-3 transition-opacity shadow-sm disabled:opacity-50"
             >
               <svg className="w-4 h-4" viewBox="0 0 24 24">
                 <path
@@ -244,8 +244,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               <span>{loading ? 'Signing in with Google…' : 'Continue with Google'}</span>
             </button>
 
-            <div className="flex items-center justify-center gap-1.5 text-[11px] v3-muted pt-1">
-              <Sparkles className="w-3.5 h-3.5" style={{color: 'var(--v3-primary)'}} />
+            <div className="flex items-center justify-center gap-1.5 text-[11px] app-muted pt-1">
+              <Sparkles className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
               <span>One-click Google authentication · No passwords to remember</span>
             </div>
           </div>

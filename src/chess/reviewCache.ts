@@ -3,7 +3,7 @@ import {AnalyzedMove, GameSummaryStats} from './types';
 const DB_NAME = 'shatranj_review_cache_v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'reviews';
-const MAX_CACHED_REVIEWS = 80;
+const MAX_CACHED_REVIEWS = 250;
 
 export interface CachedGameReview {
   key: string;

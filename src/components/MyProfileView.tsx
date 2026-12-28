@@ -18,18 +18,22 @@ import {
   X,
 } from 'lucide-react';
 import {COUNTRY_OPTIONS, getFederationInfo} from '../chess/countries';
+import {reviewSavedGameWithEngine, syncRecentOnlineGames} from '../chess/batchGameReview';
 import {computeComprehensiveAnalytics} from '../chess/playerAnalytics';
 import {
   buildBaseProfileFromSeed,
   fetchAndCacheFullProfile,
   FullPlayerProfile,
   getCachedPlayerProfile,
+  isGenericPlayerLabel,
   normalizePlayerKey,
   PlayerProfileSeed,
+  resolveFollowedPlayerByName,
 } from '../chess/playerProfileCache';
 import {PlayerRating} from '../chess/rating';
+import {FULL_STOCKFISH_LABEL} from '../chess/stockfishCache';
 import {PuzzleStats, UserProfile} from '../chess/storage';
-import {FollowedPlayer, SavedGame} from '../chess/types';
+import {EngineSettings, FollowedPlayer, GameSummaryStats, SavedGame} from '../chess/types';
 import {PlayerAvatar} from './PlayerAvatar';
 import {ProfileStatsSection} from './ProfileStatsSection';
 
@@ -210,14 +214,14 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-3xl v3-modal p-5 space-y-4 max-h-[92dvh] overflow-y-auto thin-scroll"
+        className="w-full max-w-md rounded-3xl app-modal p-5 space-y-4 max-h-[92dvh] overflow-y-auto thin-scroll"
       >
         <div className="flex items-start justify-between gap-2">
           <div>
             <h2 className="font-display text-base font-bold">
               {isOnboarding ? 'Welcome to Shatranj' : 'Edit profile'}
             </h2>
-            <p className="text-xs v3-muted mt-0.5">
+            <p className="text-xs app-muted mt-0.5">
               {isOnboarding
                 ? 'Choose Online or Offline mode and set up your player profile.'
                 : 'Track your app games and optionally link Chess.com or Lichess.'}
@@ -227,7 +231,7 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
             type="button"
             onClick={handleSkipOnboarding}
             aria-label="Close"
-            className="p-1.5 rounded-lg v3-muted v3-hover"
+            className="p-1.5 rounded-lg app-muted app-hover"
           >
             <X className="w-4 h-4" />
           </button>
@@ -238,12 +242,12 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
             <img
               src={avatarDataUrl}
               alt="Profile"
-              className="w-16 h-16 rounded-2xl object-cover shrink-0 border v3-border"
+              className="w-16 h-16 rounded-2xl object-cover shrink-0 border app-border"
             />
           ) : (
             <div
-              className="w-16 h-16 rounded-2xl shrink-0 v3-accent-soft font-display text-xl font-bold flex items-center justify-center"
-              style={{color: 'var(--v3-primary)'}}
+              className="w-16 h-16 rounded-2xl shrink-0 app-accent-soft font-display text-xl font-bold flex items-center justify-center"
+              style={{color: 'var(--app-primary)'}}
             >
               {getInitials(username || 'You')}
             </div>
@@ -261,7 +265,7 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
                 type="button"
                 onClick={() => fileRef.current?.click()}
                 disabled={uploading}
-                className="min-h-[34px] px-3 rounded-lg v3-card text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-85 transition-opacity"
+                className="min-h-[34px] px-3 rounded-lg app-card text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-85 transition-opacity"
               >
                 <Camera className="w-3.5 h-3.5" />
                 <span>{uploading ? 'Processing…' : avatarDataUrl ? 'Change photo' : 'Add photo'}</span>
@@ -271,19 +275,19 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
                   type="button"
                   onClick={() => setAvatarDataUrl(undefined)}
                   aria-label="Remove photo"
-                  className="min-h-[34px] min-w-[34px] rounded-lg inline-flex items-center justify-center v3-muted hover:text-rose-500 hover:bg-rose-500/10"
+                  className="min-h-[34px] min-w-[34px] rounded-lg inline-flex items-center justify-center app-muted hover:text-rose-500 hover:bg-rose-500/10"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
-            <p className="text-[11px] v3-muted">Stored locally on your device (auto-resized).</p>
+            <p className="text-[11px] app-muted">Stored locally on your device (auto-resized).</p>
           </div>
         </div>
 
         <div className="space-y-3">
           <label className="block space-y-1">
-            <span className="text-xs font-semibold v3-muted">Username *</span>
+            <span className="text-xs font-semibold app-muted">Username *</span>
             <input
               type="text"
               value={username}
@@ -292,41 +296,41 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
                 if (error) setError('');
               }}
               placeholder="e.g. Tushar"
-              className="w-full min-h-[40px] px-3 rounded-xl v3-input text-sm"
+              className="w-full min-h-[40px] px-3 rounded-xl app-input text-sm"
             />
           </label>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <label className="block space-y-1">
-              <span className="text-xs font-semibold v3-muted">Chess.com username</span>
+              <span className="text-xs font-semibold app-muted">Chess.com username</span>
               <input
                 type="text"
                 value={chessCom}
                 onChange={(e) => setChessCom(e.target.value)}
                 placeholder="Optional"
                 autoCapitalize="none"
-                className="w-full min-h-[40px] px-3 rounded-xl v3-input text-sm font-mono"
+                className="w-full min-h-[40px] px-3 rounded-xl app-input text-sm font-mono"
               />
             </label>
             <label className="block space-y-1">
-              <span className="text-xs font-semibold v3-muted">Lichess username</span>
+              <span className="text-xs font-semibold app-muted">Lichess username</span>
               <input
                 type="text"
                 value={lichess}
                 onChange={(e) => setLichess(e.target.value)}
                 placeholder="Optional"
                 autoCapitalize="none"
-                className="w-full min-h-[40px] px-3 rounded-xl v3-input text-sm font-mono"
+                className="w-full min-h-[40px] px-3 rounded-xl app-input text-sm font-mono"
               />
             </label>
           </div>
 
           <label className="block space-y-1">
-            <span className="text-xs font-semibold v3-muted">Country</span>
+            <span className="text-xs font-semibold app-muted">Country</span>
             <select
               value={country}
               onChange={(e) => setCountry(e.target.value)}
-              className="w-full min-h-[40px] px-3 rounded-xl v3-input text-sm"
+              className="w-full min-h-[40px] px-3 rounded-xl app-input text-sm"
             >
               <option value="">Select country (optional)</option>
               {COUNTRY_OPTIONS.map((c) => (
@@ -338,19 +342,19 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
           </label>
 
           <label className="block space-y-1">
-            <span className="text-xs font-semibold v3-muted">Short note / goal</span>
+            <span className="text-xs font-semibold app-muted">Short note / goal</span>
             <input
               type="text"
               value={bio}
               onChange={(e) => setBio(e.target.value)}
               placeholder="e.g. Working on blindfold calculation"
               maxLength={90}
-              className="w-full min-h-[40px] px-3 rounded-xl v3-input text-sm"
+              className="w-full min-h-[40px] px-3 rounded-xl app-input text-sm"
             />
           </label>
           {/* Mode Selection: Online vs Offline */}
           <div className="space-y-1.5 pt-1">
-            <span className="text-xs font-semibold v3-muted block">
+            <span className="text-xs font-semibold app-muted block">
               App connection mode
             </span>
             <div className="grid grid-cols-2 gap-2">
@@ -358,14 +362,14 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
                 type="button"
                 onClick={() => setPreferredMode('online')}
                 className={`p-2.5 rounded-xl border text-left transition-colors ${
-                  preferredMode === 'online' ? 'v3-accent-soft' : 'v3-card hover:opacity-85'
+                  preferredMode === 'online' ? 'app-accent-soft' : 'app-card hover:opacity-85'
                 }`}
               >
                 <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Wifi className="w-3.5 h-3.5" style={{color: 'var(--v3-primary)'}} />
+                  <Wifi className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
                   <span>Online mode</span>
                 </div>
-                <div className="text-[10.5px] v3-muted mt-0.5 leading-snug">
+                <div className="text-[10.5px] app-muted mt-0.5 leading-snug">
                   Live FIDE boards, Top 25 sync &amp; online feeds
                 </div>
               </button>
@@ -375,14 +379,14 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
                 className={`p-2.5 rounded-xl border text-left transition-colors ${
                   preferredMode === 'offline'
                     ? 'border-amber-500 bg-amber-500/10'
-                    : 'v3-card hover:opacity-85'
+                    : 'app-card hover:opacity-85'
                 }`}
               >
                 <div className="flex items-center gap-1.5 text-xs font-semibold">
                   <WifiOff className="w-3.5 h-3.5 text-amber-500" />
                   <span>Offline mode</span>
                 </div>
-                <div className="text-[10.5px] v3-muted mt-0.5 leading-snug">
+                <div className="text-[10.5px] app-muted mt-0.5 leading-snug">
                   100% local Stockfish, practice &amp; puzzles
                 </div>
               </button>
@@ -396,13 +400,13 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
           <button
             type="button"
             onClick={handleSkipOnboarding}
-            className="min-h-[40px] px-3.5 rounded-xl text-xs font-semibold v3-muted v3-hover"
+            className="min-h-[40px] px-3.5 rounded-xl text-xs font-semibold app-muted app-hover"
           >
             {isOnboarding ? 'Skip for now' : 'Cancel'}
           </button>
           <button
             type="submit"
-            className="min-h-[40px] px-4 rounded-xl v3-primary-btn text-xs font-semibold transition-colors"
+            className="min-h-[40px] px-4 rounded-xl app-primary-btn text-xs font-semibold transition-colors"
           >
             {isOnboarding ? 'Save & Start' : 'Save profile'}
           </button>
@@ -429,6 +433,9 @@ interface MyProfileViewProps {
   onResumePartial?: () => void;
   onOpenImport?: () => void;
   onExportCurrentPgn?: () => void;
+  engineSettings?: EngineSettings;
+  onMergeSavedGames?: (games: SavedGame[]) => void;
+  onUpdateGameSummary?: (gameId: string, summary: GameSummaryStats) => void;
   onOpenPlayerProfile?: (player: FollowedPlayer) => void;
   onToggleFollow?: (player: FollowedPlayer) => void;
   onOpenFindPlayer?: () => void;
@@ -451,6 +458,9 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
   onResumePartial,
   onOpenImport,
   onExportCurrentPgn,
+  engineSettings,
+  onMergeSavedGames,
+  onUpdateGameSummary,
   onOpenPlayerProfile,
   onToggleFollow,
   onOpenFindPlayer,
@@ -461,6 +471,25 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
   const [gameQuery, setGameQuery] = useState('');
   const [loadingOnline, setLoadingOnline] = useState(false);
   const [confirmClearGames, setConfirmClearGames] = useState(false);
+
+  // Batch sync & Stockfish review state for Chess.com & Lichess (up to 100 each)
+  const [batchDepth, setBatchDepth] = useState<8 | 10 | 12>(8);
+  const [batchSyncing, setBatchSyncing] = useState(false);
+  const [batchReviewing, setBatchReviewing] = useState(false);
+  const [batchStatusText, setBatchStatusText] = useState<string | null>(null);
+  const [batchProgress, setBatchProgress] = useState<{
+    gameIdx: number;
+    gameTotal: number;
+    moveDone: number;
+    moveTotal: number;
+  } | null>(null);
+  const cancelBatchRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      cancelBatchRef.current = true;
+    };
+  }, []);
 
   const onlineSeed = useMemo<PlayerProfileSeed | null>(() => {
     if (!profile.chessComUsername && !profile.lichessUsername) return null;
@@ -515,7 +544,16 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
     [savedGames]
   );
 
+  const savedOnlineGames = useMemo(
+    () => savedGames.filter((g) => g.source === 'chess.com' || g.source === 'lichess'),
+    [savedGames]
+  );
+
   const onlineGames = useMemo(() => {
+    const byId = new Map<string, SavedGame>();
+    for (const g of savedOnlineGames) {
+      byId.set(g.id, g);
+    }
     const raw = [
       ...(onlineData?.chessCom?.recentGames ?? []),
       ...(onlineData?.lichess?.recentGames ?? []),
@@ -523,17 +561,118 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
     // Tag playerColor for linked user games so color/win stats are accurate
     const ccLow = profile.chessComUsername?.trim().replace(/^@+/, '').toLowerCase();
     const liLow = profile.lichessUsername?.trim().replace(/^@+/, '').toLowerCase();
-    const tagged = raw.map((g) => {
-      if (g.playerColor) return g;
+    for (const g of raw) {
+      if (byId.has(g.id)) continue;
+      if (g.playerColor) {
+        byId.set(g.id, g);
+        continue;
+      }
       const wLow = g.white.toLowerCase();
       const bLow = g.black.toLowerCase();
       const isBlack =
         (ccLow && bLow.includes(ccLow) && !wLow.includes(ccLow)) ||
         (liLow && bLow.includes(liLow) && !wLow.includes(liLow));
-      return {...g, playerColor: isBlack ? 'b' : 'w'} as SavedGame;
-    });
-    return tagged.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  }, [onlineData, profile.chessComUsername, profile.lichessUsername]);
+      byId.set(g.id, {...g, playerColor: isBlack ? 'b' : 'w'});
+    }
+    return Array.from(byId.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  }, [savedOnlineGames, onlineData, profile.chessComUsername, profile.lichessUsername]);
+
+  const unreviewedOnlineGames = useMemo(
+    () => savedOnlineGames.filter((g) => !g.summary),
+    [savedOnlineGames]
+  );
+
+  const runBatchReview = useCallback(
+    async (targets: SavedGame[]) => {
+      if (!engineSettings || targets.length === 0 || batchReviewing) return;
+      cancelBatchRef.current = false;
+      setBatchReviewing(true);
+      let reviewedCount = 0;
+      try {
+        for (let i = 0; i < targets.length; i += 1) {
+          if (cancelBatchRef.current) break;
+          const game = targets[i];
+          setBatchProgress({
+            gameIdx: i + 1,
+            gameTotal: targets.length,
+            moveDone: 0,
+            moveTotal: Math.max(1, game.moveCount * 2),
+          });
+          setBatchStatusText(`Reviewing ${i + 1}/${targets.length}: ${game.white} vs ${game.black}`);
+          const res = await reviewSavedGameWithEngine({
+            game,
+            settings: engineSettings,
+            depth: batchDepth,
+            shouldCancel: () => cancelBatchRef.current,
+            onMoveProgress: (moveDone, moveTotal) => {
+              setBatchProgress({
+                gameIdx: i + 1,
+                gameTotal: targets.length,
+                moveDone,
+                moveTotal,
+              });
+            },
+          });
+          if (cancelBatchRef.current) break;
+          if (res?.summary) {
+            reviewedCount += 1;
+            onUpdateGameSummary?.(game.id, res.summary);
+          }
+        }
+        setBatchStatusText(
+          cancelBatchRef.current
+            ? `Stopped. Saved ${reviewedCount} reviewed game${reviewedCount === 1 ? '' : 's'}.`
+            : `Done! Reviewed ${reviewedCount}/${targets.length} game${targets.length === 1 ? '' : 's'}.`
+        );
+      } finally {
+        setBatchReviewing(false);
+        setBatchProgress(null);
+      }
+    },
+    [batchDepth, batchReviewing, engineSettings, onUpdateGameSummary]
+  );
+
+  const handleSyncAndReviewOnline = useCallback(async () => {
+    if (batchSyncing || batchReviewing || !isOnline) return;
+    setBatchSyncing(true);
+    setBatchStatusText('Fetching up to 100 recent games from Chess.com & Lichess…');
+    try {
+      const res = await syncRecentOnlineGames({
+        chessComUsername: profile.chessComUsername,
+        lichessUsername: profile.lichessUsername,
+        maxPerPlatform: 100,
+        existingGames: savedGames,
+      });
+      if ((res.importedGames.length > 0 || res.removedCount > 0) && onMergeSavedGames) {
+        onMergeSavedGames(res.mergedGames);
+      }
+      const errNote = res.errors.length > 0 ? ` (${res.errors.join(' · ')})` : '';
+      const prunedNote = res.removedCount > 0 ? ` · ${res.removedCount} older removed` : '';
+      const newToReview = res.newlyAddedGames;
+      setBatchStatusText(
+        `Synced ${res.chessComCount} Chess.com · ${res.lichessCount} Lichess (${res.addedCount} new${prunedNote})${
+          newToReview.length === 0 ? ' — no new games to review' : ''
+        }${errNote}`
+      );
+      setBatchSyncing(false);
+      if (newToReview.length > 0 && engineSettings) {
+        await runBatchReview(newToReview);
+      }
+    } catch (err) {
+      setBatchStatusText(err instanceof Error ? err.message : 'Failed to sync online games.');
+      setBatchSyncing(false);
+    }
+  }, [
+    batchReviewing,
+    batchSyncing,
+    engineSettings,
+    isOnline,
+    onMergeSavedGames,
+    profile.chessComUsername,
+    profile.lichessUsername,
+    runBatchReview,
+    savedGames,
+  ]);
 
   const analyticsGames = useMemo(() => {
     if (statsScope === 'online') return onlineGames;
@@ -598,18 +737,18 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg h-full v3-drawer border-l flex flex-col shadow-2xl overflow-hidden"
+        className="w-full max-w-lg h-full app-drawer border-l flex flex-col shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <header
-          className="px-4 flex items-center justify-between gap-2 border-b v3-border-subtle shrink-0 pt-[env(safe-area-inset-top)]"
+          className="px-4 flex items-center justify-between gap-2 border-b app-border-subtle shrink-0 pt-[env(safe-area-inset-top)]"
           style={{minHeight: 'calc(52px + env(safe-area-inset-top))'}}
         >
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[38px] px-2 -ml-2 rounded-lg inline-flex items-center gap-1.5 text-sm font-semibold v3-hover"
+            className="min-h-[38px] px-2 -ml-2 rounded-lg inline-flex items-center gap-1.5 text-sm font-semibold app-hover"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Back</span>
@@ -623,7 +762,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                   type="button"
                   onClick={() => void refreshOnline(true)}
                   disabled={!isOnline || loadingOnline}
-                  className="min-h-[36px] min-w-[36px] rounded-lg inline-flex items-center justify-center v3-muted v3-hover disabled:opacity-40"
+                  className="min-h-[36px] min-w-[36px] rounded-lg inline-flex items-center justify-center app-muted app-hover disabled:opacity-40"
                   title="Refresh online data"
                 >
                   {loadingOnline ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
@@ -632,7 +771,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
             <button
               type="button"
               onClick={onEditProfile}
-              className="min-h-[34px] px-3 rounded-lg v3-card text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-85"
+              className="min-h-[34px] px-3 rounded-lg app-card text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-85"
             >
               <Edit3 className="w-3.5 h-3.5" />
               <span>Edit</span>
@@ -648,12 +787,12 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
               <img
                 src={profile.avatarDataUrl}
                 alt={profile.username || 'Profile'}
-                className="w-16 h-16 rounded-2xl object-cover shrink-0 border v3-border"
+                className="w-16 h-16 rounded-2xl object-cover shrink-0 border app-border"
               />
             ) : (
               <div
-                className="w-16 h-16 rounded-2xl shrink-0 v3-accent-soft font-display text-xl font-bold flex items-center justify-center"
-                style={{color: 'var(--v3-primary)'}}
+                className="w-16 h-16 rounded-2xl shrink-0 app-accent-soft font-display text-xl font-bold flex items-center justify-center"
+                style={{color: 'var(--app-primary)'}}
               >
                 {getInitials(profile.username || 'You')}
               </div>
@@ -665,7 +804,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                 </h2>
                 {fed && <span className="text-base leading-none" title={fed.name}>{fed.flag}</span>}
               </div>
-              <div className="text-xs v3-muted flex items-center gap-1.5 flex-wrap">
+              <div className="text-xs app-muted flex items-center gap-1.5 flex-wrap">
                 {fed && <span>{fed.name}</span>}
                 {profile.chessComUsername && (
                   <>
@@ -687,7 +826,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
           </div>
 
           {/* 4-tab bar: Stats · Games · Online · Following */}
-          <div className="flex items-center gap-5 border-b v3-border-subtle overflow-x-auto thin-scroll">
+          <div className="flex items-center gap-5 border-b app-border-subtle overflow-x-auto thin-scroll">
             {(
               [
                 {id: 'stats', label: 'Stats'},
@@ -703,8 +842,8 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                 className="pb-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0"
                 style={
                   tab === t.id
-                    ? {borderColor: 'var(--v3-primary)', color: 'var(--v3-text)'}
-                    : {borderColor: 'transparent', color: 'var(--v3-muted)'}
+                    ? {borderColor: 'var(--app-primary)', color: 'var(--app-text)'}
+                    : {borderColor: 'transparent', color: 'var(--app-muted)'}
                 }
               >
                 {t.label}
@@ -734,15 +873,15 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
           {/* TAB 2: MY GAMES (This App vs Online Apps) */}
           {tab === 'games' && (
             <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl v3-card">
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl app-card">
                 <button
                   type="button"
                   onClick={() => setGamesScope('app')}
                   className="min-h-[34px] rounded-lg text-xs font-semibold transition-colors"
                   style={
                     gamesScope === 'app'
-                      ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                      : {color: 'var(--v3-muted)'}
+                      ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                      : {color: 'var(--app-muted)'}
                   }
                 >
                   This App ({appGames.length})
@@ -753,8 +892,8 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                   className="min-h-[34px] rounded-lg text-xs font-semibold transition-colors"
                   style={
                     gamesScope === 'online'
-                      ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                      : {color: 'var(--v3-muted)'}
+                      ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                      : {color: 'var(--app-muted)'}
                   }
                 >
                   Online Apps
@@ -767,25 +906,25 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                     <button
                       type="button"
                       onClick={onResumePartial}
-                      className="w-full min-h-[48px] px-3 rounded-xl v3-accent-soft flex items-center justify-between gap-2 text-left hover:opacity-90 transition-opacity"
+                      className="w-full min-h-[48px] px-3 rounded-xl app-accent-soft flex items-center justify-between gap-2 text-left hover:opacity-90 transition-opacity"
                     >
                       <div className="min-w-0">
                         <div className="text-xs font-semibold">Resume in-progress game</div>
                         <div className="text-[11px] opacity-80 truncate">{partialLabel}</div>
                       </div>
-                      <Play className="w-4 h-4 shrink-0" style={{color: 'var(--v3-primary)'}} />
+                      <Play className="w-4 h-4 shrink-0" style={{color: 'var(--app-primary)'}} />
                     </button>
                   )}
 
                   <div className="flex items-center gap-2">
                     <div className="relative flex-1">
-                      <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 v3-muted pointer-events-none" />
+                      <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 app-muted pointer-events-none" />
                       <input
                         type="text"
                         value={gameQuery}
                         onChange={(e) => setGameQuery(e.target.value)}
                         placeholder="Search your games…"
-                        className="w-full min-h-[36px] pl-8 pr-3 rounded-lg text-xs v3-input"
+                        className="w-full min-h-[36px] pl-8 pr-3 rounded-lg text-xs app-input"
                       />
                     </div>
                     {onOpenImport && (
@@ -793,7 +932,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                         type="button"
                         onClick={onOpenImport}
                         title="Import PGN / FEN"
-                        className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg v3-card v3-muted hover:opacity-85"
+                        className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg app-card app-muted hover:opacity-85"
                       >
                         <Upload className="w-3.5 h-3.5" />
                       </button>
@@ -803,7 +942,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                         type="button"
                         onClick={onExportCurrentPgn}
                         title="Export current PGN"
-                        className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg v3-card v3-muted hover:opacity-85"
+                        className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg app-card app-muted hover:opacity-85"
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
@@ -813,7 +952,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                         type="button"
                         onClick={() => setConfirmClearGames(true)}
                         title="Clear all saved games"
-                        className="min-h-[36px] px-2.5 inline-flex items-center gap-1 rounded-lg v3-card text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0"
+                        className="min-h-[36px] px-2.5 inline-flex items-center gap-1 rounded-lg app-card text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>Clear</span>
@@ -827,7 +966,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                         <div className="text-xs font-bold text-rose-700 dark:text-rose-300">
                           Clear all {appGames.length} saved game{appGames.length === 1 ? '' : 's'}?
                         </div>
-                        <p className="text-[11px] v3-muted mt-0.5 leading-snug">
+                        <p className="text-[11px] app-muted mt-0.5 leading-snug">
                           This permanently deletes your saved Shatranj game history on this device so you can start fresh.
                         </p>
                       </div>
@@ -835,7 +974,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setConfirmClearGames(false)}
-                          className="min-h-[32px] px-3 rounded-lg text-xs font-semibold v3-card hover:opacity-90"
+                          className="min-h-[32px] px-3 rounded-lg text-xs font-semibold app-card hover:opacity-90"
                         >
                           Cancel
                         </button>
@@ -858,27 +997,64 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                   )}
 
                   {filteredAppGames.length === 0 ? (
-                    <div className="py-10 text-center text-xs v3-muted">
+                    <div className="py-10 text-center text-xs app-muted">
                       {appGames.length === 0
                         ? 'No games played on Shatranj yet. Finish a game or import a PGN to build your history.'
                         : 'No games match your search.'}
                     </div>
                   ) : (
-                    <div className="divide-y v3-border-subtle">
+                    <div className="divide-y app-border-subtle">
                       {filteredAppGames.map((g) => (
                         <div key={g.id} className="py-2 flex items-center gap-2">
-                          <button
-                            type="button"
+                          <div
+                            role="button"
+                            tabIndex={0}
                             onClick={() => onLoadGame(g)}
-                            className="flex-1 min-w-0 text-left space-y-0.5 rounded-lg px-1 -mx-1 py-1 v3-hover"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                onLoadGame(g);
+                              }
+                            }}
+                            className="flex-1 min-w-0 cursor-pointer text-left space-y-0.5 rounded-lg px-1 -mx-1 py-1 app-hover"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[13px] font-semibold truncate">
-                                {g.white} <span className="opacity-40 font-normal">vs</span> {g.black}
+                              <span className="text-[13px] font-semibold truncate flex items-center gap-1 min-w-0">
+                                {onOpenPlayerProfile && !isGenericPlayerLabel(g.white) ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const resolved = resolveFollowedPlayerByName(g.white, followedPlayers);
+                                      if (resolved) onOpenPlayerProfile(resolved);
+                                    }}
+                                    className="truncate hover:underline text-left"
+                                  >
+                                    {g.white}
+                                  </button>
+                                ) : (
+                                  <span className="truncate">{g.white}</span>
+                                )}
+                                <span className="opacity-40 font-normal shrink-0">vs</span>
+                                {onOpenPlayerProfile && !isGenericPlayerLabel(g.black) ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const resolved = resolveFollowedPlayerByName(g.black, followedPlayers);
+                                      if (resolved) onOpenPlayerProfile(resolved);
+                                    }}
+                                    className="truncate hover:underline text-left"
+                                  >
+                                    {g.black}
+                                  </button>
+                                ) : (
+                                  <span className="truncate">{g.black}</span>
+                                )}
                               </span>
                               <span className="font-mono text-xs font-bold tabular-nums shrink-0">{g.result}</span>
                             </div>
-                            <div className="text-[11px] v3-muted flex items-center gap-1.5 truncate tabular-nums">
+                            <div className="text-[11px] app-muted flex items-center gap-1.5 truncate tabular-nums">
                               <span>{g.date}</span>
                               <span>·</span>
                               <span>{g.moveCount}m</span>
@@ -900,13 +1076,13 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                                 </>
                               )}
                             </div>
-                          </button>
+                          </div>
                           {onDeleteGame && (
                             <button
                               type="button"
                               onClick={() => onDeleteGame(g.id)}
                               aria-label="Delete game"
-                              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg v3-muted hover:text-rose-500 hover:bg-rose-500/10 shrink-0"
+                              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg app-muted hover:text-rose-500 hover:bg-rose-500/10 shrink-0"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -918,47 +1094,217 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                 </>
               ) : !onlineSeed ? (
                 <div className="py-10 text-center space-y-3">
-                  <p className="text-xs v3-muted">
+                  <p className="text-xs app-muted">
                     Link your Chess.com or Lichess username in your profile to browse your online games here.
                   </p>
                   <button
                     type="button"
                     onClick={onEditProfile}
-                    className="min-h-[36px] px-4 rounded-xl v3-primary-btn text-xs font-semibold"
+                    className="min-h-[36px] px-4 rounded-xl app-primary-btn text-xs font-semibold"
                   >
                     Link accounts
                   </button>
                 </div>
-              ) : loadingOnline && filteredOnlineGames.length === 0 ? (
-                <div className="py-8 flex items-center justify-center gap-2 text-xs v3-muted">
-                  <Loader2 className="w-4 h-4 animate-spin" style={{color: 'var(--v3-primary)'}} />
-                  <span>Loading Chess.com &amp; Lichess games…</span>
-                </div>
-              ) : filteredOnlineGames.length === 0 ? (
-                <div className="py-8 text-center text-xs v3-muted">
-                  {isOnline ? 'No recent online games found.' : 'Offline — connect to fetch online games.'}
-                </div>
               ) : (
-                <div className="divide-y v3-border-subtle">
-                  {filteredOnlineGames.map((g) => (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() => onLoadGame(g)}
-                      className="w-full py-2.5 flex items-center justify-between gap-2 text-left v3-hover rounded-lg px-1 -mx-1"
-                    >
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="text-[13px] font-semibold truncate">
-                          {g.white} <span className="opacity-40 font-normal">vs</span> {g.black}
+                <div className="space-y-3">
+                  {/* Sync & Batch Review Card (cap 100 Chess.com + 100 Lichess) */}
+                  {onMergeSavedGames && engineSettings && (
+                    <div className="p-3 rounded-xl app-card space-y-2.5 border app-border-subtle">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold">
+                            Import &amp; Review (up to 100 each)
+                          </div>
+                          <div className="text-[10.5px] app-muted truncate">
+                            {engineSettings.backend === 'full-stockfish'
+                              ? FULL_STOCKFISH_LABEL
+                              : 'Lichess Cloud NNUE + Stockfish'}
+                            {savedOnlineGames.length > 0
+                              ? ` · ${savedOnlineGames.length - unreviewedOnlineGames.length}/${savedOnlineGames.length} reviewed`
+                              : ''}
+                          </div>
                         </div>
-                        <div className="text-[11px] v3-muted truncate tabular-nums">
-                          {g.source === 'chess.com' ? 'Chess.com' : 'Lichess'} · {g.date} · {g.moveCount}m
-                          {g.openingName ? ` · ${g.openingName}` : ''}
+                        <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg app-surface-subtle shrink-0">
+                          {([8, 10, 12] as const).map((d) => (
+                            <button
+                              key={d}
+                              type="button"
+                              disabled={batchReviewing || batchSyncing}
+                              onClick={() => setBatchDepth(d)}
+                              className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold disabled:opacity-50"
+                              style={
+                                batchDepth === d
+                                  ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                                  : {color: 'var(--app-muted)'}
+                              }
+                            >
+                              d{d}
+                            </button>
+                          ))}
                         </div>
                       </div>
-                      <span className="font-mono text-xs font-bold shrink-0">{g.result}</span>
-                    </button>
-                  ))}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!batchReviewing ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={batchSyncing || !isOnline}
+                              onClick={() => void handleSyncAndReviewOnline()}
+                              className="flex-1 min-h-[34px] px-3 rounded-lg app-primary-btn text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                            >
+                              {batchSyncing ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <RefreshCw className="w-3.5 h-3.5" />
+                              )}
+                              <span>{batchSyncing ? 'Syncing…' : 'Sync & Review'}</span>
+                            </button>
+                            {unreviewedOnlineGames.length > 0 && (
+                              <button
+                                type="button"
+                                disabled={batchSyncing}
+                                onClick={() => void runBatchReview(unreviewedOnlineGames)}
+                                className="min-h-[34px] px-2.5 rounded-lg app-secondary-btn text-[11px] font-semibold shrink-0 disabled:opacity-50"
+                              >
+                                Review ({unreviewedOnlineGames.length})
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              cancelBatchRef.current = true;
+                            }}
+                            className="w-full min-h-[34px] px-3 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-600 dark:text-rose-400 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Stop review (keep progress)</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {batchProgress && (
+                        <div className="space-y-1">
+                          <div className="h-1.5 w-full rounded-full app-surface-subtle overflow-hidden">
+                            <div
+                              className="h-full transition-all duration-150"
+                              style={{
+                                backgroundColor: 'var(--app-primary)',
+                                width: `${Math.min(
+                                  100,
+                                  Math.round(
+                                    (((batchProgress.gameIdx - 1) +
+                                      batchProgress.moveDone / Math.max(1, batchProgress.moveTotal)) /
+                                      Math.max(1, batchProgress.gameTotal)) *
+                                      100
+                                  )
+                                )}%`,
+                              }}
+                            />
+                          </div>
+                          <div className="text-[10px] font-mono app-muted tabular-nums flex items-center justify-between">
+                            <span>
+                              Game {batchProgress.gameIdx}/{batchProgress.gameTotal}
+                            </span>
+                            <span>
+                              Move {batchProgress.moveDone}/{batchProgress.moveTotal}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {batchStatusText && (
+                        <p className="text-[10.5px] app-muted leading-snug">{batchStatusText}</p>
+                      )}
+                    </div>
+                  )}
+
+                  {loadingOnline && filteredOnlineGames.length === 0 ? (
+                    <div className="py-8 flex items-center justify-center gap-2 text-xs app-muted">
+                      <Loader2 className="w-4 h-4 animate-spin" style={{color: 'var(--app-primary)'}} />
+                      <span>Loading Chess.com &amp; Lichess games…</span>
+                    </div>
+                  ) : filteredOnlineGames.length === 0 ? (
+                    <div className="py-8 text-center text-xs app-muted">
+                      {isOnline ? 'No recent online games found.' : 'Offline — connect to fetch online games.'}
+                    </div>
+                  ) : (
+                    <div className="divide-y app-border-subtle">
+                      {filteredOnlineGames.map((g) => (
+                        <div
+                          key={g.id}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => onLoadGame(g)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onLoadGame(g);
+                            }
+                          }}
+                          className="w-full cursor-pointer py-2.5 flex items-center justify-between gap-2 text-left app-hover rounded-lg px-1 -mx-1"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="text-[13px] font-semibold truncate flex items-center gap-1">
+                              {onOpenPlayerProfile && !isGenericPlayerLabel(g.white) ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const resolved = resolveFollowedPlayerByName(g.white, followedPlayers);
+                                    if (resolved) onOpenPlayerProfile(resolved);
+                                  }}
+                                  className="truncate hover:underline text-left"
+                                >
+                                  {g.white}
+                                </button>
+                              ) : (
+                                <span className="truncate">{g.white}</span>
+                              )}
+                              <span className="opacity-40 font-normal shrink-0">vs</span>
+                              {onOpenPlayerProfile && !isGenericPlayerLabel(g.black) ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const resolved = resolveFollowedPlayerByName(g.black, followedPlayers);
+                                    if (resolved) onOpenPlayerProfile(resolved);
+                                  }}
+                                  className="truncate hover:underline text-left"
+                                >
+                                  {g.black}
+                                </button>
+                              ) : (
+                                <span className="truncate">{g.black}</span>
+                              )}
+                            </div>
+                            <div className="text-[11px] app-muted truncate tabular-nums flex items-center gap-1.5">
+                              <span>
+                                {g.source === 'chess.com' ? 'Chess.com' : 'Lichess'} · {g.date} · {g.moveCount}m
+                                {g.openingName ? ` · ${g.openingName}` : ''}
+                              </span>
+                              {g.summary && (
+                                <span
+                                  className="font-mono font-semibold shrink-0"
+                                  style={{color: 'var(--app-primary)'}}
+                                >
+                                  ·{' '}
+                                  {(g.playerColor === 'b'
+                                    ? g.summary.blackAccuracy
+                                    : g.summary.whiteAccuracy
+                                  ).toFixed(0)}
+                                  %
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <span className="font-mono text-xs font-bold shrink-0">{g.result}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -969,13 +1315,13 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
             <div className="space-y-5">
               {!onlineSeed ? (
                 <div className="py-10 text-center space-y-3">
-                  <p className="text-xs v3-muted">
+                  <p className="text-xs app-muted">
                     Link your Chess.com or Lichess username to see live ratings, peaks, and win/loss stats.
                   </p>
                   <button
                     type="button"
                     onClick={onEditProfile}
-                    className="min-h-[38px] px-4 rounded-xl v3-primary-btn text-xs font-semibold"
+                    className="min-h-[38px] px-4 rounded-xl app-primary-btn text-xs font-semibold"
                   >
                     Link accounts
                   </button>
@@ -990,8 +1336,8 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                   )}
 
                   {loadingOnline && !onlineData && (
-                    <div className="py-8 flex items-center justify-center gap-2 text-xs v3-muted">
-                      <Loader2 className="w-4 h-4 animate-spin" style={{color: 'var(--v3-primary)'}} />
+                    <div className="py-8 flex items-center justify-center gap-2 text-xs app-muted">
+                      <Loader2 className="w-4 h-4 animate-spin" style={{color: 'var(--app-primary)'}} />
                       <span>Loading your online stats…</span>
                     </div>
                   )}
@@ -1004,7 +1350,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                           href={onlineData.chessCom.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="text-[11px] v3-accent-text inline-flex items-center gap-1 hover:underline"
+                          className="text-[11px] app-accent-text inline-flex items-center gap-1 hover:underline"
                         >
                           Profile <ExternalLink className="w-3 h-3" />
                         </a>
@@ -1013,14 +1359,14 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                         {onlineData.chessCom.ratings.map((r) => (
                           <div
                             key={r.label}
-                            className="p-3 rounded-xl v3-card"
+                            className="p-3 rounded-xl app-card"
                           >
-                            <div className="flex justify-between text-[11px] v3-muted">
+                            <div className="flex justify-between text-[11px] app-muted">
                               <span>{r.label}</span>
                               {r.best ? <span className="font-mono">Peak {r.best}</span> : null}
                             </div>
                             <div className="font-mono text-lg font-bold tabular-nums">{r.rating ?? '—'}</div>
-                            <div className="text-[10.5px] font-mono v3-muted tabular-nums">
+                            <div className="text-[10.5px] font-mono app-muted tabular-nums">
                               {r.wins}W / {r.draws}D / {r.losses}L
                             </div>
                           </div>
@@ -1037,7 +1383,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                           href={onlineData.lichess.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="text-[11px] v3-accent-text inline-flex items-center gap-1 hover:underline"
+                          className="text-[11px] app-accent-text inline-flex items-center gap-1 hover:underline"
                         >
                           Profile <ExternalLink className="w-3 h-3" />
                         </a>
@@ -1046,14 +1392,14 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                         {onlineData.lichess.perfs.map((p) => (
                           <div
                             key={p.label}
-                            className="p-3 rounded-xl v3-card"
+                            className="p-3 rounded-xl app-card"
                           >
-                            <div className="flex justify-between text-[11px] v3-muted">
+                            <div className="flex justify-between text-[11px] app-muted">
                               <span>{p.label}</span>
                               {p.rd !== undefined ? <span className="font-mono">±{p.rd}</span> : null}
                             </div>
                             <div className="font-mono text-lg font-bold tabular-nums">{p.rating}</div>
-                            <div className="text-[10.5px] font-mono v3-muted tabular-nums">
+                            <div className="text-[10.5px] font-mono app-muted tabular-nums">
                               {p.games.toLocaleString()} games
                             </div>
                           </div>
@@ -1070,7 +1416,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
           {tab === 'following' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs v3-muted">
+                <span className="text-xs app-muted">
                   {followedPlayers.length === 0
                     ? 'No players followed yet'
                     : `${followedPlayers.length} ${followedPlayers.length === 1 ? 'player' : 'players'} followed`}
@@ -1082,7 +1428,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                       onOpenFindPlayer();
                       onClose();
                     }}
-                    className="min-h-[32px] px-2.5 rounded-lg v3-card text-[11px] font-semibold inline-flex items-center gap-1.5 hover:opacity-85 transition-opacity"
+                    className="min-h-[32px] px-2.5 rounded-lg app-card text-[11px] font-semibold inline-flex items-center gap-1.5 hover:opacity-85 transition-opacity"
                   >
                     <Search className="w-3.5 h-3.5" />
                     <span>Find players</span>
@@ -1092,7 +1438,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
 
               {followedPlayers.length === 0 ? (
                 <div className="py-10 text-center space-y-3">
-                  <p className="text-xs v3-muted max-w-xs mx-auto">
+                  <p className="text-xs app-muted max-w-xs mx-auto">
                     Follow grandmasters, friends, or Top 25 players to check their portraits, ratings, and recent games right here.
                   </p>
                   {onOpenFindPlayer && (
@@ -1102,14 +1448,14 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                         onOpenFindPlayer();
                         onClose();
                       }}
-                      className="min-h-[38px] px-4 rounded-xl v3-primary-btn text-xs font-semibold transition-colors"
+                      className="min-h-[38px] px-4 rounded-xl app-primary-btn text-xs font-semibold transition-colors"
                     >
                       Find players
                     </button>
                   )}
                 </div>
               ) : (
-                <div className="divide-y v3-border-subtle">
+                <div className="divide-y app-border-subtle">
                   {followedPlayers.map((p) => {
                     const pFed = getFederationInfo(p.federation);
                     const ratingCandidates = [
@@ -1135,7 +1481,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenPlayerProfile?.(p)}
-                          className="flex-1 min-w-0 flex items-center gap-3 text-left rounded-lg px-1 -mx-1 py-1 v3-hover transition-colors"
+                          className="flex-1 min-w-0 flex items-center gap-3 text-left rounded-lg px-1 -mx-1 py-1 app-hover transition-colors"
                         >
                           <PlayerAvatar
                             name={p.displayName}
@@ -1156,7 +1502,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                                 {p.displayName}
                               </span>
                             </div>
-                            <div className="text-[11px] v3-muted truncate">
+                            <div className="text-[11px] app-muted truncate">
                               {pFed ? pFed.name : ''}
                               {pFed && (p.chessComUsername || p.lichessUsername) ? ' · ' : ''}
                               {p.chessComUsername ? `CC: @${p.chessComUsername}` : ''}
@@ -1170,11 +1516,11 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                               <div className="font-mono text-xs font-bold tabular-nums">
                                 {primaryRating.val}
                               </div>
-                              <div className="text-[10px] v3-muted">{primaryRating.label}</div>
+                              <div className="text-[10px] app-muted">{primaryRating.label}</div>
                             </div>
                           )}
                           {onOpenPlayerProfile && (
-                            <ChevronRight className="w-4 h-4 v3-muted shrink-0" />
+                            <ChevronRight className="w-4 h-4 app-muted shrink-0" />
                           )}
                         </button>
                         {onToggleFollow && (
@@ -1183,7 +1529,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                             onClick={() => onToggleFollow(p)}
                             aria-label={`Unfollow ${p.displayName}`}
                             title={`Unfollow ${p.displayName}`}
-                            className="min-h-[36px] min-w-[36px] rounded-lg inline-flex items-center justify-center v3-muted hover:text-rose-500 hover:bg-rose-500/10 transition-colors shrink-0"
+                            className="min-h-[36px] min-w-[36px] rounded-lg inline-flex items-center justify-center app-muted hover:text-rose-500 hover:bg-rose-500/10 transition-colors shrink-0"
                           >
                             <UserMinus className="w-4 h-4" />
                           </button>
@@ -1263,17 +1609,17 @@ const OpeningPerformanceSection: React.FC<{games: SavedGame[]}> = ({games}) => {
   if (totalNamed === 0) return null;
 
   return (
-    <div className="rounded-2xl v3-card p-3.5 space-y-3">
+    <div className="rounded-2xl app-card p-3.5 space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div>
           <h3 className="text-xs font-bold uppercase tracking-wider">
             Opening Performance
           </h3>
-          <p className="text-[11px] v3-muted">
+          <p className="text-[11px] app-muted">
             Score % = (Wins + ½ Draws) / Games
           </p>
         </div>
-        <div className="flex items-center gap-1 p-0.5 rounded-lg" style={{backgroundColor: 'var(--v3-surface)'}}>
+        <div className="flex items-center gap-1 p-0.5 rounded-lg" style={{backgroundColor: 'var(--app-surface)'}}>
           {(
             [
               {id: 'all', label: 'All'},
@@ -1288,8 +1634,8 @@ const OpeningPerformanceSection: React.FC<{games: SavedGame[]}> = ({games}) => {
               className="px-2 py-1 rounded-md text-[10px] font-semibold transition-colors"
               style={
                 filter === opt.id
-                  ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                  : {color: 'var(--v3-muted)'}
+                  ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                  : {color: 'var(--app-muted)'}
               }
             >
               {opt.label}
@@ -1314,11 +1660,11 @@ const OpeningPerformanceSection: React.FC<{games: SavedGame[]}> = ({games}) => {
             style={
               sortBy === opt.id
                 ? {
-                    borderColor: 'var(--v3-primary-border)',
-                    backgroundColor: 'var(--v3-primary-soft)',
-                    color: 'var(--v3-primary)',
+                    borderColor: 'var(--app-primary-border)',
+                    backgroundColor: 'var(--app-primary-soft)',
+                    color: 'var(--app-primary)',
                   }
-                : {borderColor: 'var(--v3-border)', color: 'var(--v3-muted)'}
+                : {borderColor: 'var(--app-border)', color: 'var(--app-muted)'}
             }
           >
             {opt.label}
@@ -1327,7 +1673,7 @@ const OpeningPerformanceSection: React.FC<{games: SavedGame[]}> = ({games}) => {
       </div>
 
       {rows.length === 0 ? (
-        <div className="py-4 text-center text-xs v3-muted">
+        <div className="py-4 text-center text-xs app-muted">
           No rated opening games for this filter yet.
         </div>
       ) : (
@@ -1343,24 +1689,24 @@ const OpeningPerformanceSection: React.FC<{games: SavedGame[]}> = ({games}) => {
                     {r.openingName}
                   </span>
                   <div className="flex items-center gap-2 shrink-0 font-mono text-[11px] tabular-nums">
-                    <span className="v3-muted">
+                    <span className="app-muted">
                       {r.games}g · {r.wins}W/{r.draws}D/{r.losses}L
                     </span>
                     <span
                       className={`font-bold ${
                         r.winRate <= 40 ? 'text-rose-500' : ''
                       }`}
-                      style={r.winRate >= 55 ? {color: 'var(--v3-primary)'} : undefined}
+                      style={r.winRate >= 55 ? {color: 'var(--app-primary)'} : undefined}
                     >
                       {r.winRate}%
                     </span>
                   </div>
                 </div>
-                <div className="h-2 w-full rounded-full overflow-hidden flex" style={{backgroundColor: 'var(--v3-border)'}}>
+                <div className="h-2 w-full rounded-full overflow-hidden flex" style={{backgroundColor: 'var(--app-border)'}}>
                   {wPct > 0 && (
                     <div
                       className="h-full"
-                      style={{width: `${wPct}%`, backgroundColor: 'var(--v3-primary)'}}
+                      style={{width: `${wPct}%`, backgroundColor: 'var(--app-primary)'}}
                       title={`Wins: ${Math.round(wPct)}%`}
                     />
                   )}

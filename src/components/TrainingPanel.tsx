@@ -2,10 +2,12 @@ import React, {useState} from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Brain,
   Check,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   Eye,
   Lightbulb,
   RotateCcw,
@@ -24,13 +26,15 @@ import {
   QuizCategory,
   STRATEGY_QUIZZES,
   StrategyQuiz,
+  TrapLine,
 } from '../chess/trainingData';
+import {STUDY_GAMES, StudyGame, StudyGameCategory} from '../chess/studyGamesData';
 import {TrainingProgress} from '../chess/drillsStorage';
 
-export type TrainingSubTab = 'calc' | 'quizzes' | 'traps';
+export type TrainingSubTab = 'quizzes' | 'traps' | 'calc' | 'study';
 export type TrapMode = 'execute' | 'refute';
 
-interface V3TrainingPanelProps {
+interface TrainingPanelProps {
   subTab: TrainingSubTab;
   onSubTabChange: (tab: TrainingSubTab) => void;
   progress: TrainingProgress;
@@ -70,8 +74,12 @@ interface V3TrainingPanelProps {
   trap: OpeningTrap;
   trapIndex: number;
   trapMode: TrapMode;
+  activeTrapLine: TrapLine;
+  trapViewPly: number;
   onSelectTrapIndex: (idx: number) => void;
   onTrapModeChange: (mode: TrapMode) => void;
+  onSelectTrapLine: (lineId: string) => void;
+  onSelectTrapPly: (ply: number) => void;
   trapStatus: 'playing' | 'solved' | 'wrong';
   trapStepIndex: number;
   trapTotalSteps: number;
@@ -80,9 +88,20 @@ interface V3TrainingPanelProps {
   onToggleTrapHint: () => void;
   onRestartTrap: () => void;
   onNextTrap: () => void;
+
+  // Study Games state
+  studyCategory: 'all' | StudyGameCategory;
+  onStudyCategoryChange: (cat: 'all' | StudyGameCategory) => void;
+  studyGames: StudyGame[];
+  activeStudyGame: StudyGame;
+  studyViewPly: number;
+  onSelectStudyGame: (gameId: string) => void;
+  onSelectStudyPly: (ply: number) => void;
+  onOpenStudyInAnalyze: () => void;
+  onOpenPlayerByName?: (name: string) => void;
 }
 
-export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
+export const TrainingPanel: React.FC<TrainingPanelProps> = ({
   subTab,
   onSubTabChange,
   progress,
@@ -116,8 +135,12 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
   trap,
   trapIndex,
   trapMode,
+  activeTrapLine,
+  trapViewPly,
   onSelectTrapIndex,
   onTrapModeChange,
+  onSelectTrapLine,
+  onSelectTrapPly,
   trapStatus,
   trapStepIndex,
   trapTotalSteps,
@@ -126,6 +149,15 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
   onToggleTrapHint,
   onRestartTrap,
   onNextTrap,
+  studyCategory,
+  onStudyCategoryChange,
+  studyGames,
+  activeStudyGame,
+  studyViewPly,
+  onSelectStudyGame,
+  onSelectStudyPly,
+  onOpenStudyInAnalyze,
+  onOpenPlayerByName,
 }) => {
   const [sanInput, setSanInput] = useState('');
 
@@ -140,11 +172,12 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
   return (
     <div className="space-y-4">
       {/* Sub-navigation tabs */}
-      <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl v3-surface-subtle">
+      <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl app-surface-subtle">
         {[
-          {id: 'calc' as const, label: 'Calculate', icon: <Brain className="w-3.5 h-3.5" />},
           {id: 'quizzes' as const, label: 'Quizzes', icon: <Sparkles className="w-3.5 h-3.5" />},
           {id: 'traps' as const, label: 'Traps', icon: <ShieldAlert className="w-3.5 h-3.5" />},
+          {id: 'calc' as const, label: 'Calc', icon: <Brain className="w-3.5 h-3.5" />},
+          {id: 'study' as const, label: 'Study', icon: <BookOpen className="w-3.5 h-3.5" />},
         ].map((item) => {
           const active = subTab === item.id;
           return (
@@ -155,8 +188,8 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
               className="min-h-[36px] px-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
               style={
                 active
-                  ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                  : {color: 'var(--v3-muted)'}
+                  ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                  : {color: 'var(--app-muted)'}
               }
             >
               {item.icon}
@@ -173,25 +206,25 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
             <span className="font-semibold">
               #{calcIndex + 1}/{calcTotal} · {calcDrill.title}
             </span>
-            <span className="font-mono text-[11px]" style={{color: 'var(--v3-muted)'}}>
+            <span className="font-mono text-[11px]" style={{color: 'var(--app-muted)'}}>
               Solved {progress.calcSolvedIds.length}/{BLIND_CALC_DRILLS.length} · Streak {progress.calcStreak}
             </span>
           </div>
 
-          <div className="p-3 rounded-2xl v3-surface-subtle space-y-2">
+          <div className="p-3 rounded-2xl app-surface-subtle space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold" style={{color: 'var(--v3-primary)'}}>
+              <span className="font-semibold" style={{color: 'var(--app-primary)'}}>
                 {calcDrill.side === 'w' ? 'White to move' : 'Black to move'} · {calcDrill.solutionSan.length}-ply line
               </span>
-              <span className="text-[11px]" style={{color: 'var(--v3-muted)'}}>
+              <span className="text-[11px]" style={{color: 'var(--app-muted)'}}>
                 {calcDrill.theme}
               </span>
             </div>
-            <p className="text-xs leading-relaxed" style={{color: 'var(--v3-muted)'}}>
-              Calculate the full forced line in your head without moving pieces. Tap source &amp; destination squares on the frozen board (or enter SAN below).
+            <p className="text-xs leading-relaxed" style={{color: 'var(--app-muted)'}}>
+              Calculate the full forced line in your head without moving pieces. Tap squares on the board or enter SAN below — live progress &amp; feedback stay visible under the board.
             </p>
             {calcPendingFrom && (
-              <div className="text-[11px] font-semibold" style={{color: 'var(--v3-primary)'}}>
+              <div className="text-[11px] font-semibold" style={{color: 'var(--app-primary)'}}>
                 From square: <span className="font-mono uppercase">{calcPendingFrom}</span> — tap target square on board
               </div>
             )}
@@ -200,7 +233,7 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
           {/* Composed candidate line */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium" style={{color: 'var(--v3-muted)'}}>
+              <span className="text-xs font-medium" style={{color: 'var(--app-muted)'}}>
                 Your mental variation ({calcUserSans.length}/{calcDrill.solutionSan.length} plies)
               </span>
               <div className="flex items-center gap-1.5">
@@ -208,7 +241,7 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
                   type="button"
                   onClick={onBackspaceCalc}
                   disabled={calcUserSans.length === 0 || calcStatus !== 'composing'}
-                  className="min-h-[28px] px-2 rounded-lg v3-surface-subtle text-[11px] font-semibold disabled:opacity-40"
+                  className="min-h-[28px] px-2 rounded-lg app-surface-subtle text-[11px] font-semibold disabled:opacity-40"
                 >
                   Undo ply
                 </button>
@@ -216,7 +249,7 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
                   type="button"
                   onClick={onClearCalc}
                   aria-label="Clear variation"
-                  className="min-h-[28px] px-2 rounded-lg v3-surface-subtle text-[11px] font-semibold inline-flex items-center gap-1"
+                  className="min-h-[28px] px-2 rounded-lg app-surface-subtle text-[11px] font-semibold inline-flex items-center gap-1"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>Reset</span>
@@ -224,14 +257,14 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
               </div>
             </div>
 
-            <div className="min-h-[46px] p-2.5 rounded-2xl v3-card border flex flex-wrap items-center gap-1.5 font-mono text-xs" style={{borderColor: 'var(--v3-border-subtle)'}}>
+            <div className="min-h-[46px] p-2.5 rounded-2xl app-card border flex flex-wrap items-center gap-1.5 font-mono text-xs" style={{borderColor: 'var(--app-border-subtle)'}}>
               {calcUserSans.length === 0 ? (
-                <span className="text-[11px] font-sans" style={{color: 'var(--v3-muted)'}}>
+                <span className="text-[11px] font-sans" style={{color: 'var(--app-muted)'}}>
                   Tap squares on the frozen board or type SAN…
                 </span>
               ) : (
                 calcUserSans.map((san, idx) => (
-                  <span key={`${idx}-${san}`} className="px-2 py-0.5 rounded-lg v3-surface-subtle font-semibold">
+                  <span key={`${idx}-${san}`} className="px-2 py-0.5 rounded-lg app-surface-subtle font-semibold">
                     {idx % 2 === 0 ? `${Math.floor(idx / 2) + 1}. ` : ''}
                     {san}
                   </span>
@@ -248,11 +281,11 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
                   value={sanInput}
                   onChange={(e) => setSanInput(e.target.value)}
                   placeholder="Enter SAN (e.g. Bxf7+, Ke7)"
-                  className="flex-1 min-w-0 min-h-[38px] px-3 rounded-xl font-mono text-xs v3-input"
+                  className="flex-1 min-w-0 min-h-[38px] px-3 rounded-xl font-mono text-xs app-input"
                 />
                 <button
                   type="submit"
-                  className="min-h-[38px] px-3 rounded-xl text-xs font-semibold v3-secondary-btn shrink-0"
+                  className="min-h-[38px] px-3 rounded-xl text-xs font-semibold app-secondary-btn shrink-0"
                 >
                   Add
                 </button>
@@ -265,7 +298,7 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
               type="button"
               onClick={onVerifyCalc}
               disabled={calcUserSans.length === 0}
-              className="w-full min-h-[42px] rounded-2xl text-xs font-semibold v3-primary-btn disabled:opacity-45 inline-flex items-center justify-center gap-1.5"
+              className="w-full min-h-[42px] rounded-2xl text-xs font-semibold app-primary-btn disabled:opacity-45 inline-flex items-center justify-center gap-1.5"
             >
               <Check className="w-4 h-4" />
               <span>Verify Variation</span>
@@ -298,7 +331,7 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
                       onCalcReplayStepChange(Math.max(0, cur - 1));
                     }}
                     disabled={(calcReplayStep ?? 0) === 0}
-                    className="min-h-[32px] px-2.5 rounded-xl v3-card text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-35"
+                    className="min-h-[32px] px-2.5 rounded-xl app-card text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-35"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
                     <span>Step</span>
@@ -310,7 +343,7 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
                       onCalcReplayStepChange(Math.min(calcDrill.solutionSan.length, cur + 1));
                     }}
                     disabled={(calcReplayStep ?? 0) >= calcDrill.solutionSan.length}
-                    className="min-h-[32px] px-2.5 rounded-xl v3-card text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-35"
+                    className="min-h-[32px] px-2.5 rounded-xl app-card text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-35"
                   >
                     <span>Play Line</span>
                     <ChevronRight className="w-3.5 h-3.5" />
@@ -322,7 +355,7 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
                     <button
                       type="button"
                       onClick={onClearCalc}
-                      className="min-h-[32px] px-3 rounded-xl v3-secondary-btn text-xs font-semibold"
+                      className="min-h-[32px] px-3 rounded-xl app-secondary-btn text-xs font-semibold"
                     >
                       Retry
                     </button>
@@ -330,7 +363,7 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectCalcIndex((calcIndex + 1) % calcTotal)}
-                    className="min-h-[32px] px-3 rounded-xl v3-primary-btn text-xs font-semibold inline-flex items-center gap-1"
+                    className="min-h-[32px] px-3 rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center gap-1"
                   >
                     <span>Next</span>
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -353,14 +386,14 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
                   className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left text-xs transition-colors"
                   style={
                     active
-                      ? {backgroundColor: 'var(--v3-primary-soft)', color: 'var(--v3-primary)'}
-                      : {backgroundColor: 'var(--v3-surface-subtle)'}
+                      ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}
+                      : {backgroundColor: 'var(--app-surface-subtle)'}
                   }
                 >
                   <span className="font-semibold truncate">
                     {i + 1}. {d.title}
                   </span>
-                  <span className="text-[11px] shrink-0 flex items-center gap-1" style={{color: 'var(--v3-muted)'}}>
+                  <span className="text-[11px] shrink-0 flex items-center gap-1" style={{color: 'var(--app-muted)'}}>
                     <span>{d.solutionSan.length}p</span>
                     {solved && <Check className="w-3.5 h-3.5 text-emerald-500" />}
                   </span>
@@ -378,7 +411,7 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
             <span className="font-semibold">
               {quiz.category} · {quizFilteredIndex + 1}/{quizFilteredCount}
             </span>
-            <span className="font-mono text-[11px]" style={{color: 'var(--v3-muted)'}}>
+            <span className="font-mono text-[11px]" style={{color: 'var(--app-muted)'}}>
               Mastered {progress.quizSolvedIds.length}/{STRATEGY_QUIZZES.length}
             </span>
           </div>
@@ -395,8 +428,8 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
                   className="min-h-[30px] px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
                   style={
                     active
-                      ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                      : {backgroundColor: 'var(--v3-surface-subtle)', color: 'var(--v3-muted)'}
+                      ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                      : {backgroundColor: 'var(--app-surface-subtle)', color: 'var(--app-muted)'}
                   }
                 >
                   {cat}
@@ -405,14 +438,14 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
             })}
           </div>
 
-          <div className="p-3 rounded-2xl v3-surface-subtle space-y-2">
+          <div className="p-3 rounded-2xl app-surface-subtle space-y-2">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold">{quiz.title}</h3>
               {progress.quizSolvedIds.includes(quiz.id) && (
                 <Check className="w-4 h-4 text-emerald-500 shrink-0" />
               )}
             </div>
-            <p className="text-xs leading-relaxed" style={{color: 'var(--v3-text)'}}>
+            <p className="text-xs leading-relaxed" style={{color: 'var(--app-text)'}}>
               {quiz.prompt}
             </p>
           </div>
@@ -422,8 +455,8 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
               {quiz.choices.map((choice, idx) => {
                 const isSelected = quizSelectedChoice === idx;
                 const isCorrect = idx === quiz.correctChoiceIndex;
-                let cls = 'v3-card hover:opacity-90 border';
-                let style: React.CSSProperties = {borderColor: 'var(--v3-border-subtle)'};
+                let cls = 'app-card hover:opacity-90 border';
+                let style: React.CSSProperties = {borderColor: 'var(--app-border-subtle)'};
                 if (quizStatus !== 'playing') {
                   if (isCorrect) {
                     cls = 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300';
@@ -451,8 +484,8 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
               })}
             </div>
           ) : (
-            <div className="p-3 rounded-2xl border text-xs flex items-center justify-between gap-2" style={{borderColor: 'var(--v3-border-subtle)'}}>
-              <span className="font-medium" style={{color: 'var(--v3-muted)'}}>
+            <div className="p-3 rounded-2xl border text-xs flex items-center justify-between gap-2" style={{borderColor: 'var(--app-border-subtle)'}}>
+              <span className="font-medium" style={{color: 'var(--app-muted)'}}>
                 {quizStatus === 'playing'
                   ? `Play ${quiz.orientation === 'w' ? 'White' : 'Black'}'s best move directly on the board`
                   : quizStatus === 'correct'
@@ -463,9 +496,9 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
                 <button
                   type="button"
                   onClick={onToggleQuizIdeas}
-                  className="min-h-[30px] px-2.5 rounded-xl v3-surface-subtle text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+                  className="min-h-[30px] px-2.5 rounded-xl app-surface-subtle text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
                 >
-                  <Eye className="w-3.5 h-3.5" style={{color: 'var(--v3-primary)'}} />
+                  <Eye className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
                   <span>{quizShowIdeas ? 'Hide Ideas' : 'Key Squares'}</span>
                 </button>
               ) : null}
@@ -495,7 +528,7 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
                     type="button"
                     onClick={onToggleQuizIdeas}
                     className="text-[11px] font-semibold hover:underline"
-                    style={{color: 'var(--v3-primary)'}}
+                    style={{color: 'var(--app-primary)'}}
                   >
                     {quizShowIdeas ? 'Hide Arrows' : 'Show Board Ideas'}
                   </button>
@@ -509,7 +542,7 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
             <button
               type="button"
               onClick={() => onSelectQuizIndex((quizFilteredIndex - 1 + quizFilteredCount) % quizFilteredCount)}
-              className="min-h-[38px] px-3 rounded-xl v3-surface-subtle text-xs font-semibold inline-flex items-center gap-1"
+              className="min-h-[38px] px-3 rounded-xl app-surface-subtle text-xs font-semibold inline-flex items-center gap-1"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Prev</span>
@@ -518,7 +551,7 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
               <button
                 type="button"
                 onClick={onRetryQuiz}
-                className="min-h-[38px] px-3 rounded-xl v3-secondary-btn text-xs font-semibold inline-flex items-center gap-1"
+                className="min-h-[38px] px-3 rounded-xl app-secondary-btn text-xs font-semibold inline-flex items-center gap-1"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Retry</span>
@@ -527,7 +560,7 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
             <button
               type="button"
               onClick={onNextQuiz}
-              className="min-h-[38px] px-4 rounded-xl v3-primary-btn text-xs font-semibold inline-flex items-center gap-1 ml-auto"
+              className="min-h-[38px] px-4 rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center gap-1 ml-auto"
             >
               <span>Next Quiz</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -547,8 +580,8 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
               className="min-h-[38px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
               style={
                 trapMode === 'execute'
-                  ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                  : {backgroundColor: 'var(--v3-surface-subtle)', color: 'var(--v3-text)'}
+                  ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                  : {backgroundColor: 'var(--app-surface-subtle)', color: 'var(--app-text)'}
               }
             >
               <Swords className="w-3.5 h-3.5" />
@@ -560,8 +593,8 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
               className="min-h-[38px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
               style={
                 trapMode === 'refute'
-                  ? {backgroundColor: 'var(--v3-primary)', color: 'var(--v3-primary-ink)'}
-                  : {backgroundColor: 'var(--v3-surface-subtle)', color: 'var(--v3-text)'}
+                  ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                  : {backgroundColor: 'var(--app-surface-subtle)', color: 'var(--app-text)'}
               }
             >
               <ShieldAlert className="w-3.5 h-3.5" />
@@ -569,46 +602,118 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
             </button>
           </div>
 
-          <div className="p-3 rounded-2xl v3-surface-subtle space-y-1.5">
+          <div className="p-3 rounded-2xl app-surface-subtle space-y-1.5">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-bold">
                 {trap.eco} · {trap.name}
               </span>
-              <span className="font-mono text-[11px]" style={{color: 'var(--v3-muted)'}}>
+              <span className="font-mono text-[11px]" style={{color: 'var(--app-muted)'}}>
                 Step {Math.min(trapStepIndex, trapTotalSteps)}/{trapTotalSteps}
               </span>
             </div>
-            <p className="text-xs leading-relaxed" style={{color: 'var(--v3-muted)'}}>
-              {trapMode === 'execute' ? trap.summary : trap.keyIdea}
+            <p className="text-xs leading-relaxed" style={{color: 'var(--app-muted)'}}>
+              {activeTrapLine.summary}
             </p>
-            <div className="text-xs font-semibold pt-0.5" style={{color: 'var(--v3-primary)'}}>
+            <div className="text-xs font-semibold pt-0.5" style={{color: 'var(--app-primary)'}}>
               {trapPromptText}
             </div>
           </div>
 
+          {/* All Lines for This Trap (Execute + Refute sidelines) */}
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-semibold" style={{color: 'var(--app-muted)'}}>
+              Trap Lines &amp; Defenses ({trap.lines.length})
+            </div>
+            <div className="space-y-1 max-h-[148px] overflow-y-auto thin-scroll pr-0.5">
+              {trap.lines.map((line) => {
+                const isSelected = line.id === activeTrapLine.id;
+                return (
+                  <button
+                    key={line.id}
+                    type="button"
+                    onClick={() => onSelectTrapLine(line.id)}
+                    className="w-full px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-left text-xs transition-colors"
+                    style={
+                      isSelected
+                        ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}
+                        : {backgroundColor: 'var(--app-surface-subtle)'}
+                    }
+                  >
+                    <span className="font-medium truncate">{line.name}</span>
+                    <span
+                      className={`text-[10px] font-semibold uppercase tracking-wide shrink-0 ${
+                        line.kind === 'execute' ? 'text-amber-500' : 'text-emerald-500'
+                      }`}
+                    >
+                      {line.kind === 'execute' ? 'Trap' : 'Refute'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Full Move Sequence from Starting Position (Move 0) */}
+          <div className="p-2.5 rounded-2xl app-surface-subtle space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold" style={{color: 'var(--app-muted)'}}>
+                Moves from Starting Position
+              </span>
+              <button
+                type="button"
+                onClick={() => onSelectTrapPly(0)}
+                className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold ${
+                  trapViewPly === 0 ? 'app-primary-btn' : 'app-card hover:opacity-80'
+                }`}
+              >
+                Start (0)
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-1 gap-y-1 text-xs font-mono">
+              {activeTrapLine.movesSan.map((san, idx) => {
+                const ply = idx + 1;
+                const isCurrent = trapViewPly === ply;
+                const isSetup = idx < activeTrapLine.drillStartPly;
+                return (
+                  <React.Fragment key={`${activeTrapLine.id}-${idx}`}>
+                    {idx % 2 === 0 && (
+                      <span className="text-[11px] opacity-55 pl-0.5">{Math.floor(idx / 2) + 1}.</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onSelectTrapPly(ply)}
+                      className={`px-1.5 py-0.5 rounded transition-colors ${
+                        isCurrent
+                          ? 'font-bold'
+                          : isSetup
+                          ? 'opacity-75 hover:opacity-100'
+                          : 'font-semibold hover:opacity-90'
+                      }`}
+                      style={
+                        isCurrent
+                          ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                          : isSetup
+                          ? {backgroundColor: 'transparent'}
+                          : {backgroundColor: 'var(--app-card-bg)', color: 'var(--app-text)'}
+                      }
+                      title={isSetup ? 'Opening setup move' : 'Trap / refutation move'}
+                    >
+                      {san}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          </div>
+
           {trapStatus === 'solved' && (
-            <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
+            <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-1.5">
               <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
                 {trapMode === 'execute' ? 'Trap Executed!' : 'Trap Refuted!'}
               </div>
               <p className="text-xs leading-relaxed opacity-90">
-                {trapMode === 'execute' ? trap.keyIdea : trap.summary}
+                {activeTrapLine.summary}
               </p>
-            </div>
-          )}
-
-          {trapStatus === 'wrong' && (
-            <div className="p-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-rose-500">
-                Not the trap move — try again or use Hint.
-              </span>
-              <button
-                type="button"
-                onClick={onRestartTrap}
-                className="min-h-[30px] px-2.5 rounded-lg v3-secondary-btn font-semibold shrink-0"
-              >
-                Reset
-              </button>
             </div>
           )}
 
@@ -616,15 +721,15 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
             <button
               type="button"
               onClick={onToggleTrapHint}
-              className="min-h-[36px] px-3 rounded-xl v3-surface-subtle text-xs font-semibold inline-flex items-center gap-1"
+              className="min-h-[36px] px-3 rounded-xl app-surface-subtle text-xs font-semibold inline-flex items-center gap-1"
             >
-              <Lightbulb className="w-3.5 h-3.5" style={{color: 'var(--v3-primary)'}} />
+              <Lightbulb className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
               <span>{trapShowHint ? 'Hide Hint' : 'Hint'}</span>
             </button>
             <button
               type="button"
               onClick={onRestartTrap}
-              className="min-h-[36px] px-3 rounded-xl v3-surface-subtle text-xs font-semibold inline-flex items-center gap-1"
+              className="min-h-[36px] px-3 rounded-xl app-surface-subtle text-xs font-semibold inline-flex items-center gap-1"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Restart</span>
@@ -632,7 +737,7 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
             <button
               type="button"
               onClick={onNextTrap}
-              className="min-h-[36px] px-3.5 rounded-xl v3-primary-btn text-xs font-semibold inline-flex items-center gap-1 ml-auto"
+              className="min-h-[36px] px-3.5 rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center gap-1 ml-auto"
             >
               <span>Next Trap</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -653,19 +758,194 @@ export const V3TrainingPanel: React.FC<V3TrainingPanelProps> = ({
                   className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left text-xs transition-colors"
                   style={
                     active
-                      ? {backgroundColor: 'var(--v3-primary-soft)', color: 'var(--v3-primary)'}
-                      : {backgroundColor: 'var(--v3-surface-subtle)'}
+                      ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}
+                      : {backgroundColor: 'var(--app-surface-subtle)'}
                   }
                 >
                   <div className="min-w-0">
                     <div className="font-semibold truncate">{t.name}</div>
-                    <div className="text-[11px]" style={{color: 'var(--v3-muted)'}}>
+                    <div className="text-[11px]" style={{color: 'var(--app-muted)'}}>
                       {t.eco} · {t.trapSide === 'w' ? 'White Trap' : 'Black Trap'}
                     </div>
                   </div>
-                  <div className="text-[10px] font-mono shrink-0 flex items-center gap-1.5" style={{color: 'var(--v3-muted)'}}>
+                  <div className="text-[10px] font-mono shrink-0 flex items-center gap-1.5" style={{color: 'var(--app-muted)'}}>
                     {execDone && <span className="text-emerald-500 font-bold">Exec ✓</span>}
                     {refDone && <span className="text-emerald-500 font-bold">Ref ✓</span>}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ================= STUDY GAMES (ALL-TIME, MIKHAIL TAL, SAMAY RAINA) ================= */}
+      {subTab === 'study' && (
+        <div className="space-y-3">
+          {/* Category filter chips */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ['all', `All (${STUDY_GAMES.length})`],
+                ['all_time', `All-Time (${STUDY_GAMES.filter((g) => g.category === 'all_time').length})`],
+                ['tal', `Mikhail Tal (${STUDY_GAMES.filter((g) => g.category === 'tal').length})`],
+                ['samay', `Samay Raina (${STUDY_GAMES.filter((g) => g.category === 'samay').length})`],
+              ] as const
+            ).map(([catId, label]) => {
+              const active = studyCategory === catId;
+              return (
+                <button
+                  key={catId}
+                  type="button"
+                  onClick={() => onStudyCategoryChange(catId)}
+                  className="min-h-[30px] px-2.5 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap"
+                  style={
+                    active
+                      ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                      : {backgroundColor: 'var(--app-surface-subtle)', color: 'var(--app-muted)'}
+                  }
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Study Game Card */}
+          <div className="p-3 rounded-2xl app-surface-subtle space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-bold leading-snug">{activeStudyGame.title}</div>
+                <div className="text-[11px] mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5" style={{color: 'var(--app-muted)'}}>
+                  {onOpenPlayerByName ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenPlayerByName(activeStudyGame.white)}
+                      className="font-semibold hover:underline"
+                      style={{color: 'var(--app-text)'}}
+                    >
+                      {activeStudyGame.white}
+                    </button>
+                  ) : (
+                    <span className="font-semibold" style={{color: 'var(--app-text)'}}>{activeStudyGame.white}</span>
+                  )}
+                  <span>vs</span>
+                  {onOpenPlayerByName ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenPlayerByName(activeStudyGame.black)}
+                      className="font-semibold hover:underline"
+                      style={{color: 'var(--app-text)'}}
+                    >
+                      {activeStudyGame.black}
+                    </button>
+                  ) : (
+                    <span className="font-semibold" style={{color: 'var(--app-text)'}}>{activeStudyGame.black}</span>
+                  )}
+                  <span>· {activeStudyGame.result}</span>
+                </div>
+              </div>
+              <span
+                className="px-1.5 py-0.5 rounded-lg text-[10px] font-mono font-bold shrink-0"
+                style={{backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}}
+              >
+                {activeStudyGame.eco || activeStudyGame.date.slice(0, 4)}
+              </span>
+            </div>
+
+            <div className="text-[10.5px]" style={{color: 'var(--app-muted)'}}>
+              {activeStudyGame.opening} · {activeStudyGame.event} ({activeStudyGame.date})
+            </div>
+
+            <p className="text-[11.5px] leading-relaxed opacity-90">
+              {activeStudyGame.moveNotes?.[studyViewPly] ?? activeStudyGame.summary}
+            </p>
+
+            <button
+              type="button"
+              onClick={onOpenStudyInAnalyze}
+              className="w-full min-h-[34px] px-3 rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Open in Analyze &amp; Coach</span>
+            </button>
+
+            {/* Full clickable move history from Start (0) */}
+            <div className="pt-2 border-t space-y-1.5" style={{borderColor: 'var(--app-border-subtle)'}}>
+              <div className="flex items-center justify-between text-[10.5px]" style={{color: 'var(--app-muted)'}}>
+                <span className="font-semibold">All moves from start</span>
+                <span className="font-mono tabular-nums">
+                  Move {studyViewPly}/{activeStudyGame.movesSan.length}
+                </span>
+              </div>
+              <div className="max-h-[120px] overflow-y-auto thin-scroll flex flex-wrap items-center gap-x-1 gap-y-1 text-[11px] font-mono pr-0.5">
+                <button
+                  type="button"
+                  onClick={() => onSelectStudyPly(0)}
+                  className={`px-1.5 py-0.5 rounded font-semibold ${
+                    studyViewPly === 0 ? 'app-primary-btn' : 'app-card hover:opacity-85'
+                  }`}
+                >
+                  Start
+                </button>
+                {activeStudyGame.movesSan.map((san, idx) => {
+                  const ply = idx + 1;
+                  const isCurrent = studyViewPly === ply;
+                  const hasNote = Boolean(activeStudyGame.moveNotes?.[ply]);
+                  return (
+                    <React.Fragment key={`${activeStudyGame.id}-p-${idx}`}>
+                      {idx % 2 === 0 && (
+                        <span className="text-[10px] opacity-50 pl-0.5">{Math.floor(idx / 2) + 1}.</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onSelectStudyPly(ply)}
+                        className={`px-1.5 py-0.5 rounded transition-colors ${
+                          isCurrent ? 'font-bold' : hasNote ? 'font-semibold underline decoration-dotted' : 'hover:opacity-90'
+                        }`}
+                        style={
+                          isCurrent
+                            ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                            : {backgroundColor: 'var(--app-card-bg)', color: 'var(--app-text)'}
+                        }
+                        title={activeStudyGame.moveNotes?.[ply] || `Move ${Math.floor(idx / 2) + 1}`}
+                      >
+                        {san}
+                      </button>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Study Games catalog list */}
+          <div className="space-y-1.5 max-h-[260px] overflow-y-auto thin-scroll pr-0.5">
+            {studyGames.map((g) => {
+              const active = g.id === activeStudyGame.id;
+              const catLabel =
+                g.category === 'tal' ? 'Tal' : g.category === 'samay' ? 'Samay' : 'Classic';
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => onSelectStudyGame(g.id)}
+                  className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left text-xs transition-colors"
+                  style={
+                    active
+                      ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}
+                      : {backgroundColor: 'var(--app-surface-subtle)'}
+                  }
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{g.title}</div>
+                    <div className="text-[10.5px] truncate" style={{color: 'var(--app-muted)'}}>
+                      {g.white} vs {g.black} · {g.opening}
+                    </div>
+                  </div>
+                  <div className="flex flex-col items-end shrink-0 gap-0.5">
+                    <span className="text-[10px] font-mono font-bold opacity-85">{g.result}</span>
+                    <span className="text-[9.5px] opacity-65">{catLabel}</span>
                   </div>
                 </button>
               );
