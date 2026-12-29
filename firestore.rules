@@ -100,11 +100,15 @@ service cloud.firestore {
           'moveCount',
           'source',
           'openingName',
+          'eco',
+          'startFen',
           'playerColor',
           'engineElo',
           'accuracyWhite',
           'accuracyBlack',
           'fen',
+          'summary',
+          'analyzedMoves',
           'updatedAt'
         ])
         && data.id is string && data.id == gameId && data.id.size() <= 128
@@ -118,11 +122,15 @@ service cloud.firestore {
         && isOptionalNumber(data, 'moveCount', 0, 1000)
         && isOptionalString(data, 'source', 24)
         && isOptionalString(data, 'openingName', 160)
+        && isOptionalString(data, 'eco', 16)
+        && isOptionalString(data, 'startFen', 120)
         && (!( 'playerColor' in data ) || data.playerColor in ['w', 'b'])
         && isOptionalNumber(data, 'engineElo', 100, 4000)
         && isOptionalNumber(data, 'accuracyWhite', 0, 100)
         && isOptionalNumber(data, 'accuracyBlack', 0, 100)
         && isOptionalString(data, 'fen', 120)
+        && isOptionalMap(data, 'summary')
+        && isOptionalList(data, 'analyzedMoves', 300)
         && isOptionalString(data, 'updatedAt', 40);
     }
 

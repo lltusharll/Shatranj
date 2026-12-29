@@ -9,7 +9,7 @@ interface EvalBarProps {
   hidden?: boolean;
 }
 
-export const EvalBar: React.FC<EvalBarProps> = ({score, orientation, hidden = false}) => {
+export const EvalBar: React.FC<EvalBarProps> = React.memo(({score, orientation, hidden = false}) => {
   if (hidden) {
     return null;
   }
@@ -54,4 +54,4 @@ export const EvalBar: React.FC<EvalBarProps> = ({score, orientation, hidden = fa
       </div>
     </div>
   );
-};
+});

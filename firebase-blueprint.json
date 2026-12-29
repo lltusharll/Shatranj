@@ -35,8 +35,12 @@
         "moveCount": {"type": "number"},
         "source": {"type": "string", "maxLength": 24},
         "openingName": {"type": "string", "maxLength": 160},
+        "eco": {"type": "string", "maxLength": 16},
+        "startFen": {"type": "string", "maxLength": 120},
         "playerColor": {"type": "string", "enum": ["w", "b"]},
         "engineElo": {"type": "number"},
+        "summary": {"type": "object"},
+        "analyzedMoves": {"type": "array"},
         "updatedAt": {"type": "string", "maxLength": 40}
       },
       "required": ["id", "pgn", "date", "result"]

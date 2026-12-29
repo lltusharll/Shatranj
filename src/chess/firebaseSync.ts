@@ -224,6 +224,79 @@ export function toSafeGameDocId(rawId: string): string {
   return cleaned || `game-${Date.now()}`;
 }
 
+function compactSummaryForCloud(summary: SavedGame['summary']): Record<string, unknown> | undefined {
+  if (!summary || typeof summary !== 'object') return undefined;
+  const clampCounts = (counts: unknown): Record<string, number> => {
+    const out: Record<string, number> = {};
+    if (!counts || typeof counts !== 'object') return out;
+    for (const [k, v] of Object.entries(counts as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000) {
+        out[k.slice(0, 20)] = Math.round(v);
+      }
+    }
+    return out;
+  };
+  return {
+    whiteAccuracy: Math.round(clampNum(summary.whiteAccuracy, 0, 100, 0) * 10) / 10,
+    blackAccuracy: Math.round(clampNum(summary.blackAccuracy, 0, 100, 0) * 10) / 10,
+    whiteEstElo: Math.round(clampNum(summary.whiteEstElo, 0, 4000, 0)),
+    blackEstElo: Math.round(clampNum(summary.blackEstElo, 0, 4000, 0)),
+    whiteCounts: clampCounts(summary.whiteCounts),
+    blackCounts: clampCounts(summary.blackCounts),
+  };
+}
+
+function compactAnalyzedMovesForCloud(moves: SavedGame['analyzedMoves']): Array<Record<string, unknown>> | undefined {
+  if (!Array.isArray(moves) || moves.length === 0) return undefined;
+  if (!moves.some((m) => m?.classification)) return undefined;
+  const slice = moves.slice(0, 300);
+  const compact = slice.map((m) => {
+    const entry: Record<string, unknown> = {
+      ply: Math.round(clampNum(m.ply, 1, 1000, 1)),
+      color: m.color === 'b' ? 'b' : 'w',
+      san: clampStr(m.san, 16),
+      uci: clampStr(m.uci, 10),
+      from: clampStr(m.from, 4),
+      to: clampStr(m.to, 4),
+      fenBefore: clampStr(m.fenBefore, 100),
+      fenAfter: clampStr(m.fenAfter, 100),
+    };
+    if (m.classification) entry.classification = clampStr(m.classification, 20);
+    if (m.evalBefore) entry.evalBefore = {cp: m.evalBefore.cp ?? null, mate: m.evalBefore.mate ?? null};
+    if (m.evalAfter) entry.evalAfter = {cp: m.evalAfter.cp ?? null, mate: m.evalAfter.mate ?? null};
+    if (m.bestMoveUci) entry.bestMoveUci = clampStr(m.bestMoveUci, 10);
+    if (m.bestMoveSan) entry.bestMoveSan = clampStr(m.bestMoveSan, 16);
+    if (typeof m.winProbBefore === 'number') entry.winProbBefore = Math.round(clampNum(m.winProbBefore, 0, 100, 50) * 10) / 10;
+    if (typeof m.winProbAfter === 'number') entry.winProbAfter = Math.round(clampNum(m.winProbAfter, 0, 100, 50) * 10) / 10;
+    if (typeof m.winProbLoss === 'number') entry.winProbLoss = Math.round(clampNum(m.winProbLoss, 0, 100, 0) * 10) / 10;
+    if (Array.isArray(m.bestLinePvUci) && m.bestLinePvUci.length > 0) {
+      entry.bestLinePvUci = m.bestLinePvUci.slice(0, 4).map((u) => clampStr(u, 10));
+    }
+    if (Array.isArray(m.bestLinePvSan) && m.bestLinePvSan.length > 0) {
+      entry.bestLinePvSan = m.bestLinePvSan.slice(0, 4).map((s) => clampStr(s, 16));
+    }
+    if (m.openingName) entry.openingName = clampStr(m.openingName, 120);
+    if (m.eco) entry.eco = clampStr(m.eco, 12);
+    if (typeof m.thinkTimeMs === 'number' && Number.isFinite(m.thinkTimeMs) && m.thinkTimeMs >= 0) {
+      entry.thinkTimeMs = Math.round(Math.min(m.thinkTimeMs, 3_600_000));
+    }
+    return entry;
+  });
+  // Safety guard: keep total analyzedMoves well below Firestore's 1 MB document limit
+  if (JSON.stringify(compact).length > 420_000) return undefined;
+  return compact;
+}
+
+export function shouldPreferLocalGame(local: SavedGame, cloud: SavedGame): boolean {
+  const localReviewed = Boolean(local.summary);
+  const cloudReviewed = Boolean(cloud.summary);
+  if (localReviewed && !cloudReviewed) return true;
+  const localMoves = local.analyzedMoves?.some((m) => m.classification) ? local.analyzedMoves.length : 0;
+  const cloudMoves = cloud.analyzedMoves?.some((m) => m.classification) ? cloud.analyzedMoves.length : 0;
+  if (localMoves > cloudMoves) return true;
+  return false;
+}
+
 function sanitizeSavedGameForCloud(game: SavedGame): Record<string, unknown> {
   const id = toSafeGameDocId(game.id);
   const docObj: Record<string, unknown> = {
@@ -240,12 +313,18 @@ function sanitizeSavedGameForCloud(game: SavedGame): Record<string, unknown> {
   };
   if (game.resultReason) docObj.resultReason = clampStr(game.resultReason, 80);
   if (game.openingName) docObj.openingName = clampStr(game.openingName, 160);
+  if (game.eco) docObj.eco = clampStr(game.eco, 16);
+  if (game.startFen) docObj.startFen = clampStr(game.startFen, 120);
   if (game.playerColor === 'w' || game.playerColor === 'b') docObj.playerColor = game.playerColor;
   if (typeof game.engineElo === 'number') docObj.engineElo = clampNum(game.engineElo, 100, 4000, 1200);
   const g = game as SavedGame & {accuracyWhite?: number; accuracyBlack?: number; fen?: string};
   if (typeof g.accuracyWhite === 'number') docObj.accuracyWhite = clampNum(g.accuracyWhite, 0, 100, 0);
   if (typeof g.accuracyBlack === 'number') docObj.accuracyBlack = clampNum(g.accuracyBlack, 0, 100, 0);
   if (g.fen) docObj.fen = clampStr(g.fen, 120);
+  const compactSummary = compactSummaryForCloud(game.summary);
+  if (compactSummary) docObj.summary = compactSummary;
+  const compactMoves = compactAnalyzedMovesForCloud(game.analyzedMoves);
+  if (compactMoves) docObj.analyzedMoves = compactMoves;
   return stripUndefined(docObj);
 }
 

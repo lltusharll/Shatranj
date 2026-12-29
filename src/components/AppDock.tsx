@@ -16,7 +16,7 @@ interface AppDockProps {
  * On mobile viewports it stays centered along the bottom edge; on desktop (md+)
  * users can anchor it to the bottom, left, or right edge cleanly.
  */
-export const AppDock: React.FC<AppDockProps> = ({
+export const AppDock: React.FC<AppDockProps> = React.memo(({
   activeTab,
   onSelectTab,
   hasActiveMoreTool,
@@ -107,4 +107,4 @@ export const AppDock: React.FC<AppDockProps> = ({
       </div>
     </nav>
   );
-};
+});

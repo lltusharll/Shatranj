@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   Camera,
   ChevronRight,
+  Cloud,
+  CloudOff,
   Download,
   Edit3,
   ExternalLink,
@@ -33,7 +35,8 @@ import {
 import {PlayerRating} from '../chess/rating';
 import {FULL_STOCKFISH_LABEL} from '../chess/stockfishCache';
 import {PuzzleStats, UserProfile} from '../chess/storage';
-import {EngineSettings, FollowedPlayer, GameSummaryStats, SavedGame} from '../chess/types';
+import {AnalyzedMove, EngineSettings, FollowedPlayer, GameSummaryStats, SavedGame} from '../chess/types';
+import {GameMistakeReport} from './GameMistakeReport';
 import {PlayerAvatar} from './PlayerAvatar';
 import {ProfileStatsSection} from './ProfileStatsSection';
 
@@ -425,9 +428,10 @@ interface MyProfileViewProps {
   hasPartialGame?: boolean;
   partialLabel?: string;
   isOnline: boolean;
+  cloudSynced?: boolean;
   onClose: () => void;
   onEditProfile: () => void;
-  onLoadGame: (game: SavedGame) => void;
+  onLoadGame: (game: SavedGame, initialPly?: number) => void;
   onDeleteGame?: (id: string) => void;
   onClearAllGames?: () => void;
   onResumePartial?: () => void;
@@ -435,7 +439,12 @@ interface MyProfileViewProps {
   onExportCurrentPgn?: () => void;
   engineSettings?: EngineSettings;
   onMergeSavedGames?: (games: SavedGame[]) => void;
-  onUpdateGameSummary?: (gameId: string, summary: GameSummaryStats) => void;
+  onUpdateGameSummary?: (
+    gameId: string,
+    summary: GameSummaryStats,
+    analyzedMoves?: AnalyzedMove[],
+    gameSnapshot?: SavedGame
+  ) => void;
   onOpenPlayerProfile?: (player: FollowedPlayer) => void;
   onToggleFollow?: (player: FollowedPlayer) => void;
   onOpenFindPlayer?: () => void;
@@ -450,6 +459,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
   hasPartialGame = false,
   partialLabel = '',
   isOnline,
+  cloudSynced = false,
   onClose,
   onEditProfile,
   onLoadGame,
@@ -465,7 +475,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
   onToggleFollow,
   onOpenFindPlayer,
 }) => {
-  const [tab, setTab] = useState<'stats' | 'games' | 'online' | 'following'>('stats');
+  const [tab, setTab] = useState<'stats' | 'mistakes' | 'games' | 'online' | 'following'>('stats');
   const [statsScope, setStatsScope] = useState<'app' | 'online' | 'all'>('app');
   const [gamesScope, setGamesScope] = useState<'app' | 'online'>('app');
   const [gameQuery, setGameQuery] = useState('');
@@ -616,7 +626,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
           if (cancelBatchRef.current) break;
           if (res?.summary) {
             reviewedCount += 1;
-            onUpdateGameSummary?.(game.id, res.summary);
+            onUpdateGameSummary?.(game.id, res.summary, res.analyzedMoves, game);
           }
         }
         setBatchStatusText(
@@ -825,12 +835,13 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
             </div>
           </div>
 
-          {/* 4-tab bar: Stats · Games · Online · Following */}
-          <div className="flex items-center gap-5 border-b app-border-subtle overflow-x-auto thin-scroll">
+          {/* 5-tab bar: Stats · Mistakes · Games · Online · Following */}
+          <div className="flex items-center gap-4 border-b app-border-subtle overflow-x-auto thin-scroll">
             {(
               [
                 {id: 'stats', label: 'Stats'},
-                {id: 'games', label: `My Games (${appGames.length})`},
+                {id: 'mistakes', label: 'Mistakes'},
+                {id: 'games', label: `Games (${savedGames.length})`},
                 {id: 'online', label: 'Online'},
                 {id: 'following', label: `Following (${followedPlayers.length})`},
               ] as const
@@ -868,6 +879,21 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
               />
               <OpeningPerformanceSection games={appGames} />
             </div>
+          )}
+
+          {/* TAB 2: COMBINED MISTAKE & IMPROVEMENT ANALYSIS */}
+          {tab === 'mistakes' && (
+            <GameMistakeReport
+              games={savedGames}
+              playerRating={playerRating.rating}
+              cloudSynced={cloudSynced}
+              isOnline={isOnline}
+              onOpenMoment={(game, ply) => onLoadGame(game, ply)}
+              onGoToReviewOnline={() => {
+                setTab('games');
+                setGamesScope(onlineSeed ? 'online' : 'app');
+              }}
+            />
           )}
 
           {/* TAB 2: MY GAMES (This App vs Online Apps) */}
@@ -1122,6 +1148,19 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                             {savedOnlineGames.length > 0
                               ? ` · ${savedOnlineGames.length - unreviewedOnlineGames.length}/${savedOnlineGames.length} reviewed`
                               : ''}
+                          </div>
+                          <div className="text-[10.5px] app-muted flex items-center gap-1 mt-0.5">
+                            {cloudSynced && isOnline ? (
+                              <>
+                                <Cloud className="w-3 h-3 shrink-0" style={{color: 'var(--app-primary)'}} />
+                                <span>Games &amp; reviews sync to cloud</span>
+                              </>
+                            ) : (
+                              <>
+                                <CloudOff className="w-3 h-3 shrink-0" />
+                                <span>Local only — sign in to sync across devices</span>
+                              </>
+                            )}
                           </div>
                         </div>
                         <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg app-surface-subtle shrink-0">

@@ -151,7 +151,7 @@ export interface BoardCoachBarProps {
   onOpenPlayerByName?: (name: string) => void;
 }
 
-export const BoardCoachBar: React.FC<BoardCoachBarProps> = ({
+export const BoardCoachBar: React.FC<BoardCoachBarProps> = React.memo(({
   activeTab,
   isMultiplayerGame,
   isFairPlayActive = false,
@@ -1167,4 +1167,4 @@ export const BoardCoachBar: React.FC<BoardCoachBarProps> = ({
   }
 
   return null;
-};
+});

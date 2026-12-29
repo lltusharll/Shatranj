@@ -12,7 +12,7 @@ interface EvalChartProps {
   title?: string;
 }
 
-export const EvalChart: React.FC<EvalChartProps> = ({
+export const EvalChart: React.FC<EvalChartProps> = React.memo(({
   moves,
   currentPly,
   onSelectPly,
@@ -28,6 +28,66 @@ export const EvalChart: React.FC<EvalChartProps> = ({
     [moves]
   );
 
+  const width = 360;
+  const height = 84;
+  const midY = height / 2;
+  const maxCp = 700;
+  const totalPlies = Math.max(1, moves.length);
+
+  const {points, linePath, areaPath} = useMemo(() => {
+    const pts: Array<{
+      ply: number;
+      x: number;
+      y: number;
+      cp: number;
+      label: string;
+      san?: string;
+      color?: 'w' | 'b';
+      cls?: string;
+      hasEval: boolean;
+    }> = [{ply: 0, x: 0, y: midY, cp: 20, label: '+0.2', hasEval: true}];
+
+    for (const m of moves) {
+      const score = m.san.endsWith('#')
+        ? {cp: m.color === 'w' ? 10000 : -10000, mate: 0}
+        : m.evalAfter;
+      const rawCp = score ? evalToNumericCp(score) : pts[pts.length - 1].cp;
+      const clamped = Math.max(-maxCp, Math.min(maxCp, rawCp));
+      const y = midY - (clamped / maxCp) * (midY - 5);
+      const x = (m.ply / totalPlies) * width;
+      pts.push({
+        ply: m.ply,
+        x,
+        y,
+        cp: rawCp,
+        label: score ? formatEval(score) : '',
+        san: m.san,
+        color: m.color,
+        cls: m.classification,
+        hasEval: Boolean(score),
+      });
+    }
+
+    const line = pts
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+      .join(' ');
+    const area = `${line} L ${width} ${midY} L 0 ${midY} Z`;
+    return {points: pts, linePath: line, areaPath: area};
+  }, [moves, totalPlies]);
+
+  const filteredDots = useMemo(
+    () =>
+      points.filter((p) => {
+        if (p.ply === 0) return false;
+        if (filter === 'issues') return p.cls === 'blunder' || p.cls === 'mistake' || p.cls === 'miss' || p.cls === 'inaccuracy';
+        if (filter === 'strong') return p.cls === 'brilliant' || p.cls === 'great';
+        if (filter === 'w') return p.color === 'w' && p.hasEval;
+        if (filter === 'b') return p.color === 'b' && p.hasEval;
+        return p.cls === 'brilliant' || p.cls === 'blunder' || p.cls === 'mistake' || p.cls === 'great';
+      }),
+    [points, filter]
+  );
+
   if (evaluatedCount === 0) {
     return (
       <div className="h-[88px] px-3 flex flex-col items-center justify-center text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50/60 dark:bg-slate-900/40">
@@ -36,62 +96,9 @@ export const EvalChart: React.FC<EvalChartProps> = ({
     );
   }
 
-  const width = 360;
-  const height = 84;
-  const midY = height / 2;
-  const maxCp = 700;
-
-  const points: Array<{
-    ply: number;
-    x: number;
-    y: number;
-    cp: number;
-    label: string;
-    san?: string;
-    color?: 'w' | 'b';
-    cls?: string;
-    hasEval: boolean;
-  }> = [{ply: 0, x: 0, y: midY, cp: 20, label: '+0.2', hasEval: true}];
-
-  const totalPlies = Math.max(1, moves.length);
-  for (const m of moves) {
-    const score = m.san.endsWith('#')
-      ? {cp: m.color === 'w' ? 10000 : -10000, mate: 0}
-      : m.evalAfter;
-    const rawCp = score ? evalToNumericCp(score) : points[points.length - 1].cp;
-    const clamped = Math.max(-maxCp, Math.min(maxCp, rawCp));
-    const y = midY - (clamped / maxCp) * (midY - 5);
-    const x = (m.ply / totalPlies) * width;
-    points.push({
-      ply: m.ply,
-      x,
-      y,
-      cp: rawCp,
-      label: score ? formatEval(score) : '',
-      san: m.san,
-      color: m.color,
-      cls: m.classification,
-      hasEval: Boolean(score),
-    });
-  }
-
-  const linePath = points
-    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-    .join(' ');
-  const areaPath = `${linePath} L ${width} ${midY} L 0 ${midY} Z`;
-
   const displayPoint =
     points.find((p) => p.ply === (hoverPly ?? currentPly)) ?? points[points.length - 1];
   const activePoint = points.find((p) => p.ply === currentPly);
-
-  const filteredDots = points.filter((p) => {
-    if (p.ply === 0) return false;
-    if (filter === 'issues') return p.cls === 'blunder' || p.cls === 'mistake' || p.cls === 'miss' || p.cls === 'inaccuracy';
-    if (filter === 'strong') return p.cls === 'brilliant' || p.cls === 'great';
-    if (filter === 'w') return p.color === 'w' && p.hasEval;
-    if (filter === 'b') return p.color === 'b' && p.hasEval;
-    return p.cls === 'brilliant' || p.cls === 'blunder' || p.cls === 'mistake' || p.cls === 'great';
-  });
 
   const handleClick = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -252,4 +259,4 @@ export const EvalChart: React.FC<EvalChartProps> = ({
       </div>
     </div>
   );
-};
+});

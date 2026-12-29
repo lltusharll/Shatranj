@@ -66,7 +66,7 @@ import {
 } from './components/ChessBoard';
 import {EvalBar} from './components/EvalBar';
 import {EvalChart} from './components/EvalChart';
-import {PuzzlesTab, PuzzleThemeFilter} from './components/PuzzlesTab';
+import type {PuzzleThemeFilter} from './components/PuzzlesTab';
 import {
   loadTrainingProgress,
   loadWoodpeckerState,
@@ -87,9 +87,6 @@ import {
   StudyGameCategory,
   studyGameToSavedGame,
 } from './chess/studyGamesData';
-import {MyProfileView, ProfileEditorModal} from './components/MyProfileView';
-import {LoginModal} from './components/LoginModal';
-import {OnlinePlayersLobbyModal} from './components/OnlinePlayersLobbyModal';
 import {
   saveUserDataToCloud,
   saveGameToCloud,
@@ -97,6 +94,7 @@ import {
   deleteAllGamesFromCloud,
   fetchUserDataFromCloud,
   setActiveRoomIdInCloud,
+  shouldPreferLocalGame,
   toSafeGameDocId,
   subscribeToAuth,
   consumeGoogleRedirectResult,
@@ -124,6 +122,12 @@ import {ShatranjIcon} from './components/ShatranjIcon';
 import {ClassificationBadge} from './components/ClassificationBadge';
 import {sharedEngine} from './chess/engine';
 import {CLASSIFICATION_META, classifyMove, computeGameSummary, evalToNumericCp, formatEval} from './chess/classifier';
+import {
+  buildBlunderPuzzlesFromReview,
+  buildPgnFromMoves,
+  enrichReviewedMove,
+  parseGameOverDisplay,
+} from './chess/reviewHelpers';
 import {buildMoveCoachReport, explainPvLine} from './chess/explainer';
 import {detectOpening, PopularOpening} from './chess/openings';
 import {EndgameItem} from './chess/endgames';
@@ -181,8 +185,7 @@ import {
 import {DEFAULT_PLAYER_RATING, PlayerRating, updateGlicko2} from './chess/rating';
 import {hexToRgba, ThemeStudioPopover, useAppTheme, AppThemeProvider} from './components/AppTheme';
 import {AppDock, AppTab} from './components/AppDock';
-import {PracticePanel} from './components/PracticePanel';
-import {TrainingSubTab, TrapMode, TrainingPanel} from './components/TrainingPanel';
+import type {TrainingSubTab, TrapMode} from './components/TrainingPanel';
 import {
   LiveCoachFeedback,
   RepertoireDrillBoardStatus,
@@ -211,7 +214,30 @@ const SettingsModal = lazy(() =>
 const GamesPanel = lazy(() =>
   import('./components/GamesPanel').then((m) => ({default: m.GamesPanel}))
 );
-import {BotSelectModal} from './components/BotSelectModal';
+const MyProfileView = lazy(() =>
+  import('./components/MyProfileView').then((m) => ({default: m.MyProfileView}))
+);
+const ProfileEditorModal = lazy(() =>
+  import('./components/MyProfileView').then((m) => ({default: m.ProfileEditorModal}))
+);
+const LoginModal = lazy(() =>
+  import('./components/LoginModal').then((m) => ({default: m.LoginModal}))
+);
+const OnlinePlayersLobbyModal = lazy(() =>
+  import('./components/OnlinePlayersLobbyModal').then((m) => ({default: m.OnlinePlayersLobbyModal}))
+);
+const BotSelectModal = lazy(() =>
+  import('./components/BotSelectModal').then((m) => ({default: m.BotSelectModal}))
+);
+const PracticePanel = lazy(() =>
+  import('./components/PracticePanel').then((m) => ({default: m.PracticePanel}))
+);
+const TrainingPanel = lazy(() =>
+  import('./components/TrainingPanel').then((m) => ({default: m.TrainingPanel}))
+);
+const PuzzlesTab = lazy(() =>
+  import('./components/PuzzlesTab').then((m) => ({default: m.PuzzlesTab}))
+);
 import {QuickStartModal} from './components/QuickStartModal';
 import {SwipeableSheet} from './components/SwipeableSheet';
 import {MobileTabSwipeWrapper} from './components/MobileTabSwipeWrapper';
@@ -915,8 +941,12 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       for (const g of local.savedGames) {
         if (g?.id) {
           const safeId = toSafeGameDocId(g.id);
-          if (!gameMap.has(safeId)) {
+          const existingCloud = gameMap.get(safeId);
+          if (!existingCloud) {
             gameMap.set(safeId, {...g, id: safeId});
+            gamesToPushUp.push(g);
+          } else if (shouldPreferLocalGame(g, existingCloud)) {
+            gameMap.set(safeId, {...existingCloud, ...g, id: safeId});
             gamesToPushUp.push(g);
           }
         }
@@ -1858,8 +1888,9 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       const dt = Math.max(0, now - lastClockTickRef.current);
       const turn = currentChess.turn();
       const isLow =
-        turn === 'w' ? whiteClockMsRef.current < 15_000 : blackClockMsRef.current < 15_000;
-      if (!isLow && dt < 250) return;
+        turn === 'w' ? whiteClockMsRef.current < 12_000 : blackClockMsRef.current < 12_000;
+      // Display shows tenths only below 10s; tick at ~1s otherwise to cut full-app re-renders.
+      if (!isLow && dt < 950) return;
       lastClockTickRef.current = now;
       if (turn === 'w') {
         setWhiteClockMs((prev) => {
@@ -3190,7 +3221,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     setMobileSheetOpen(false);
   };
 
-  const loadSavedGame = (game: SavedGame) => {
+  const loadSavedGame = (game: SavedGame, targetPly?: number) => {
     setIsPlayingVsCpu(false);
     setAnalysisWaitForAi(false);
     setGameOverText(null);
@@ -3240,7 +3271,11 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       });
       setInitialFen(startFen);
       setMoves(built);
-      setCurrentPly(built.length);
+      setCurrentPly(
+        typeof targetPly === 'number'
+          ? Math.max(0, Math.min(built.length, targetPly))
+          : built.length
+      );
       setWhiteLabel(game.white);
       setBlackLabel(game.black);
       setGameTitle(game.title || `${game.white} vs ${game.black}`);
@@ -3729,12 +3764,15 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
     const depth = Math.max(8, Math.min(16, settings.reviewDepth || 10));
     const fullStrength = {...settings, limitByElo: false, engineSkill: 20};
+    const isStandardStart = initialFen === START_FEN;
     const updated = moves.map((m) => ({...m}));
+    const sanHistory: string[] = [];
     coachEvalCacheRef.current.clear();
     try {
       for (let i = 0; i < updated.length; i += 1) {
         if (cancelReviewRef.current) break;
         const m = updated[i];
+        sanHistory.push(m.san);
         const pair = await sharedEngine.evaluateMove(
           m.fenBefore,
           m.fenAfter,
@@ -3743,51 +3781,14 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
           fullStrength
         );
         if (cancelReviewRef.current) break;
-        const beforeLines = pair?.beforeLines ?? [];
-        const afterLines = pair?.afterLines ?? [];
 
-        const evalBefore = beforeLines[0]?.score ?? m.evalBefore;
-        const bestMoveUci = beforeLines[0]?.pvUci[0] ?? m.uci;
-        const secondBestEval = beforeLines[1]?.score;
-        const evalAfter = afterLines[0]?.score ?? m.evalAfter;
-
-        const classified =
-          evalBefore && evalAfter
-            ? classifyMove({
-                color: m.color,
-                fenBefore: m.fenBefore,
-                uci: m.uci,
-                sanHistoryUpToMove: updated.slice(0, i + 1).map((x) => x.san),
-                evalBefore,
-                evalAfter,
-                bestMoveUci,
-                secondBestEval,
-              })
-            : undefined;
-
-        const openingAtMove =
-          initialFen === START_FEN
-            ? detectOpening(updated.slice(0, i + 1).map((x) => x.san))
-            : null;
-
-        updated[i] = {
-          ...m,
-          evalBefore,
-          evalAfter,
-          bestMoveUci: beforeLines[0]?.pvUci[0],
-          bestMoveSan: beforeLines[0]?.pvSan[0],
-          classification: classified?.classification,
-          winProbBefore: classified?.winProbBefore,
-          winProbAfter: classified?.winProbAfter,
-          winProbLoss: classified?.winProbLoss,
-          isOnlyMove: classified?.isOnlyMove,
-          isForced: classified?.isForced,
-          bestLinePvSan: beforeLines[0]?.pvSan,
-          bestLinePvUci: beforeLines[0]?.pvUci,
-          bestLineScore: beforeLines[0]?.score,
-          openingName: openingAtMove?.name,
-          eco: openingAtMove?.eco,
-        };
+        updated[i] = enrichReviewedMove({
+          move: m,
+          beforeLines: pair?.beforeLines ?? [],
+          afterLines: pair?.afterLines ?? [],
+          sanHistoryUpToMove: sanHistory.slice(),
+          isStandardStart,
+        });
         setMoves([...updated]);
         setReviewProgress({done: i + 1, total: updated.length});
       }
@@ -3797,48 +3798,26 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         setReviewSummary(sum);
         // Save completed review into IndexedDB so reloading this game is instant
         try {
-          const gForKey = new Chess(initialFen === START_FEN ? undefined : initialFen);
-          for (const mv of updated) {
-            try {
-              gForKey.move(mv.san);
-            } catch {
-              break;
-            }
-          }
-          const cacheKey = buildReviewCacheKey(gForKey.pgn(), initialFen);
+          const pgn = buildPgnFromMoves(updated, initialFen, START_FEN);
+          const cacheKey = buildReviewCacheKey(pgn, initialFen);
           void saveCachedReview(cacheKey, updated, sum, depth);
         } catch {
           // ignore cache write failure
         }
         if (activeSavedGameIdRef.current) {
+          const targetId = activeSavedGameIdRef.current;
+          const existingGame = savedGames.find((g) => g.id === targetId);
           setSavedGames((prev) =>
-            prev.map((g) =>
-              g.id === activeSavedGameIdRef.current ? {...g, analyzedMoves: updated, summary: sum} : g
-            )
+            prev.map((g) => (g.id === targetId ? {...g, analyzedMoves: updated, summary: sum} : g))
           );
-        }
-        // Extract personal blunders & mistakes for the Blunder Trainer
-        const newMistakes: PuzzleItem[] = [];
-        for (const m of updated) {
-          if (
-            (m.classification === 'blunder' || m.classification === 'mistake') &&
-            m.bestMoveUci &&
-            m.bestMoveUci.slice(0, 4) !== m.uci.slice(0, 4)
-          ) {
-            const pv = m.bestLinePvUci && m.bestLinePvUci.length > 0 ? m.bestLinePvUci.slice(0, 3) : [m.bestMoveUci];
-            const moveNo = Math.ceil(m.ply / 2);
-            newMistakes.push({
-              id: `mistake-${m.ply}-${m.uci}-${m.fenBefore.slice(0, 12)}`,
-              title: `Move ${moveNo}: Find ${m.bestMoveSan ?? m.bestMoveUci}`,
-              fen: m.fenBefore,
-              solutionUci: pv,
-              themes: ['mistake', m.classification],
-              rating: settings.engineElo || 1200,
-              explanation: `In your game you played ${m.san} (${m.classification}). Stronger was ${m.bestMoveSan ?? m.bestMoveUci}.`,
-              source: 'curated',
-            });
+          if (existingGame && cloudUserId && isOnline) {
+            const updatedGame: SavedGame = {...existingGame, analyzedMoves: updated, summary: sum};
+            syncedGameIdsRef.current.add(toSafeGameDocId(updatedGame.id));
+            void saveGameToCloud(cloudUserId, updatedGame);
           }
         }
+        // Extract personal blunders & mistakes for the Blunder Trainer
+        const newMistakes = buildBlunderPuzzlesFromReview(updated, settings.engineElo || 1200);
         if (newMistakes.length > 0) {
           setBlunderPuzzles((prev) => {
             const seen = new Set(prev.map((p) => p.fen));
@@ -4277,7 +4256,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       if (tab === 'analyze' || tab === 'puzzles' || tab === 'training') {
         setMobileSheetOpen(true);
       } else if (tab === 'play') {
-        setMobileSheetOpen(!isActiveMatch || Boolean(gameOverText));
+        setMobileSheetOpen(!isActiveMatch && !gameOverText);
       } else {
         setMobileSheetOpen(false);
       }
@@ -4863,11 +4842,17 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                                 onClick={() => {
                                   setActiveTab('analyze');
                                   setAnalyzeSub('review');
+                                  if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                                    setMobileSheetOpen(true);
+                                  }
+                                  if (!reviewSummary && !reviewing) {
+                                    void handleRunReview();
+                                  }
                                 }}
                                 className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 app-primary-btn"
                               >
                                 <Sparkles className="w-3 h-3" />
-                                <span>Review</span>
+                                <span>{reviewSummary ? 'View Review' : 'Review'}</span>
                               </button>
                             </div>
                           </div>
@@ -5266,6 +5251,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
                           {playPositionMode === 'openings' && (
                             <div className="p-2.5 rounded-2xl app-surface-subtle">
+                              <Suspense fallback={<PanelSuspenseFallback />}>
                               <PracticePanel
                                 embeddedInPlay={true}
                                 subTab="openings"
@@ -5320,11 +5306,13 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                                 savedGames={savedGames}
                                 onDrillStatusChange={setRepertoireDrill}
                               />
+                              </Suspense>
                             </div>
                           )}
 
                           {playPositionMode === 'endgames' && (
                             <div className="p-2.5 rounded-2xl app-surface-subtle">
+                              <Suspense fallback={<PanelSuspenseFallback />}>
                               <PracticePanel
                                 embeddedInPlay={true}
                                 subTab="endgames"
@@ -5355,6 +5343,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                                   });
                                 }}
                               />
+                              </Suspense>
                             </div>
                           )}
 
@@ -5888,6 +5877,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
               )}
 
               {activeTab === 'puzzles' && (
+                <Suspense fallback={<PanelSuspenseFallback />}>
                 <PuzzlesTab
                   embedded={true}
                   puzzle={activePuzzle}
@@ -5981,9 +5971,11 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                   }}
                   onPullLatestPuzzles={handlePullPuzzles}
                 />
+                </Suspense>
               )}
 
               {activeTab === 'training' && (
+                <Suspense fallback={<PanelSuspenseFallback />}>
                 <TrainingPanel
                   subTab={trainingSubTab}
                   onSubTabChange={(t) => setTrainingSubTab(t)}
@@ -6055,6 +6047,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                   }}
                   onOpenPlayerByName={handleOpenPlayerByName}
                 />
+                </Suspense>
               )}
             </>
           );
@@ -6478,125 +6471,72 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                         : `watch|${watchedLiveMeta!.gameId}|${watchedLiveMeta!.result}`;
                       if (dismissedResultKey === overlayKey) return null;
 
-                      let rawResult = '';
-                      let reason = '';
-                      if (isPlayCompleted && gameOverText) {
-                        const parts = gameOverText.split('·').map((s) => s.trim());
-                        rawResult = parts.find((p) => /^(1-0|0-1|1\/2-1\/2)$/.test(p)) ?? '';
-                        reason = parts.filter((p) => p !== rawResult).join(' · ');
-                      } else if (watchedLiveMeta) {
-                        rawResult = watchedLiveMeta.result;
-                        reason = 'Game finished';
-                      }
-
-                      const scoreDisplay =
-                        rawResult === '1-0'
-                          ? '1 – 0'
-                          : rawResult === '0-1'
-                          ? '0 – 1'
-                          : rawResult === '1/2-1/2'
-                          ? '½ – ½'
-                          : rawResult || 'Done';
-
-                      const headline =
-                        rawResult === '1-0'
-                          ? 'White wins'
-                          : rawResult === '0-1'
-                          ? 'Black wins'
-                          : rawResult === '1/2-1/2'
-                          ? 'Draw'
-                          : 'Game over';
+                      const {scoreDisplay, headline, reason} = parseGameOverDisplay(
+                        isPlayCompleted ? gameOverText : null,
+                        watchedLiveMeta?.result
+                      );
 
                       return (
                         <div className="absolute inset-0 z-20 flex items-center justify-center p-3 sm:p-4 bg-black/35 backdrop-blur-[2px] animate-in fade-in duration-200">
-                          <div className="relative rounded-3xl app-modal p-5 sm:p-6 text-center shadow-2xl border app-border min-w-[240px] max-w-[320px] w-full space-y-3.5">
+                          <div className="relative rounded-3xl app-modal p-5 text-center shadow-2xl border app-border min-w-[220px] max-w-[290px] w-full space-y-3">
                             <button
                               type="button"
                               onClick={() => setDismissedResultKey(overlayKey)}
-                              aria-label="Cancel and close dialog"
+                              aria-label="Close popup"
                               className="absolute top-3 right-3 w-7 h-7 rounded-full app-surface-subtle inline-flex items-center justify-center app-muted hover:opacity-100 opacity-70 transition-opacity"
                             >
                               <X className="w-4 h-4" />
                             </button>
 
-                            {/* Score & Outcome Header */}
-                            <div className="space-y-1">
-                              <div className="font-mono text-3xl font-bold tracking-wider tabular-nums leading-none">
+                            <div className="space-y-0.5 pt-1">
+                              <div className="font-mono text-2xl sm:text-3xl font-bold tracking-wider tabular-nums leading-none">
                                 {scoreDisplay}
                               </div>
-                              <div className="text-sm font-bold flex items-center justify-center gap-1.5">
-                                <span>{headline}</span>
+                              <div className="text-xs font-semibold">
+                                {headline}
                                 {reason && (
-                                  <span className="text-xs font-normal app-muted">· {reason}</span>
+                                  <span className="font-normal app-muted"> · {reason}</span>
                                 )}
                               </div>
                             </div>
 
-                            {/* Review Question & Actions */}
                             {isPlayCompleted ? (
-                              <div className="space-y-2.5 pt-1">
-                                <div className="p-3 rounded-2xl app-surface-subtle space-y-1 text-center">
-                                  <div
-                                    className="flex items-center justify-center gap-1.5 font-bold text-xs"
-                                    style={{color: 'var(--app-primary)'}}
-                                  >
-                                    <Sparkles className="w-3.5 h-3.5" />
-                                    <span>Review this game?</span>
-                                  </div>
-                                  <p className="text-[11px] app-muted leading-tight">
-                                    Check move quality, accuracies, and find key missed tactics.
-                                  </p>
-                                </div>
-
-                                {/* Actions: OK to start review, Cancel to dismiss */}
-                                <div className="space-y-2 pt-0.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setDismissedResultKey(overlayKey);
-                                      setActiveTab('analyze');
-                                      setAnalyzeSub('review');
-                                      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-                                        setMobileSheetOpen(true);
-                                      }
+                              <div className="flex items-center gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setDismissedResultKey(overlayKey)}
+                                  className="min-h-[40px] px-3.5 rounded-xl app-surface-subtle text-xs font-medium hover:opacity-85 transition-opacity"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDismissedResultKey(overlayKey);
+                                    setActiveTab('analyze');
+                                    setAnalyzeSub('review');
+                                    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                                      setMobileSheetOpen(true);
+                                    }
+                                    if (!reviewSummary && !reviewing) {
                                       void handleRunReview();
-                                    }}
-                                    className="w-full min-h-[42px] rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-2 shadow-md hover:opacity-95 transition-all"
-                                  >
-                                    <Sparkles className="w-4 h-4" />
-                                    <span>OK · Review Game</span>
-                                  </button>
-
-                                  <div className="flex items-center gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() => setDismissedResultKey(overlayKey)}
-                                      className="flex-1 min-h-[34px] rounded-xl app-surface-subtle text-xs font-medium hover:opacity-85 transition-opacity"
-                                    >
-                                      Cancel
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setDismissedResultKey(null);
-                                        startNewGame();
-                                      }}
-                                      className="flex-1 min-h-[34px] rounded-xl app-card text-xs font-semibold hover:opacity-85 transition-opacity"
-                                    >
-                                      New Game
-                                    </button>
-                                  </div>
-                                </div>
+                                    }
+                                  }}
+                                  className="flex-1 min-h-[40px] px-3.5 rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-md hover:opacity-95 transition-all"
+                                >
+                                  <Sparkles className="w-3.5 h-3.5" />
+                                  <span>{reviewSummary ? 'View Review' : 'Run Review'}</span>
+                                </button>
                               </div>
                             ) : (
-                              <div className="flex items-center justify-center gap-2 pt-2">
+                              <div className="flex items-center justify-center gap-2 pt-1">
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setDismissedResultKey(overlayKey);
                                     setAnalyzeSub('moves');
                                   }}
-                                  className="min-h-[34px] px-3.5 rounded-xl app-primary-btn text-xs font-semibold whitespace-nowrap"
+                                  className="min-h-[36px] px-4 rounded-xl app-primary-btn text-xs font-semibold whitespace-nowrap"
                                 >
                                   Inspect board
                                 </button>
@@ -7466,6 +7406,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
       {/* My Profile Drawer (Full heavy stats, My Games, Online & Following) */}
       {myProfileOpen && (
+        <Suspense fallback={null}>
         <MyProfileView
           profile={userProfile}
           savedGames={savedGames}
@@ -7477,6 +7418,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
             partialGame ? `${partialGame.analyzedMoves?.length ?? 0} moves · ${partialGame.white} vs ${partialGame.black}` : undefined
           }
           isOnline={isOnline}
+          cloudSynced={Boolean(cloudUserId)}
           onClose={() => setMyProfileOpen(false)}
           onEditProfile={() => setProfileEditorOpen(true)}
           onLoadGame={loadSavedGame}
@@ -7521,11 +7463,21 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
           onExportCurrentPgn={handleExportCurrentPgn}
           engineSettings={settings}
           onMergeSavedGames={(games) => setSavedGames(games)}
-          onUpdateGameSummary={(gameId, summary) =>
+          onUpdateGameSummary={(gameId, summary, analyzedMoves, gameSnapshot) => {
+            const patch: Partial<SavedGame> = {
+              summary,
+              ...(analyzedMoves && analyzedMoves.length > 0 ? {analyzedMoves} : {}),
+            };
+            const existingGame = savedGames.find((g) => g.id === gameId) ?? gameSnapshot;
             setSavedGames((prev) =>
-              prev.map((g) => (g.id === gameId ? {...g, summary} : g))
-            )
-          }
+              prev.map((g) => (g.id === gameId ? {...g, ...patch} : g))
+            );
+            if (existingGame && cloudUserId && isOnline) {
+              const updatedGame: SavedGame = {...existingGame, ...patch};
+              syncedGameIdsRef.current.add(toSafeGameDocId(updatedGame.id));
+              void saveGameToCloud(cloudUserId, updatedGame);
+            }
+          }}
           onOpenPlayerProfile={setSelectedProfilePlayer}
           onToggleFollow={handleToggleFollow}
           onOpenFindPlayer={() => {
@@ -7534,22 +7486,27 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
             setMoreTool('players');
           }}
         />
+        </Suspense>
       )}
 
       {/* Profile Editor & Startup Onboarding Modal */}
-      <ProfileEditorModal
-        open={profileEditorOpen || !userProfile.setupCompleted}
-        isOnboarding={!userProfile.setupCompleted}
-        profile={userProfile}
-        onSave={(next) => {
-          setUserProfile(next);
-          if (next.username.trim()) {
-            setSettings((prev) => ({...prev, playerName: next.username.trim()}));
-          }
-          setProfileEditorOpen(false);
-        }}
-        onClose={() => setProfileEditorOpen(false)}
-      />
+      {(profileEditorOpen || !userProfile.setupCompleted) && (
+        <Suspense fallback={null}>
+        <ProfileEditorModal
+          open={true}
+          isOnboarding={!userProfile.setupCompleted}
+          profile={userProfile}
+          onSave={(next) => {
+            setUserProfile(next);
+            if (next.username.trim()) {
+              setSettings((prev) => ({...prev, playerName: next.username.trim()}));
+            }
+            setProfileEditorOpen(false);
+          }}
+          onClose={() => setProfileEditorOpen(false)}
+        />
+        </Suspense>
+      )}
 
       {/* Player Profile Drawer (layers cleanly on top of My Profile!) */}
       {selectedProfilePlayer && (
@@ -7566,33 +7523,44 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         </Suspense>
       )}
 
-      <OnlinePlayersLobbyModal
-        open={lobbyModalOpen}
-        currentUser={firebaseUser}
-        onOpenLogin={() => {
-          setLobbyModalOpen(false);
-          setLoginModalOpen(true);
-        }}
-        onEnterRoom={enterMultiplayerRoomGame}
-        onChallengeSent={(chId, toName) => {
-          setPendingChallengeId(chId);
-          setPendingChallengeLabel(toName);
-        }}
-        pendingChallengeId={pendingChallengeId}
-        pendingChallengeLabel={pendingChallengeLabel}
-        onClearPendingChallenge={() => {
-          setPendingChallengeId(null);
-          setPendingChallengeLabel(null);
-        }}
-        onClose={() => setLobbyModalOpen(false)}
-        myDisplayName={userProfile.username || firebaseUser?.displayName || 'Player'}
-        myRating={playerRating.rating}
-        myRd={playerRating.rd}
-        initialJoinCode={inviteJoinCode}
-      />
+      {lobbyModalOpen && (
+        <Suspense fallback={null}>
+        <OnlinePlayersLobbyModal
+          open={lobbyModalOpen}
+          currentUser={firebaseUser}
+          onOpenLogin={() => {
+            setLobbyModalOpen(false);
+            setLoginModalOpen(true);
+          }}
+          onEnterRoom={enterMultiplayerRoomGame}
+          onChallengeSent={(chId, toName) => {
+            setPendingChallengeId(chId);
+            setPendingChallengeLabel(toName);
+          }}
+          pendingChallengeId={pendingChallengeId}
+          pendingChallengeLabel={pendingChallengeLabel}
+          onClearPendingChallenge={() => {
+            setPendingChallengeId(null);
+            setPendingChallengeLabel(null);
+          }}
+          onClose={() => setLobbyModalOpen(false)}
+          myDisplayName={userProfile.username || firebaseUser?.displayName || 'Player'}
+          myRating={playerRating.rating}
+          myRd={playerRating.rd}
+          initialJoinCode={inviteJoinCode}
+        />
+        </Suspense>
+      )}
 
       <QuickStartModal
-        open={quickStartOpen}
+        open={
+          quickStartOpen &&
+          userProfile.setupCompleted &&
+          !profileEditorOpen &&
+          !loginModalOpen &&
+          !lobbyModalOpen &&
+          !botSelectModalOpen
+        }
         onClose={() => setQuickStartOpen(false)}
         userRating={playerRating.rating}
         initialElo={setupElo}
@@ -7602,48 +7570,56 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         onStartGame={handleQuickStartGame}
       />
 
-      <BotSelectModal
-        open={botSelectModalOpen}
-        selectedBotId={selectedBotId}
-        userRating={playerRating.rating}
-        onSelectBot={(bot) => handleSelectBot(bot, 'custom')}
-        onClose={() => setBotSelectModalOpen(false)}
-      />
+      {botSelectModalOpen && (
+        <Suspense fallback={null}>
+        <BotSelectModal
+          open={botSelectModalOpen}
+          selectedBotId={selectedBotId}
+          userRating={playerRating.rating}
+          onSelectBot={(bot) => handleSelectBot(bot, 'custom')}
+          onClose={() => setBotSelectModalOpen(false)}
+        />
+        </Suspense>
+      )}
 
-      <LoginModal
-        open={loginModalOpen}
-        currentUser={firebaseUser}
-        syncing={syncingCloud}
-        lastSyncAt={lastSyncAt}
-        onSyncNow={() => void handleManualSyncNow()}
-        onLoginSuccess={(u) => {
-          setFirebaseUser(u);
-          setIsLoggedIn(true);
-          localStorage.setItem('shatranj_auth_logged_in', 'true');
-          const nextProfile = {
-            ...userProfile,
-            username: userProfile.username?.trim() && userProfile.username !== 'Player' ? userProfile.username : u.displayName || '',
-            avatarDataUrl: userProfile.avatarDataUrl || u.photoURL || undefined,
-            setupCompleted: Boolean(userProfile.setupCompleted && userProfile.username?.trim() && userProfile.username !== 'Player'),
-          };
-          setUserProfile(nextProfile);
-          if (!nextProfile.setupCompleted || !nextProfile.username.trim()) {
-            setProfileEditorOpen(true);
-          }
-          void recordUserPresence(u, 'online', {
-            displayName: nextProfile.username || u.displayName || 'Player',
-            rating: playerRating.rating,
-            rd: playerRating.rd,
-          });
-        }}
-        onLogout={() => {
-          setFirebaseUser(null);
-          setIsLoggedIn(false);
-          hasFetchedCloudForUidRef.current = null;
-          localStorage.removeItem('shatranj_auth_logged_in');
-        }}
-        onClose={() => setLoginModalOpen(false)}
-      />
+      {loginModalOpen && (
+        <Suspense fallback={null}>
+        <LoginModal
+          open={loginModalOpen}
+          currentUser={firebaseUser}
+          syncing={syncingCloud}
+          lastSyncAt={lastSyncAt}
+          onSyncNow={() => void handleManualSyncNow()}
+          onLoginSuccess={(u) => {
+            setFirebaseUser(u);
+            setIsLoggedIn(true);
+            localStorage.setItem('shatranj_auth_logged_in', 'true');
+            const nextProfile = {
+              ...userProfile,
+              username: userProfile.username?.trim() && userProfile.username !== 'Player' ? userProfile.username : u.displayName || '',
+              avatarDataUrl: userProfile.avatarDataUrl || u.photoURL || undefined,
+              setupCompleted: Boolean(userProfile.setupCompleted && userProfile.username?.trim() && userProfile.username !== 'Player'),
+            };
+            setUserProfile(nextProfile);
+            if (!nextProfile.setupCompleted || !nextProfile.username.trim()) {
+              setProfileEditorOpen(true);
+            }
+            void recordUserPresence(u, 'online', {
+              displayName: nextProfile.username || u.displayName || 'Player',
+              rating: playerRating.rating,
+              rd: playerRating.rd,
+            });
+          }}
+          onLogout={() => {
+            setFirebaseUser(null);
+            setIsLoggedIn(false);
+            hasFetchedCloudForUidRef.current = null;
+            localStorage.removeItem('shatranj_auth_logged_in');
+          }}
+          onClose={() => setLoginModalOpen(false)}
+        />
+        </Suspense>
+      )}
     </div>
   );
 };
