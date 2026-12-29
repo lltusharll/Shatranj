@@ -27,6 +27,7 @@ interface GameMistakeReportProps {
   playerRating: number;
   cloudSynced: boolean;
   isOnline: boolean;
+  hydratingReviews?: boolean;
   onOpenMoment: (game: SavedGame, ply: number) => void;
   onGoToReviewOnline: () => void;
 }
@@ -65,6 +66,7 @@ export const GameMistakeReport: React.FC<GameMistakeReportProps> = ({
   playerRating,
   cloudSynced,
   isOnline,
+  hydratingReviews = false,
   onOpenMoment,
   onGoToReviewOnline,
 }) => {
@@ -106,13 +108,27 @@ export const GameMistakeReport: React.FC<GameMistakeReportProps> = ({
   );
   const topPattern = report.patternStats[0];
 
+  // Loading state while hydrating IndexedDB review cache
+  if (hydratingReviews && report.reviewedGamesPool === 0) {
+    return (
+      <div className="py-10 px-2 text-center space-y-2">
+        <div className="text-xs font-semibold">Loading your reviewed games…</div>
+        <p className="text-[11px] app-muted">
+          Reading move-by-move analysis from your local review cache.
+        </p>
+      </div>
+    );
+  }
+
   // Empty state when no reviewed games exist yet
   if (report.reviewedGamesPool === 0) {
     return (
       <div className="py-10 px-2 text-center space-y-3">
         <div className="text-sm font-semibold">No reviewed games yet</div>
         <p className="text-xs app-muted max-w-xs mx-auto leading-relaxed">
-          {report.totalGamesPool > 0
+          {report.summaryOnlyGamesPool > 0
+            ? `${report.summaryOnlyGamesPool} game${report.summaryOnlyGamesPool === 1 ? ' has' : 's have'} saved summary stats, but no cached move-by-move analysis on this device. Re-run review to unlock hanging pieces, forks, pins, and your improvement plan.`
+            : report.totalGamesPool > 0
             ? `You have ${report.totalGamesPool} loaded game${report.totalGamesPool === 1 ? '' : 's'}, waiting for engine review. Review them to see hanging pieces, forks, pins, opening leaks, and your improvement plan.`
             : 'Play a game or sync your Chess.com / Lichess games, then run review to unlock your combined mistake breakdown.'}
         </p>

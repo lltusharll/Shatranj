@@ -66,6 +66,27 @@ export async function loadCachedReview(key: string): Promise<CachedGameReview | 
   });
 }
 
+export async function loadAllCachedReviews(): Promise<CachedGameReview[]> {
+  const db = await openDb();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const rows = Array.isArray(req.result) ? (req.result as CachedGameReview[]) : [];
+        resolve(rows.filter((r) => r && Array.isArray(r.analyzedMoves) && r.analyzedMoves.length > 0));
+      };
+      req.onerror = () => resolve([]);
+      tx.oncomplete = () => db.close();
+    } catch {
+      db.close();
+      resolve([]);
+    }
+  });
+}
+
 export async function saveCachedReview(
   key: string,
   analyzedMoves: AnalyzedMove[],

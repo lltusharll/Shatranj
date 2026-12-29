@@ -20,7 +20,11 @@ import {
   X,
 } from 'lucide-react';
 import {COUNTRY_OPTIONS, getFederationInfo} from '../chess/countries';
-import {reviewSavedGameWithEngine, syncRecentOnlineGames} from '../chess/batchGameReview';
+import {
+  hydrateGamesFromReviewCache,
+  reviewSavedGameWithEngine,
+  syncRecentOnlineGames,
+} from '../chess/batchGameReview';
 import {computeComprehensiveAnalytics} from '../chess/playerAnalytics';
 import {
   buildBaseProfileFromSeed,
@@ -445,6 +449,9 @@ interface MyProfileViewProps {
     analyzedMoves?: AnalyzedMove[],
     gameSnapshot?: SavedGame
   ) => void;
+  onBatchApplyReviews?: (
+    updates: Array<{game: SavedGame; summary: GameSummaryStats; analyzedMoves: AnalyzedMove[]}>
+  ) => void;
   onOpenPlayerProfile?: (player: FollowedPlayer) => void;
   onToggleFollow?: (player: FollowedPlayer) => void;
   onOpenFindPlayer?: () => void;
@@ -471,6 +478,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
   engineSettings,
   onMergeSavedGames,
   onUpdateGameSummary,
+  onBatchApplyReviews,
   onOpenPlayerProfile,
   onToggleFollow,
   onOpenFindPlayer,
@@ -494,12 +502,57 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
     moveTotal: number;
   } | null>(null);
   const cancelBatchRef = useRef(false);
+  const [hydratingReviews, setHydratingReviews] = useState(false);
+  const hydratedGameIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     return () => {
       cancelBatchRef.current = true;
     };
   }, []);
+
+  // Re-attach move-by-move reviews saved in IndexedDB only when viewing the Mistakes tab
+  useEffect(() => {
+    if (tab !== 'mistakes' || savedGames.length === 0) return;
+    const needsCheck = savedGames.some(
+      (g) =>
+        !hydratedGameIdsRef.current.has(g.id) &&
+        (!g.analyzedMoves || !g.analyzedMoves.some((m) => Boolean(m.classification)))
+    );
+    if (!needsCheck) return;
+
+    let cancelled = false;
+    setHydratingReviews(true);
+    const timer = window.setTimeout(() => {
+      void hydrateGamesFromReviewCache(savedGames)
+        .then(({matchedUpdates}) => {
+          if (cancelled) return;
+          const fresh = matchedUpdates.filter((item) => !hydratedGameIdsRef.current.has(item.game.id));
+          for (const g of savedGames) {
+            hydratedGameIdsRef.current.add(g.id);
+          }
+          if (fresh.length === 0) return;
+          if (onBatchApplyReviews) {
+            onBatchApplyReviews(fresh);
+          } else if (onMergeSavedGames) {
+            const patchById = new Map(fresh.map((u) => [u.game.id, u]));
+            onMergeSavedGames(
+              savedGames.map((g) => {
+                const p = patchById.get(g.id);
+                return p ? {...g, summary: p.summary, analyzedMoves: p.analyzedMoves} : g;
+              })
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setHydratingReviews(false);
+        });
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [tab, savedGames, onBatchApplyReviews, onMergeSavedGames]);
 
   const onlineSeed = useMemo<PlayerProfileSeed | null>(() => {
     if (!profile.chessComUsername && !profile.lichessUsername) return null;
@@ -863,7 +916,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
           </div>
 
           {/* TAB 1: DEEP PERSONAL STATS */}
-          {tab === 'stats' && (
+          {tab === 'stats' && analytics && (
             <div className="space-y-4">
               <ProfileStatsSection
                 analytics={analytics}
@@ -888,6 +941,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
               playerRating={playerRating.rating}
               cloudSynced={cloudSynced}
               isOnline={isOnline}
+              hydratingReviews={hydratingReviews}
               onOpenMoment={(game, ply) => onLoadGame(game, ply)}
               onGoToReviewOnline={() => {
                 setTab('games');

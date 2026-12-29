@@ -3,7 +3,14 @@ import {classifyMove, computeGameSummary} from './classifier';
 import {sharedEngine} from './engine';
 import {fetchChessComGames, fetchLichessGames} from './importer';
 import {detectOpening} from './openings';
-import {buildReviewCacheKey, deleteCachedReview, loadCachedReview, saveCachedReview} from './reviewCache';
+import {
+  buildReviewCacheKey,
+  CachedGameReview,
+  deleteCachedReview,
+  loadAllCachedReviews,
+  loadCachedReview,
+  saveCachedReview,
+} from './reviewCache';
 import {AnalyzedMove, EngineSettings, GameSummaryStats, SavedGame} from './types';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -316,3 +323,103 @@ export async function reviewSavedGameWithEngine(params: {
   await saveCachedReview(cacheKey, updated, summary, depth);
   return {summary, analyzedMoves: updated};
 }
+
+function moveSequenceSignature(moves: Array<{san: string}>): string {
+  return moves.map((m) => m.san.replace(/[+#!?]+$/g, '')).join(' ');
+}
+
+function pgnToSanSignature(pgn: string): string {
+  if (!pgn) return '';
+  const body = pgn
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\{[^}]*\}/g, ' ')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\b(1-0|0-1|1\/2-1\/2|\*)\b/g, ' ')
+    .replace(/\d+\.(\.\.)?/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!body) return '';
+  return body
+    .split(' ')
+    .filter(Boolean)
+    .map((tok) => tok.replace(/[+#!?]+$/g, ''))
+    .join(' ');
+}
+
+/**
+ * Re-attaches move-by-move reviews from IndexedDB (`shatranj_review_cache_v1`) onto
+ * SavedGame records whose `analyzedMoves` were stripped from localStorage on reload.
+ * Matches by exact cache key first, then falls back to exact move-sequence signature
+ * so previously reviewed local and online games are recovered even after header changes.
+ */
+export async function hydrateGamesFromReviewCache(games: SavedGame[]): Promise<{
+  hydratedGames: SavedGame[];
+  matchedUpdates: Array<{game: SavedGame; summary: GameSummaryStats; analyzedMoves: AnalyzedMove[]}>;
+}> {
+  const needsHydration = games.some(
+    (g) => !g.analyzedMoves || !g.analyzedMoves.some((m) => Boolean(m.classification))
+  );
+  if (!needsHydration) {
+    return {hydratedGames: games, matchedUpdates: []};
+  }
+
+  const cachedList = await loadAllCachedReviews();
+  if (cachedList.length === 0) {
+    return {hydratedGames: games, matchedUpdates: []};
+  }
+
+  const byKey = new Map<string, CachedGameReview>();
+  const byMoveSig = new Map<string, CachedGameReview>();
+  for (const entry of cachedList) {
+    byKey.set(entry.key, entry);
+    const sig = moveSequenceSignature(entry.analyzedMoves);
+    if (sig) {
+      const existing = byMoveSig.get(sig);
+      if (!existing || entry.depth >= existing.depth || entry.savedAt > existing.savedAt) {
+        byMoveSig.set(sig, entry);
+      }
+    }
+  }
+
+  const matchedUpdates: Array<{
+    game: SavedGame;
+    summary: GameSummaryStats;
+    analyzedMoves: AnalyzedMove[];
+  }> = [];
+
+  const hydratedGames = games.map((g) => {
+    if (g.analyzedMoves && g.analyzedMoves.some((m) => Boolean(m.classification))) {
+      return g;
+    }
+    if (!g.pgn?.trim()) return g;
+
+    let match: CachedGameReview | undefined;
+
+    // 1. Fast pure-string cache key match (zero chess.js parsing overhead)
+    match =
+      byKey.get(buildReviewCacheKey(g.pgn, g.startFen ?? START_FEN)) ??
+      byKey.get(buildReviewCacheKey(g.pgn, undefined));
+
+    // 2. Fast stripped SAN move-sequence signature match (handles header/clock/comment diffs)
+    if (!match) {
+      const rawSig = pgnToSanSignature(g.pgn);
+      if (rawSig) match = byMoveSig.get(rawSig);
+    }
+
+    if (!match || !match.analyzedMoves.some((m) => Boolean(m.classification))) {
+      return g;
+    }
+
+    const summary = g.summary ?? match.summary;
+    const updated: SavedGame = {
+      ...g,
+      summary,
+      analyzedMoves: match.analyzedMoves,
+    };
+    matchedUpdates.push({game: updated, summary, analyzedMoves: match.analyzedMoves});
+    return updated;
+  });
+
+  return {hydratedGames, matchedUpdates};
+}
+

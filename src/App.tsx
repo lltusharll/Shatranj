@@ -7478,6 +7478,29 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
               void saveGameToCloud(cloudUserId, updatedGame);
             }
           }}
+          onBatchApplyReviews={(updates) => {
+            if (updates.length === 0) return;
+            const byId = new Map(updates.map((u) => [u.game.id, u]));
+            setSavedGames((prev) =>
+              prev.map((g) => {
+                const u = byId.get(g.id);
+                return u ? {...g, summary: u.summary, analyzedMoves: u.analyzedMoves} : g;
+              })
+            );
+            if (cloudUserId && isOnline) {
+              // Sync recovered move-by-move reviews sequentially in the background
+              const batch = updates.slice(0, 15);
+              window.setTimeout(() => {
+                void (async () => {
+                  for (const u of batch) {
+                    const safeId = toSafeGameDocId(u.game.id);
+                    syncedGameIdsRef.current.add(safeId);
+                    await saveGameToCloud(cloudUserId, u.game);
+                  }
+                })();
+              }, 300);
+            }
+          }}
           onOpenPlayerProfile={setSelectedProfilePlayer}
           onToggleFollow={handleToggleFollow}
           onOpenFindPlayer={() => {

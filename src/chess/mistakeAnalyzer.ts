@@ -1,6 +1,5 @@
-import {Chess, Move, PieceSymbol, Square} from 'chess.js';
 import {extractMoveTimesFromPgn} from './playerAnalytics';
-import {AnalyzedMove, Color, EvalScore, MoveClassification, SavedGame} from './types';
+import {AnalyzedMove, Color, EvalScore, MoveClassification, PieceSymbol, SavedGame} from './types';
 
 export type MistakePatternId =
   | 'hanging-piece'
@@ -273,6 +272,7 @@ export interface TrendComparison {
 export interface CombinedMistakeReport {
   totalGamesPool: number;
   reviewedGamesPool: number;
+  summaryOnlyGamesPool: number;
   unreviewedGamesPool: number;
   filteredGamesCount: number;
   filteredReviewedMoves: number;
@@ -308,21 +308,256 @@ const PIECE_LABEL: Record<PieceSymbol, string> = {
 
 const FILES = 'abcdefgh';
 
-function sqToCoords(sq: string): [number, number] {
-  return [FILES.indexOf(sq[0]), Number(sq[1]) - 1];
+type CellPiece = {type: PieceSymbol; color: Color} | null;
+type FastBoard = CellPiece[]; // 64 squares: idx = rank * 8 + file (rank 0 = '1', rank 7 = '8')
+
+function sqToIdx(sq: string): number {
+  if (sq.length < 2) return -1;
+  const f = sq.charCodeAt(0) - 97;
+  const r = sq.charCodeAt(1) - 49;
+  if (f < 0 || f > 7 || r < 0 || r > 7) return -1;
+  return r * 8 + f;
 }
 
-function coordsToSq(f: number, r: number): Square | null {
-  if (f < 0 || f > 7 || r < 0 || r > 7) return null;
-  return `${FILES[f]}${r + 1}` as Square;
+function parseFastBoard(fen: string): {board: FastBoard; wKing: number; bKing: number} {
+  const board: FastBoard = new Array(64).fill(null);
+  let wKing = -1;
+  let bKing = -1;
+  const placement = fen.split(' ')[0] ?? '';
+  let r = 7;
+  let f = 0;
+  for (let i = 0; i < placement.length; i += 1) {
+    const ch = placement[i];
+    if (ch === '/') {
+      r -= 1;
+      f = 0;
+    } else if (ch >= '1' && ch <= '8') {
+      f += ch.charCodeAt(0) - 48;
+    } else {
+      const isUpper = ch >= 'A' && ch <= 'Z';
+      const low = ch.toLowerCase() as PieceSymbol;
+      if (r >= 0 && r < 8 && f >= 0 && f < 8 && (low === 'p' || low === 'n' || low === 'b' || low === 'r' || low === 'q' || low === 'k')) {
+        const idx = r * 8 + f;
+        const color: Color = isUpper ? 'w' : 'b';
+        board[idx] = {type: low, color};
+        if (low === 'k') {
+          if (color === 'w') wKing = idx;
+          else bKing = idx;
+        }
+      }
+      f += 1;
+    }
+  }
+  return {board, wKing, bKing};
+}
+
+const KNIGHT_DELTAS: Array<[number, number]> = [
+  [-2, -1], [-2, 1], [-1, -2], [-1, 2],
+  [1, -2], [1, 2], [2, -1], [2, 1],
+];
+const DIAG_DIRS: Array<[number, number]> = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+const ORTH_DIRS: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+/**
+ * Finds the lowest-value piece of `attackerColor` that attacks `targetIdx` (or -1 if unattacked).
+ */
+function minAttackerVal(board: FastBoard, targetIdx: number, attackerColor: Color): number {
+  const tf = targetIdx & 7;
+  const tr = targetIdx >> 3;
+  let best = Infinity;
+
+  // Pawn attacks
+  const pr = attackerColor === 'w' ? tr - 1 : tr + 1;
+  if (pr >= 0 && pr < 8) {
+    if (tf > 0) {
+      const p = board[pr * 8 + tf - 1];
+      if (p && p.color === attackerColor && p.type === 'p') return 1;
+    }
+    if (tf < 7) {
+      const p = board[pr * 8 + tf + 1];
+      if (p && p.color === attackerColor && p.type === 'p') return 1;
+    }
+  }
+
+  // Knight attacks
+  for (let i = 0; i < 8; i += 1) {
+    const f = tf + KNIGHT_DELTAS[i][0];
+    const r = tr + KNIGHT_DELTAS[i][1];
+    if (f < 0 || f > 7 || r < 0 || r > 7) continue;
+    const p = board[r * 8 + f];
+    if (p && p.color === attackerColor && p.type === 'n') best = Math.min(best, 3);
+  }
+
+  // Diagonal sliders (bishop/queen)
+  for (let d = 0; d < 4; d += 1) {
+    const df = DIAG_DIRS[d][0];
+    const dr = DIAG_DIRS[d][1];
+    for (let step = 1; step < 8; step += 1) {
+      const f = tf + df * step;
+      const r = tr + dr * step;
+      if (f < 0 || f > 7 || r < 0 || r > 7) break;
+      const p = board[r * 8 + f];
+      if (!p) continue;
+      if (p.color === attackerColor) {
+        if (p.type === 'b') best = Math.min(best, 3);
+        else if (p.type === 'q') best = Math.min(best, 9);
+        else if (p.type === 'k' && step === 1) best = Math.min(best, 100);
+      }
+      break;
+    }
+  }
+
+  // Orthogonal sliders (rook/queen)
+  for (let d = 0; d < 4; d += 1) {
+    const df = ORTH_DIRS[d][0];
+    const dr = ORTH_DIRS[d][1];
+    for (let step = 1; step < 8; step += 1) {
+      const f = tf + df * step;
+      const r = tr + dr * step;
+      if (f < 0 || f > 7 || r < 0 || r > 7) break;
+      const p = board[r * 8 + f];
+      if (!p) continue;
+      if (p.color === attackerColor) {
+        if (p.type === 'r') best = Math.min(best, 5);
+        else if (p.type === 'q') best = Math.min(best, 9);
+        else if (p.type === 'k' && step === 1) best = Math.min(best, 100);
+      }
+      break;
+    }
+  }
+
+  // King adjacency (if not caught above)
+  for (let df = -1; df <= 1; df += 1) {
+    for (let dr = -1; dr <= 1; dr += 1) {
+      if (df === 0 && dr === 0) continue;
+      const f = tf + df;
+      const r = tr + dr;
+      if (f < 0 || f > 7 || r < 0 || r > 7) continue;
+      const p = board[r * 8 + f];
+      if (p && p.color === attackerColor && p.type === 'k') best = Math.min(best, 100);
+    }
+  }
+
+  return best === Infinity ? -1 : best;
+}
+
+function isAttackedFast(board: FastBoard, targetIdx: number, attackerColor: Color): boolean {
+  return minAttackerVal(board, targetIdx, attackerColor) !== -1;
+}
+
+/**
+ * Counts valuable targets of `victimColor` attacked from `fromIdx` (direct O(1) ray/knight check).
+ */
+function countForkTargetsFast(board: FastBoard, fromIdx: number, victimColor: Color): number {
+  const att = board[fromIdx];
+  if (!att) return 0;
+  const attVal = PIECE_VAL[att.type];
+  const sf = fromIdx & 7;
+  const sr = fromIdx >> 3;
+  let targets = 0;
+
+  const evalTarget = (idx: number) => {
+    const p = board[idx];
+    if (!p || p.color !== victimColor) return;
+    if (p.type === 'k') {
+      targets += 1;
+      return;
+    }
+    const pv = PIECE_VAL[p.type];
+    if (pv < 3) return;
+    const defended = isAttackedFast(board, idx, victimColor);
+    if (pv >= 9 || pv > attVal || !defended) targets += 1;
+  };
+
+  if (att.type === 'n') {
+    for (let i = 0; i < 8; i += 1) {
+      const f = sf + KNIGHT_DELTAS[i][0];
+      const r = sr + KNIGHT_DELTAS[i][1];
+      if (f >= 0 && f < 8 && r >= 0 && r < 8) evalTarget(r * 8 + f);
+    }
+  } else if (att.type === 'p') {
+    const nr = att.color === 'w' ? sr + 1 : sr - 1;
+    if (nr >= 0 && nr < 8) {
+      if (sf > 0) evalTarget(nr * 8 + sf - 1);
+      if (sf < 7) evalTarget(nr * 8 + sf + 1);
+    }
+  } else if (att.type === 'b' || att.type === 'r' || att.type === 'q') {
+    const dirs =
+      att.type === 'b'
+        ? DIAG_DIRS
+        : att.type === 'r'
+        ? ORTH_DIRS
+        : [...DIAG_DIRS, ...ORTH_DIRS];
+    for (let d = 0; d < dirs.length; d += 1) {
+      const df = dirs[d][0];
+      const dr = dirs[d][1];
+      for (let step = 1; step < 8; step += 1) {
+        const f = sf + df * step;
+        const r = sr + dr * step;
+        if (f < 0 || f > 7 || r < 0 || r > 7) break;
+        const idx = r * 8 + f;
+        if (!board[idx]) continue;
+        evalTarget(idx);
+        break;
+      }
+    }
+  }
+  return targets;
+}
+
+/**
+ * Checks whether a slider at `sliderIdx` creates a pin or skewer against `victimColor`.
+ */
+function detectsPinOrSkewerFast(board: FastBoard, sliderIdx: number, victimColor: Color): boolean {
+  const slider = board[sliderIdx];
+  if (!slider || (slider.type !== 'b' && slider.type !== 'r' && slider.type !== 'q')) return false;
+  const dirs =
+    slider.type === 'b'
+      ? DIAG_DIRS
+      : slider.type === 'r'
+      ? ORTH_DIRS
+      : [...DIAG_DIRS, ...ORTH_DIRS];
+  const sf = sliderIdx & 7;
+  const sr = sliderIdx >> 3;
+  const sliderVal = PIECE_VAL[slider.type];
+
+  for (let d = 0; d < dirs.length; d += 1) {
+    const df = dirs[d][0];
+    const dr = dirs[d][1];
+    let firstType: PieceSymbol | null = null;
+    for (let step = 1; step < 8; step += 1) {
+      const f = sf + df * step;
+      const r = sr + dr * step;
+      if (f < 0 || f > 7 || r < 0 || r > 7) break;
+      const p = board[r * 8 + f];
+      if (!p) continue;
+      if (p.color !== victimColor) break;
+      if (!firstType) {
+        firstType = p.type;
+      } else {
+        const firstVal = firstType === 'k' ? 100 : PIECE_VAL[firstType];
+        const secondVal = p.type === 'k' ? 100 : PIECE_VAL[p.type];
+        if (
+          p.type === 'k' ||
+          (secondVal >= 5 && firstVal >= 3 && secondVal > sliderVal) ||
+          (firstVal >= 5 && secondVal >= 3 && firstVal > sliderVal)
+        ) {
+          return true;
+        }
+        break;
+      }
+    }
+  }
+  return false;
 }
 
 function materialTotal(fen: string): number {
   const board = fen.split(' ')[0] ?? '';
   let sum = 0;
-  for (const ch of board) {
-    const low = ch.toLowerCase() as PieceSymbol;
-    if (PIECE_VAL[low]) sum += PIECE_VAL[low];
+  for (let i = 0; i < board.length; i += 1) {
+    const low = board[i].toLowerCase() as PieceSymbol;
+    const v = PIECE_VAL[low];
+    if (v) sum += v;
   }
   return sum;
 }
@@ -357,152 +592,59 @@ function findPlayerMate(score: EvalScore | undefined, color: Color): number | nu
   return color === 'w' ? score.mate : -score.mate;
 }
 
-/**
- * Counts how many valuable targets of `victimColor` are attacked from `fromSq`
- * on the given board state (for fork detection).
- */
-function countForkTargets(chess: Chess, fromSq: Square, victimColor: Color): number {
-  const opp: Color = victimColor === 'w' ? 'b' : 'w';
-  const attackerPiece = chess.get(fromSq);
-  if (!attackerPiece || attackerPiece.color !== opp) return 0;
-
-  // Use a temporary board copy with turn = attacker to check all captures + king attacks from fromSq
-  const fenParts = chess.fen().split(' ');
-  fenParts[1] = opp;
-  fenParts[3] = '-';
-  let test: Chess;
-  try {
-    test = new Chess(fenParts.join(' '));
-  } catch {
-    return 0;
-  }
-
-  let valuableTargets = 0;
-  const attVal = PIECE_VAL[attackerPiece.type];
-  const board = test.board();
-
-  // Check if attacker gives check to victim king
-  for (let r = 0; r < 8; r += 1) {
-    for (let f = 0; f < 8; f += 1) {
-      const p = board[r][f];
-      if (!p || p.color !== victimColor) continue;
-      const sq = coordsToSq(f, r);
-      if (!sq) continue;
-      const attacks = test.attackers(sq, opp);
-      if (!attacks.includes(fromSq)) continue;
-      if (p.type === 'k') {
-        valuableTargets += 1;
-        continue;
-      }
-      const pVal = PIECE_VAL[p.type];
-      if (pVal < 3) continue;
-      const defended = test.isAttacked(sq, victimColor);
-      if (pVal >= 9 || pVal > attVal || !defended) {
-        valuableTargets += 1;
-      }
-    }
-  }
-  return valuableTargets;
+interface DiagnosisResult {
+  primary: MistakePatternId;
+  secondary: MistakePatternId[];
+  phase: GamePhase;
+  piece: PieceSymbol;
 }
 
-/**
- * Checks whether a sliding piece at `sliderSq` creates a pin or skewer against `victimColor`
- * along one of the 8 ray directions.
- */
-function detectsPinOrSkewer(chess: Chess, sliderSq: Square, victimColor: Color): boolean {
-  const slider = chess.get(sliderSq);
-  if (!slider) return false;
-  if (slider.type !== 'b' && slider.type !== 'r' && slider.type !== 'q') return false;
-
-  const dirs: Array<[number, number]> = [];
-  if (slider.type === 'b' || slider.type === 'q') {
-    dirs.push([1, 1], [1, -1], [-1, 1], [-1, -1]);
-  }
-  if (slider.type === 'r' || slider.type === 'q') {
-    dirs.push([1, 0], [-1, 0], [0, 1], [0, -1]);
-  }
-
-  const [sf, sr] = sqToCoords(sliderSq);
-  for (const [df, dr] of dirs) {
-    let first: {type: PieceSymbol; sq: Square} | null = null;
-    for (let step = 1; step < 8; step += 1) {
-      const sq = coordsToSq(sf + df * step, sr + dr * step);
-      if (!sq) break;
-      const p = chess.get(sq);
-      if (!p) continue;
-      if (p.color !== victimColor) break;
-      if (!first) {
-        first = {type: p.type, sq};
-      } else {
-        const firstVal = first.type === 'k' ? 100 : PIECE_VAL[first.type];
-        const secondVal = p.type === 'k' ? 100 : PIECE_VAL[p.type];
-        const sliderVal = PIECE_VAL[slider.type];
-        // Pin: smaller/medium piece in front of King or Queen/Rook
-        // Skewer: King or Queen/Rook in front of another valuable piece
-        if (
-          (p.type === 'k' && firstVal >= 1) ||
-          (secondVal >= 5 && firstVal >= 3 && secondVal > sliderVal) ||
-          (firstVal >= 5 && secondVal >= 3 && firstVal > sliderVal)
-        ) {
-          return true;
-        }
-        break;
-      }
-    }
-  }
-  return false;
-}
+// Memoize tactical diagnosis per AnalyzedMove object so changing filters is sub-millisecond
+const diagnosisCache = new WeakMap<AnalyzedMove, DiagnosisResult>();
 
 function classifyMistakePatterns(
   move: AnalyzedMove,
   playerAvgMoveMs: number | null
-): {primary: MistakePatternId; secondary: MistakePatternId[]; phase: GamePhase; piece: PieceSymbol} {
+): DiagnosisResult {
+  const cached = diagnosisCache.get(move);
+  if (cached && move.thinkTimeMs === undefined) return cached;
+
   const phase = detectPhase(move.fenBefore, move.ply);
   const secondary: MistakePatternId[] = [];
   const winLoss = move.winProbLoss ?? 0;
+  const mover = move.color;
+  const opp: Color = mover === 'w' ? 'b' : 'w';
 
-  // Determine moved piece
-  let piece: PieceSymbol = 'p';
-  let wasCapture = false;
-  let capturedVal = 0;
-  try {
-    const before = new Chess(move.fenBefore);
-    const mp = before.get(move.from as Square);
-    if (mp) piece = mp.type;
-    const cap = before.get(move.to as Square);
-    if (cap) {
-      wasCapture = true;
-      capturedVal = PIECE_VAL[cap.type];
-    }
-  } catch {
-    // ignore invalid fen
-  }
+  const beforeParsed = parseFastBoard(move.fenBefore);
+  const afterParsed = parseFastBoard(move.fenAfter);
+  const fromIdx = sqToIdx(move.from);
+  const toIdx = sqToIdx(move.to);
+  const movedBefore = fromIdx >= 0 ? beforeParsed.board[fromIdx] : null;
+  const capBefore = toIdx >= 0 ? beforeParsed.board[toIdx] : null;
+  const piece: PieceSymbol = movedBefore?.type ?? 'p';
+  const wasCapture = Boolean(capBefore);
+  const capturedVal = capBefore ? PIECE_VAL[capBefore.type] : 0;
 
   // 1. Mate checks (highest priority)
-  const mateBefore = findPlayerMate(move.evalBefore, move.color);
-  const mateAfter = findPlayerMate(move.evalAfter, move.color);
+  const mateBefore = findPlayerMate(move.evalBefore, mover);
+  const mateAfter = findPlayerMate(move.evalAfter, mover);
   if (mateAfter !== null && mateAfter < 0) {
-    // Check if it looks like a back-rank mate
-    try {
-      const after = new Chess(move.fenAfter);
-      const backRank = move.color === 'w' ? '1' : '8';
-      const kingSq = after
-        .board()
-        .flat()
-        .find((p) => p && p.color === move.color && p.type === 'k')?.square;
-      if (kingSq && kingSq.endsWith(backRank)) {
-        secondary.push('king-safety');
-      }
-    } catch {
-      // ignore
+    const kIdx = mover === 'w' ? afterParsed.wKing : afterParsed.bKing;
+    const kRank = kIdx >= 0 ? kIdx >> 3 : -1;
+    if ((mover === 'w' && kRank === 0) || (mover === 'b' && kRank === 7)) {
+      secondary.push('king-safety');
     }
-    return {primary: 'back-rank-mate', secondary, phase, piece};
+    const res: DiagnosisResult = {primary: 'back-rank-mate', secondary, phase, piece};
+    if (move.thinkTimeMs === undefined) diagnosisCache.set(move, res);
+    return res;
   }
   if (mateBefore !== null && mateBefore > 0 && (mateAfter === null || mateAfter <= 0)) {
-    return {primary: 'missed-mate', secondary, phase, piece};
+    const res: DiagnosisResult = {primary: 'missed-mate', secondary, phase, piece};
+    if (move.thinkTimeMs === undefined) diagnosisCache.set(move, res);
+    return res;
   }
 
-  // 2. Time trouble / rushed check (tracked as primary only if sharp drop or secondary tag)
+  // 2. Time trouble / rushed check
   const isRushed =
     move.thinkTimeMs !== undefined &&
     move.thinkTimeMs > 0 &&
@@ -510,9 +652,7 @@ function classifyMistakePatterns(
       (playerAvgMoveMs !== null && playerAvgMoveMs > 5000 && move.thinkTimeMs < playerAvgMoveMs * 0.35));
   if (isRushed) secondary.push('time-trouble');
 
-  // 3. Tactical board inspection on fenAfter
-  const mover = move.color;
-  const opp: Color = mover === 'w' ? 'b' : 'w';
+  // 3. Direct O(1) board-array tactical checks
   let hangingFound = false;
   let badTradeFound = false;
   let forkFound = false;
@@ -520,107 +660,92 @@ function classifyMistakePatterns(
   let discoveredFound = false;
   let kingSafetyFound = false;
 
-  try {
-    const after = new Chess(move.fenAfter);
-    const destSq = move.to as Square;
-    const movedPiece = after.get(destSq);
+  const movedAfter = toIdx >= 0 ? afterParsed.board[toIdx] : null;
+  if (movedAfter && movedAfter.color === mover && movedAfter.type !== 'k') {
+    const movedVal = PIECE_VAL[movedAfter.type];
+    const minOppAtt = minAttackerVal(afterParsed.board, toIdx, opp);
+    const defended = isAttackedFast(afterParsed.board, toIdx, mover);
 
-    // Check bad trade directly
-    if (wasCapture && movedPiece && movedPiece.type !== 'k' && PIECE_VAL[movedPiece.type] > capturedVal) {
-      const defended = after.isAttacked(destSq, opp);
-      if (defended && winLoss >= 6) {
-        badTradeFound = true;
-      }
+    if (wasCapture && movedVal > capturedVal && minOppAtt !== -1 && winLoss >= 6) {
+      badTradeFound = true;
     }
-
-    // Check moved piece hanging
-    if (movedPiece && movedPiece.color === mover && movedPiece.type !== 'k') {
-      const attacked = after.isAttacked(destSq, opp);
-      const defended = after.isAttacked(destSq, mover);
-      const movedVal = PIECE_VAL[movedPiece.type];
-      if (attacked && !defended && movedVal >= 3 && winLoss >= 5) {
+    if (minOppAtt !== -1 && winLoss >= 5) {
+      if ((!defended && movedVal >= 3) || (minOppAtt < movedVal && movedVal >= 3)) {
         hangingFound = true;
-      } else if (attacked && defended && movedVal >= 5 && winLoss >= 7) {
-        // Rook/Queen attacked by potentially minor piece
-        const oppAttackers = after.attackers(destSq, opp);
-        const cheaperAttacker = oppAttackers.some((sq) => {
-          const ap = after.get(sq);
-          return ap && ap.type !== 'k' && PIECE_VAL[ap.type] < movedVal;
-        });
-        if (cheaperAttacker) hangingFound = true;
       }
     }
+  }
 
-    // Check if any OTHER valuable piece was left hanging
-    const oppLegalMoves = after.moves({verbose: true});
-    if (!hangingFound && winLoss >= 5) {
-      const leavesHanging = oppLegalMoves.some((om: Move) => {
-        if (!om.captured) return false;
-        const capVal = PIECE_VAL[om.captured];
-        const attVal = PIECE_VAL[om.piece];
-        if (capVal < 3) return false;
-        return capVal > attVal || !after.isAttacked(om.to, mover);
-      });
-      if (leavesHanging) hangingFound = true;
-    }
-
-    // Check opponent's top forcing reply (prefer engine PV reply if available)
-    const oppReplyCandidates: Array<Move> = [];
-    const pvReplyUci = move.bestLinePvUci?.[1];
-    if (pvReplyUci && pvReplyUci.length >= 4) {
-      const found = oppLegalMoves.find(
-        (om) => `${om.from}${om.to}${om.promotion ?? ''}` === pvReplyUci
-      );
-      if (found) oppReplyCandidates.push(found);
-    }
-    // Also check top captures/checks from opponent legal moves (capped for performance)
-    for (const om of oppLegalMoves) {
-      if (oppReplyCandidates.length >= 10) break;
-      if (om.san.includes('+') || om.captured || om.piece === 'n' || om.piece === 'q' || om.piece === 'b' || om.piece === 'r') {
-        if (!oppReplyCandidates.includes(om)) oppReplyCandidates.push(om);
+  // Check if any OTHER valuable piece of mover was left hanging after this move
+  if (!hangingFound && winLoss >= 5) {
+    for (let idx = 0; idx < 64; idx += 1) {
+      const p = afterParsed.board[idx];
+      if (!p || p.color !== mover || p.type === 'k' || idx === toIdx) continue;
+      const pv = PIECE_VAL[p.type];
+      if (pv < 3) continue;
+      const minOppAtt = minAttackerVal(afterParsed.board, idx, opp);
+      if (minOppAtt === -1) continue;
+      if (minOppAtt < pv || !isAttackedFast(afterParsed.board, idx, mover)) {
+        hangingFound = true;
+        break;
       }
     }
+  }
 
-    for (const om of oppReplyCandidates) {
-      const sim = new Chess(after.fen());
-      const played = sim.move({from: om.from, to: om.to, promotion: om.promotion});
-      if (!played) continue;
-
-      if (!forkFound && winLoss >= 6) {
-        const targets = countForkTargets(sim, played.to, mover);
-        if (targets >= 2) forkFound = true;
-      }
-      if (!pinSkewerFound && winLoss >= 6) {
-        if (detectsPinOrSkewer(sim, played.to, mover)) pinSkewerFound = true;
-      }
-      if (!discoveredFound && winLoss >= 8 && played.san.includes('+')) {
-        // Did check come from a DIFFERENT square than the piece that just moved?
-        const kingSq = sim
-          .board()
-          .flat()
-          .find((p) => p && p.color === mover && p.type === 'k')?.square;
-        if (kingSq) {
-          const checkAttackers = sim.attackers(kingSq, opp);
-          if (checkAttackers.some((sq) => sq !== played.to)) {
-            discoveredFound = true;
-          }
+  // Check if any existing opponent slider pins/skewers mover's pieces or exposes a discovered check
+  const moverKingIdx = mover === 'w' ? afterParsed.wKing : afterParsed.bKing;
+  if (winLoss >= 6) {
+    for (let idx = 0; idx < 64; idx += 1) {
+      const p = afterParsed.board[idx];
+      if (!p || p.color !== opp) continue;
+      if ((p.type === 'b' || p.type === 'r' || p.type === 'q') && !pinSkewerFound) {
+        if (detectsPinOrSkewerFast(afterParsed.board, idx, mover)) {
+          pinSkewerFound = true;
         }
       }
-      if (forkFound && (pinSkewerFound || discoveredFound)) break;
+      if (!forkFound && (p.type === 'n' || p.type === 'q' || p.type === 'r' || p.type === 'b')) {
+        if (countForkTargetsFast(afterParsed.board, idx, mover) >= 2) {
+          forkFound = true;
+        }
+      }
+      if (pinSkewerFound && forkFound) break;
     }
+  }
 
-    // Check king safety slips
-    if (
-      piece === 'k' ||
-      (move.san !== 'O-O' &&
-        move.san !== 'O-O-O' &&
-        oppLegalMoves.some((om) => om.san.includes('+') || om.san.includes('#')) &&
-        winLoss >= 9)
-    ) {
-      kingSafetyFound = true;
+  // Check engine's top opponent reply (`bestLinePvUci[1]`) simulated directly on a 64-element slice
+  const pvReply = move.bestLinePvUci?.[1];
+  if (pvReply && pvReply.length >= 4 && winLoss >= 6) {
+    const rFrom = sqToIdx(pvReply.slice(0, 2));
+    const rTo = sqToIdx(pvReply.slice(2, 4));
+    if (rFrom >= 0 && rTo >= 0 && afterParsed.board[rFrom]?.color === opp) {
+      const simBoard = afterParsed.board.slice();
+      const rp = simBoard[rFrom]!;
+      simBoard[rFrom] = null;
+      simBoard[rTo] = rp;
+      if (!forkFound && countForkTargetsFast(simBoard, rTo, mover) >= 2) {
+        forkFound = true;
+      }
+      if (!pinSkewerFound && detectsPinOrSkewerFast(simBoard, rTo, mover)) {
+        pinSkewerFound = true;
+      }
+      // Discovered check: after opponent moves rp from rFrom to rTo, a DIFFERENT opponent piece checks mover's king
+      if (!discoveredFound && moverKingIdx >= 0 && isAttackedFast(simBoard, moverKingIdx, opp)) {
+        const directCheck = countForkTargetsFast(simBoard, rTo, mover);
+        if (directCheck === 0) discoveredFound = true;
+      }
     }
-  } catch {
-    // ignore invalid FEN
+  }
+
+  // Check king safety slips
+  if (
+    piece === 'k' ||
+    (moverKingIdx >= 0 &&
+      move.san !== 'O-O' &&
+      move.san !== 'O-O-O' &&
+      winLoss >= 9 &&
+      isAttackedFast(afterParsed.board, moverKingIdx, opp))
+  ) {
+    kingSafetyFound = true;
   }
 
   // Record secondary tags
@@ -652,7 +777,9 @@ function classifyMistakePatterns(
   else primary = 'positional-drift';
 
   const dedupSecondary = secondary.filter((t) => t !== primary);
-  return {primary, secondary: dedupSecondary, phase, piece};
+  const res: DiagnosisResult = {primary, secondary: dedupSecondary, phase, piece};
+  if (move.thinkTimeMs === undefined) diagnosisCache.set(move, res);
+  return res;
 }
 
 function getFilteredGamesBase(
@@ -661,7 +788,7 @@ function getFilteredGamesBase(
   playerRating: number
 ): SavedGame[] {
   const withReview = allGames.filter(
-    (g) => g.analyzedMoves && g.analyzedMoves.some((m) => isErrorClassification(m.classification) || m.classification === 'best' || m.classification === 'good')
+    (g) => Boolean(g.analyzedMoves?.some((m) => Boolean(m.classification)))
   );
 
   // Sort newest first
@@ -705,12 +832,15 @@ export function buildCombinedMistakeReport(
 ): CombinedMistakeReport {
   const sourceCounts = {local: 0, 'chess.com': 0, lichess: 0};
   let reviewedGamesPool = 0;
+  let summaryOnlyGamesPool = 0;
   for (const g of allGames) {
     sourceCounts[normalizeSource(g.source)] += 1;
-    const hasAnalyzed = Boolean(
-      g.analyzedMoves?.some((m) => m.classification)
-    );
-    if (hasAnalyzed) reviewedGamesPool += 1;
+    const hasAnalyzed = Boolean(g.analyzedMoves?.some((m) => Boolean(m.classification)));
+    if (hasAnalyzed) {
+      reviewedGamesPool += 1;
+    } else if (g.summary) {
+      summaryOnlyGamesPool += 1;
+    }
   }
 
   const filteredGames = getFilteredGamesBase(allGames, filters, playerRating);
@@ -1079,6 +1209,7 @@ export function buildCombinedMistakeReport(
   return {
     totalGamesPool: allGames.length,
     reviewedGamesPool,
+    summaryOnlyGamesPool,
     unreviewedGamesPool: Math.max(0, allGames.length - reviewedGamesPool),
     filteredGamesCount: filteredGames.length,
     filteredReviewedMoves,

@@ -611,9 +611,11 @@ export function computeComprehensiveAnalytics(
   // Average move time (ms) for blunder diagnosis
   const avgMoveMs = average(allMoveTimesMs);
 
-  // Diagnose mistake / blunder categories
+  // Diagnose mistake / blunder categories (capped to 120 moves so Stats never freezes on large archives)
   const blunderBuckets = new Map<BlunderTypeId, {count: number; blunders: number; timesMs: number[]}>();
-  for (const m of problemMoves) {
+  const sampleProblems =
+    problemMoves.length > 120 ? problemMoves.slice(problemMoves.length - 120) : problemMoves;
+  for (const m of sampleProblems) {
     const id = diagnoseMistakeType(m, avgMoveMs);
     const cur = blunderBuckets.get(id) ?? {count: 0, blunders: 0, timesMs: []};
     cur.count++;
