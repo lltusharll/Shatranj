@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {playChessSound} from '../chess/sound';
 import {TIME_CONTROL_PRESETS, TimeControlConfig} from '../chess/types';
+import {useBackTrap} from '../hooks/backManager';
 import {useAppTheme} from './AppTheme';
 
 export function formatClockMs(ms: number): string {
@@ -196,14 +197,15 @@ export const ChessClockView: React.FC<ChessClockViewProps> = ({soundEnabled, onB
     [activeSide, blackIncrement, flagged, muted, paused, timeOdds, whiteIncrement]
   );
 
-  // Desktop keyboard convenience: Space swaps clock, P pauses, R resets, Esc exits fullscreen
+  useBackTrap(isFullscreen, 100, () => {
+    exitFullscreen();
+    return true;
+  });
+
+  // Desktop keyboard convenience: Space swaps clock, P pauses, R resets
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === 'Escape' && isFullscreen) {
-        exitFullscreen();
-        return;
-      }
       if (!isFullscreen) return;
       if (e.code === 'Space') {
         e.preventDefault();

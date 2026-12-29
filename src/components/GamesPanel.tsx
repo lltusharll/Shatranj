@@ -20,6 +20,7 @@ import {
   LiveBroadcastTournament,
   SavedGame,
 } from '../chess/types';
+import {useBackTrap} from '../hooks/backManager';
 import {
   BroadcastStandingsSource,
   computeStandingsFromGames,
@@ -266,6 +267,11 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
     setSubTab(initialTab);
   }, [initialTab]);
 
+  useBackTrap(tourPickerOpen, 95, () => {
+    setTourPickerOpen(false);
+    return true;
+  });
+
   useEffect(() => {
     if (!tourPickerOpen) return;
     const onPointerDown = (e: MouseEvent) => {
@@ -273,14 +279,9 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
         setTourPickerOpen(false);
       }
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setTourPickerOpen(false);
-    };
     window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
     };
   }, [tourPickerOpen]);
 

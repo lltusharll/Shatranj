@@ -1,5 +1,6 @@
 import React, {useState, useRef, useEffect, useCallback} from 'react';
 import {X} from 'lucide-react';
+import {useBackTrap} from '../hooks/backManager';
 
 interface SwipeableSheetProps {
   open: boolean;
@@ -85,17 +86,11 @@ export const SwipeableSheet: React.FC<SwipeableSheetProps> = ({
     }
   }, [isDragging, onClose]);
 
-  // Handle escape key
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  // Register with unified back/Escape handler
+  useBackTrap(open, 70, () => {
+    onClose();
+    return true;
+  });
 
   if (!open) return null;
 

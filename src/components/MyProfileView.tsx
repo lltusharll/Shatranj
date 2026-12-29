@@ -40,6 +40,7 @@ import {PlayerRating} from '../chess/rating';
 import {FULL_STOCKFISH_LABEL} from '../chess/stockfishCache';
 import {PuzzleStats, UserProfile} from '../chess/storage';
 import {AnalyzedMove, EngineSettings, FollowedPlayer, GameSummaryStats, SavedGame} from '../chess/types';
+import {useBackTrap} from '../hooks/backManager';
 import {GameMistakeReport} from './GameMistakeReport';
 import {PlayerAvatar} from './PlayerAvatar';
 import {ProfileStatsSection} from './ProfileStatsSection';
@@ -433,9 +434,14 @@ interface MyProfileViewProps {
   partialLabel?: string;
   isOnline: boolean;
   cloudSynced?: boolean;
+  initialTab?: 'stats' | 'mistakes' | 'games' | 'online' | 'following';
   onClose: () => void;
   onEditProfile: () => void;
-  onLoadGame: (game: SavedGame, initialPly?: number) => void;
+  onLoadGame: (
+    game: SavedGame,
+    initialPly?: number,
+    fromProfileTab?: 'stats' | 'mistakes' | 'games' | 'online' | 'following'
+  ) => void;
   onDeleteGame?: (id: string) => void;
   onClearAllGames?: () => void;
   onResumePartial?: () => void;
@@ -467,6 +473,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
   partialLabel = '',
   isOnline,
   cloudSynced = false,
+  initialTab = 'stats',
   onClose,
   onEditProfile,
   onLoadGame,
@@ -483,7 +490,32 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
   onToggleFollow,
   onOpenFindPlayer,
 }) => {
-  const [tab, setTab] = useState<'stats' | 'mistakes' | 'games' | 'online' | 'following'>('stats');
+  type ProfileTabId = 'stats' | 'mistakes' | 'games' | 'online' | 'following';
+  const [tab, setTab] = useState<ProfileTabId>(initialTab);
+  const tabHistoryRef = useRef<ProfileTabId[]>([]);
+  const switchTab = useCallback((next: ProfileTabId) => {
+    setTab((cur) => {
+      if (cur === next) return cur;
+      tabHistoryRef.current = [...tabHistoryRef.current.slice(-6), cur];
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    setTab(initialTab);
+    tabHistoryRef.current = [];
+  }, [initialTab]);
+
+  // Step back through inner Profile tabs before closing Profile drawer
+  useBackTrap(true, 78, () => {
+    const prev = tabHistoryRef.current.pop();
+    if (prev) {
+      setTab(prev);
+      return true;
+    }
+    onClose();
+    return true;
+  });
   const [statsScope, setStatsScope] = useState<'app' | 'online' | 'all'>('app');
   const [gamesScope, setGamesScope] = useState<'app' | 'online'>('app');
   const [gameQuery, setGameQuery] = useState('');
@@ -902,7 +934,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setTab(t.id)}
+                onClick={() => switchTab(t.id)}
                 className="pb-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0"
                 style={
                   tab === t.id
@@ -942,9 +974,9 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
               cloudSynced={cloudSynced}
               isOnline={isOnline}
               hydratingReviews={hydratingReviews}
-              onOpenMoment={(game, ply) => onLoadGame(game, ply)}
+              onOpenMoment={(game, ply) => onLoadGame(game, ply, 'mistakes')}
               onGoToReviewOnline={() => {
-                setTab('games');
+                switchTab('games');
                 setGamesScope(onlineSeed ? 'online' : 'app');
               }}
             />

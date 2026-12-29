@@ -3,6 +3,12 @@ import {Capacitor} from '@capacitor/core';
 import {App as CapApp} from '@capacitor/app';
 import {Chess, PieceSymbol, Square} from 'chess.js';
 import {
+  hasActiveBackTraps,
+  runTopBackTrap,
+  subscribeBackTraps,
+  useBackTrap,
+} from './hooks/backManager';
+import {
   ArrowLeft,
   BookOpen,
   Bot,
@@ -399,60 +405,25 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     return true;
   });
 
-  // Android hardware back button support for Capacitor APK
+  const [myProfileInitialTab, setMyProfileInitialTab] = useState<
+    'stats' | 'mistakes' | 'games' | 'online' | 'following'
+  >('stats');
+  const [backExitHintVisible, setBackExitHintVisible] = useState(false);
+  const backExitTimerRef = useRef<number | null>(null);
+  const lastBackExitPressRef = useRef<number>(0);
+  const sentinelActiveRef = useRef(false);
+  const returnStackRef = useRef<
+    Array<{
+      tab: AppTab;
+      moreTool?: MoreTool;
+      reopenProfileTab?: 'stats' | 'mistakes' | 'games' | 'online' | 'following';
+    }>
+  >([]);
+  const [trapCountTick, setTrapCountTick] = useState(0);
+
   useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
-    let removeListener: (() => Promise<void>) | null = null;
-    void CapApp.addListener('backButton', ({canGoBack}) => {
-      if (quickStartOpen) {
-        setQuickStartOpen(false);
-      } else if (profileEditorOpen) {
-        setProfileEditorOpen(false);
-      } else if (myProfileOpen) {
-        setMyProfileOpen(false);
-      } else if (selectedProfilePlayer) {
-        setSelectedProfilePlayer(null);
-      } else if (loginModalOpen) {
-        setLoginModalOpen(false);
-      } else if (lobbyModalOpen) {
-        setLobbyModalOpen(false);
-      } else if (settingsOpen) {
-        setSettingsOpen(false);
-      } else if (importOpen) {
-        setImportOpen(false);
-      } else if (themeStudioOpen) {
-        setThemeStudioOpen(false);
-      } else if (moreTool !== 'menu' && activeTab === 'more') {
-        setMoreTool('menu');
-      } else if (mobileSheetOpen) {
-        setMobileSheetOpen(false);
-      } else if (activeTab !== 'play') {
-        setActiveTab('play');
-      } else if (canGoBack) {
-        window.history.back();
-      } else {
-        void CapApp.exitApp();
-      }
-    }).then((handle) => {
-      removeListener = () => handle.remove();
-    });
-    return () => {
-      if (removeListener) void removeListener();
-    };
-  }, [
-    activeTab,
-    importOpen,
-    lobbyModalOpen,
-    loginModalOpen,
-    mobileSheetOpen,
-    moreTool,
-    myProfileOpen,
-    profileEditorOpen,
-    quickStartOpen,
-    selectedProfilePlayer,
-    settingsOpen,
-    themeStudioOpen,
-  ]);
+    return subscribeBackTraps(() => setTrapCountTick((t) => t + 1));
+  }, []);
   const [navigatorOnline, setNavigatorOnline] = useState<boolean>(
     typeof navigator === 'undefined' ? true : navigator.onLine
   );
@@ -738,6 +709,185 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   movesRef.current = moves;
   const initialFenRef = useRef<string>(initialFen);
   initialFenRef.current = initialFen;
+
+  // Register App-level modal / drawer / sub-view traps in exact visual stacking order
+  // (Higher priority always closes first: 100 fullscreen clock, 95 tournament picker, 92 quick start,
+  //  90 modals, 82 player profile, 78 MyProfile inner tabs/drawer, 70 mobile sheet, 65 result popup,
+  //  55 opening detail, 50 More tool menu, 30 return stack / non-home tab -> Play home)
+  useBackTrap(quickStartOpen, 92, () => {
+    setQuickStartOpen(false);
+    return true;
+  });
+  useBackTrap(botSelectModalOpen, 90, () => {
+    setBotSelectModalOpen(false);
+    return true;
+  });
+  useBackTrap(profileEditorOpen && userProfile.setupCompleted, 90, () => {
+    setProfileEditorOpen(false);
+    return true;
+  });
+  useBackTrap(importOpen, 90, () => {
+    setImportOpen(false);
+    return true;
+  });
+  useBackTrap(settingsOpen, 90, () => {
+    setSettingsOpen(false);
+    return true;
+  });
+  useBackTrap(themeStudioOpen, 90, () => {
+    setThemeStudioOpen(false);
+    return true;
+  });
+  useBackTrap(loginModalOpen, 90, () => {
+    setLoginModalOpen(false);
+    return true;
+  });
+  useBackTrap(lobbyModalOpen, 90, () => {
+    setLobbyModalOpen(false);
+    return true;
+  });
+  useBackTrap(Boolean(pendingChallengeId), 90, () => {
+    setPendingChallengeId(null);
+    setPendingChallengeLabel(null);
+    return true;
+  });
+  useBackTrap(Boolean(selectedProfilePlayer), 82, () => {
+    setSelectedProfilePlayer(null);
+    return true;
+  });
+  useBackTrap(mobileSheetOpen, 70, () => {
+    setMobileSheetOpen(false);
+    return true;
+  });
+  const currentResultOverlayKey =
+    gameOverText && activeTab === 'play'
+      ? `play|${gameOverText}|${moves.length}`
+      : watchedLiveMeta && !watchedLiveMeta.isLive && watchedLiveMeta.result && watchedLiveMeta.result !== '*' && activeTab === 'analyze'
+      ? `watch|${watchedLiveMeta.gameId}|${watchedLiveMeta.result}`
+      : null;
+  const isResultPopupVisible = Boolean(
+    currentResultOverlayKey && dismissedResultKey !== currentResultOverlayKey
+  );
+  useBackTrap(isResultPopupVisible, 65, () => {
+    if (!currentResultOverlayKey) return false;
+    setDismissedResultKey(currentResultOverlayKey);
+    return true;
+  });
+  useBackTrap(Boolean(selectedOpening && activeTab === 'training'), 55, () => {
+    setSelectedOpening(null);
+    return true;
+  });
+  useBackTrap(activeTab === 'more' && moreTool !== 'menu', 50, () => {
+    setMoreTool('menu');
+    return true;
+  });
+  useBackTrap(activeTab !== 'play', 30, () => {
+    const prev = returnStackRef.current.pop();
+    if (prev) {
+      setActiveTab(prev.tab);
+      if (prev.moreTool) setMoreTool(prev.moreTool);
+      if (prev.reopenProfileTab) {
+        setMyProfileInitialTab(prev.reopenProfileTab);
+        setMyProfileOpen(true);
+      }
+      return true;
+    }
+    setActiveTab('play');
+    setMoreTool('menu');
+    return true;
+  });
+
+  const hasAnyBackLayer =
+    hasActiveBackTraps() ||
+    quickStartOpen ||
+    botSelectModalOpen ||
+    (profileEditorOpen && userProfile.setupCompleted) ||
+    importOpen ||
+    settingsOpen ||
+    themeStudioOpen ||
+    loginModalOpen ||
+    lobbyModalOpen ||
+    Boolean(pendingChallengeId) ||
+    Boolean(selectedProfilePlayer) ||
+    myProfileOpen ||
+    mobileSheetOpen ||
+    isResultPopupVisible ||
+    Boolean(selectedOpening && activeTab === 'training') ||
+    (activeTab === 'more' && moreTool !== 'menu') ||
+    activeTab !== 'play';
+
+  // Keep a single Web History sentinel entry active whenever a back layer exists
+  // so mobile browser / PWA / WebView edge-swipe navigates inside the app instead of closing it.
+  useEffect(() => {
+    if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return;
+    if (hasAnyBackLayer && !sentinelActiveRef.current) {
+      try {
+        window.history.pushState({__apexBack: true}, '');
+        sentinelActiveRef.current = true;
+      } catch {
+        // ignore sandboxed history errors
+      }
+    }
+  }, [hasAnyBackLayer, trapCountTick]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return;
+    const onPopState = () => {
+      sentinelActiveRef.current = false;
+      const handled = runTopBackTrap();
+      if (!handled) return;
+      window.setTimeout(() => {
+        if (hasActiveBackTraps() && !sentinelActiveRef.current) {
+          try {
+            window.history.pushState({__apexBack: true}, '');
+            sentinelActiveRef.current = true;
+          } catch {
+            // ignore
+          }
+        }
+      }, 0);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Android native hardware/edge-swipe back button with 2s double-back exit guard at Play home
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let removeListener: (() => Promise<void>) | null = null;
+    void CapApp.addListener('backButton', () => {
+      if (runTopBackTrap()) {
+        setBackExitHintVisible(false);
+        return;
+      }
+      const now = Date.now();
+      if (now - lastBackExitPressRef.current < 2000) {
+        if (backExitTimerRef.current) {
+          window.clearTimeout(backExitTimerRef.current);
+          backExitTimerRef.current = null;
+        }
+        setBackExitHintVisible(false);
+        void CapApp.exitApp();
+      } else {
+        lastBackExitPressRef.current = now;
+        setBackExitHintVisible(true);
+        if (backExitTimerRef.current) window.clearTimeout(backExitTimerRef.current);
+        backExitTimerRef.current = window.setTimeout(() => {
+          setBackExitHintVisible(false);
+          backExitTimerRef.current = null;
+        }, 2000);
+      }
+    }).then((handle) => {
+      removeListener = () => handle.remove();
+    });
+    return () => {
+      if (removeListener) void removeListener();
+      if (backExitTimerRef.current) {
+        window.clearTimeout(backExitTimerRef.current);
+        backExitTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // ---- Network listeners & Top 25 preload ----
   useEffect(() => {
@@ -2023,39 +2173,8 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (quickStartOpen) {
+        if (runTopBackTrap()) {
           e.preventDefault();
-          setQuickStartOpen(false);
-        } else if (profileEditorOpen) {
-          e.preventDefault();
-          setProfileEditorOpen(false);
-        } else if (myProfileOpen) {
-          e.preventDefault();
-          setMyProfileOpen(false);
-        } else if (selectedProfilePlayer) {
-          e.preventDefault();
-          setSelectedProfilePlayer(null);
-        } else if (loginModalOpen) {
-          e.preventDefault();
-          setLoginModalOpen(false);
-        } else if (lobbyModalOpen) {
-          e.preventDefault();
-          setLobbyModalOpen(false);
-        } else if (settingsOpen) {
-          e.preventDefault();
-          setSettingsOpen(false);
-        } else if (importOpen) {
-          e.preventDefault();
-          setImportOpen(false);
-        } else if (themeStudioOpen) {
-          e.preventDefault();
-          setThemeStudioOpen(false);
-        } else if (mobileSheetOpen) {
-          e.preventDefault();
-          setMobileSheetOpen(false);
-        } else if (moreTool !== 'menu' && activeTab === 'more') {
-          e.preventDefault();
-          setMoreTool('menu');
         }
         return;
       }
@@ -3221,7 +3340,20 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     setMobileSheetOpen(false);
   };
 
-  const loadSavedGame = (game: SavedGame, targetPly?: number) => {
+  const loadSavedGame = (
+    game: SavedGame,
+    targetPly?: number,
+    fromProfileTab?: 'stats' | 'mistakes' | 'games' | 'online' | 'following'
+  ) => {
+    // Remember where the user came from so Back returns straight there (e.g. Profile -> Mistakes or Feed)
+    if (fromProfileTab) {
+      returnStackRef.current.push({tab: activeTab, reopenProfileTab: fromProfileTab});
+    } else if (activeTab !== 'analyze') {
+      returnStackRef.current.push({tab: activeTab, moreTool});
+    }
+    if (returnStackRef.current.length > 8) {
+      returnStackRef.current = returnStackRef.current.slice(-8);
+    }
     setIsPlayingVsCpu(false);
     setAnalysisWaitForAi(false);
     setGameOverText(null);
@@ -4247,6 +4379,17 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   };
 
   const handleSelectDockTab = (tab: AppTab) => {
+    if (tab !== activeTab) {
+      if (tab === 'play') {
+        // Returning home resets the return stack cleanly
+        returnStackRef.current = [];
+      } else if (activeTab !== 'play') {
+        returnStackRef.current.push({tab: activeTab, moreTool});
+        if (returnStackRef.current.length > 8) {
+          returnStackRef.current = returnStackRef.current.slice(-8);
+        }
+      }
+    }
     setActiveTab(tab);
     if (tab !== 'more') {
       setMoreTool('menu');
@@ -7419,7 +7562,11 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
           }
           isOnline={isOnline}
           cloudSynced={Boolean(cloudUserId)}
-          onClose={() => setMyProfileOpen(false)}
+          initialTab={myProfileInitialTab}
+          onClose={() => {
+            setMyProfileOpen(false);
+            setMyProfileInitialTab('stats');
+          }}
           onEditProfile={() => setProfileEditorOpen(true)}
           onLoadGame={loadSavedGame}
           onDeleteGame={(id) => {
@@ -7642,6 +7789,15 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
           onClose={() => setLoginModalOpen(false)}
         />
         </Suspense>
+      )}
+      {backExitHintVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed left-1/2 -translate-x-1/2 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-[120] px-4 py-2 rounded-full bg-neutral-900/92 text-white text-xs font-medium shadow-lg pointer-events-none"
+        >
+          Press back again to exit
+        </div>
       )}
     </div>
   );
