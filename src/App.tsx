@@ -13,6 +13,7 @@ import {
   BookOpen,
   Bot,
   Check,
+  ChevronDown,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
@@ -23,6 +24,7 @@ import {
   Crown,
   Download,
   Flag,
+  GitBranch,
   GraduationCap,
   Grid3X3,
   Handshake,
@@ -39,6 +41,7 @@ import {
   RotateCcw,
   Settings,
   Shield,
+  Shuffle,
   Sliders,
   Sparkles,
   Swords,
@@ -251,6 +254,14 @@ import {MobileTabSwipeWrapper} from './components/MobileTabSwipeWrapper';
 type AnalyzeSub = 'lines' | 'moves' | 'review';
 type MoreTool = 'menu' | 'clock' | 'editor' | 'players';
 
+interface VariationState {
+  branchPly: number;
+  moves: AnalyzedMove[];
+  ply: number;
+  source: 'manual' | 'engine';
+  label?: string;
+}
+
 const PanelSuspenseFallback: React.FC = () => (
   <div className="py-12 text-center text-xs" style={{color: 'var(--app-muted)'}}>
     Loading…
@@ -377,6 +388,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const [moreTool, setMoreTool] = useState<MoreTool>('menu');
   const [analyzeSub, setAnalyzeSub] = useState<AnalyzeSub>('lines');
   const [playPositionMode, setPlayPositionMode] = useState<'standard' | 'openings' | 'endgames' | 'custom'>('standard');
+  const [showStartPosPicker, setShowStartPosPicker] = useState<boolean>(false);
   const [boardEditorReturnToPlay, setBoardEditorReturnToPlay] = useState<boolean>(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState<boolean>(false);
   const [themeStudioOpen, setThemeStudioOpen] = useState(false);
@@ -469,6 +481,9 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const [initialFen, setInitialFen] = useState<string>(START_FEN);
   const [moves, setMoves] = useState<AnalyzedMove[]>([]);
   const [currentPly, setCurrentPly] = useState<number>(0);
+  const [variation, setVariation] = useState<VariationState | null>(null);
+  const variationRef = useRef<VariationState | null>(null);
+  variationRef.current = variation;
   const [orientation, setOrientation] = useState<Color>('w');
   const [isPlayingVsCpu, setIsPlayingVsCpu] = useState<boolean>(false);
   const isActiveMatch = isPlayingVsCpu || isMultiplayerGame || isPassAndPlayGame;
@@ -773,6 +788,14 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     setDismissedResultKey(currentResultOverlayKey);
     return true;
   });
+  useBackTrap(
+    Boolean(variation) && (activeTab === 'play' || activeTab === 'analyze'),
+    58,
+    () => {
+      setVariation(null);
+      return true;
+    }
+  );
   useBackTrap(Boolean(selectedOpening && activeTab === 'training'), 55, () => {
     setSelectedOpening(null);
     return true;
@@ -1296,10 +1319,20 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   }, [activeTab, trainingSubTab]);
 
   // ---- Derived board state ----
+  const isInVariation = variation !== null && variation.ply > 0;
+  const activeDisplayedMove = isInVariation
+    ? variation.moves[variation.ply - 1]
+    : currentPly > 0
+    ? moves[currentPly - 1]
+    : undefined;
+
   const currentFen = useMemo(() => {
+    if (variation && variation.ply > 0) {
+      return variation.moves[variation.ply - 1]?.fenAfter ?? initialFen;
+    }
     if (currentPly <= 0) return initialFen;
     return moves[currentPly - 1]?.fenAfter ?? initialFen;
-  }, [currentPly, initialFen, moves]);
+  }, [currentPly, initialFen, moves, variation]);
 
   const currentChess = useMemo(() => {
     try {
@@ -1310,15 +1343,58 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   }, [currentFen]);
 
   const lastMove = useMemo(() => {
+    if (variation && variation.ply > 0) {
+      const m = variation.moves[variation.ply - 1];
+      return m ? {from: m.from, to: m.to} : undefined;
+    }
     if (currentPly <= 0) return undefined;
     const m = moves[currentPly - 1];
     return m ? {from: m.from, to: m.to} : undefined;
-  }, [currentPly, moves]);
+  }, [currentPly, moves, variation]);
 
-  const currentOpening = useMemo(
-    () => (initialFen === START_FEN && currentPly > 0 ? detectOpening(moves.slice(0, currentPly).map((m) => m.san)) : null),
-    [currentPly, initialFen, moves]
+  const currentOpening = useMemo(() => {
+    if (initialFen !== START_FEN) return null;
+    if (variation && variation.ply > 0) {
+      const combined = [
+        ...moves.slice(0, variation.branchPly),
+        ...variation.moves.slice(0, variation.ply),
+      ];
+      return combined.length > 0 ? detectOpening(combined.map((m) => m.san)) : null;
+    }
+    return currentPly > 0 ? detectOpening(moves.slice(0, currentPly).map((m) => m.san)) : null;
+  }, [currentPly, initialFen, moves, variation]);
+
+  const jumpToMainPly = useCallback(
+    (ply: number) => {
+      setVariation(null);
+      setCurrentPly(Math.max(0, Math.min(moves.length, ply)));
+    },
+    [moves.length]
   );
+
+  const stepBack = useCallback(() => {
+    const v = variationRef.current;
+    if (v) {
+      if (v.ply <= 1) {
+        setVariation(null);
+      } else {
+        setVariation({...v, ply: v.ply - 1});
+      }
+      return;
+    }
+    setCurrentPly((p) => Math.max(0, p - 1));
+  }, []);
+
+  const stepForward = useCallback(() => {
+    const v = variationRef.current;
+    if (v) {
+      if (v.ply < v.moves.length) {
+        setVariation({...v, ply: v.ply + 1});
+      }
+      return;
+    }
+    setCurrentPly((p) => Math.min(moves.length, p + 1));
+  }, [moves.length]);
 
   // ---- Derived Training Hub state & handlers ----
   const activeCalcDrill = BLIND_CALC_DRILLS[calcIndex % BLIND_CALC_DRILLS.length];
@@ -2133,7 +2209,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
           if (!active) return;
           setEngineLines(lines);
           setEngineStatus(status);
-          if (lines[0]) {
+          if (lines[0] && !variationRef.current) {
             setMoves((prev) => {
               if (currentPly <= 0 || currentPly > prev.length) return prev;
               const target = prev[currentPly - 1];
@@ -2186,16 +2262,16 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       }
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        setCurrentPly((p) => Math.max(0, p - 1));
+        stepBack();
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        setCurrentPly((p) => Math.min(moves.length, p + 1));
+        stepForward();
       } else if (e.key === 'Home') {
         e.preventDefault();
-        setCurrentPly(0);
+        jumpToMainPly(0);
       } else if (e.key === 'End') {
         e.preventDefault();
-        setCurrentPly(moves.length);
+        jumpToMainPly(moves.length);
       } else if (e.key === 'f' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         setOrientation((o) => (o === 'w' ? 'b' : 'w'));
@@ -2206,6 +2282,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   }, [
     activeTab,
     importOpen,
+    jumpToMainPly,
     lobbyModalOpen,
     loginModalOpen,
     mobileSheetOpen,
@@ -2216,6 +2293,8 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     quickStartOpen,
     selectedProfilePlayer,
     settingsOpen,
+    stepBack,
+    stepForward,
     themeStudioOpen,
   ]);
 
@@ -2379,6 +2458,83 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       }
       if (!mv) return false;
 
+      const activeVar = variationRef.current;
+      const playedUci = `${mv.from}${mv.to}${mv.promotion ?? ''}`;
+      const canBranchVariation =
+        !isActiveMatch &&
+        !isCpuMove &&
+        (activeVar !== null ||
+          currentPly < moves.length ||
+          reviewSummary !== null ||
+          activeSavedGameIdRef.current !== null);
+
+      if (canBranchVariation || (activeVar !== null && !isActiveMatch)) {
+        // Sound effect for the explored move
+        if (settings.soundEnabled) {
+          if (baseChess.isCheckmate()) playChessSound('end');
+          else if (baseChess.inCheck()) playChessSound('check');
+          else if (mv.captured) playChessSound('capture');
+          else playChessSound('move');
+        }
+        setHintUci(null);
+        setCoachNudge(null);
+
+        if (activeVar !== null) {
+          // If replaying the next move of the active variation, just step forward
+          const existingNext = activeVar.moves[activeVar.ply];
+          if (existingNext && existingNext.uci === playedUci) {
+            setVariation({...activeVar, ply: activeVar.ply + 1});
+          } else {
+            const nextVarPly = activeVar.branchPly + activeVar.ply + 1;
+            const entry: AnalyzedMove = {
+              ply: nextVarPly,
+              san: mv.san,
+              uci: playedUci,
+              from: mv.from,
+              to: mv.to,
+              color: mv.color,
+              fenBefore: currentFen,
+              fenAfter: baseChess.fen(),
+            };
+            const nextVarMoves = [...activeVar.moves.slice(0, activeVar.ply), entry];
+            setVariation({
+              ...activeVar,
+              moves: nextVarMoves,
+              ply: nextVarMoves.length,
+            });
+          }
+        } else {
+          // On main line: if the move matches the actual game move, simply step forward along main line!
+          const mainNext = moves[currentPly];
+          if (mainNext && mainNext.uci === playedUci) {
+            setCurrentPly(currentPly + 1);
+          } else {
+            const entry: AnalyzedMove = {
+              ply: currentPly + 1,
+              san: mv.san,
+              uci: playedUci,
+              from: mv.from,
+              to: mv.to,
+              color: mv.color,
+              fenBefore: currentFen,
+              fenAfter: baseChess.fen(),
+            };
+            setVariation({
+              branchPly: currentPly,
+              moves: [entry],
+              ply: 1,
+              source: 'manual',
+              label: 'Sideline',
+            });
+          }
+        }
+
+        if (!isCpuMove && !isPlayingVsCpu && activeTab === 'analyze' && autoAiAnalyze && !baseChess.isGameOver()) {
+          setAnalysisWaitForAi(true);
+        }
+        return true;
+      }
+
       const thinkTimeMs = !isCpuMove ? Math.max(250, Date.now() - turnStartRef.current) : undefined;
       turnStartRef.current = Date.now();
 
@@ -2386,7 +2542,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       const newEntry: AnalyzedMove = {
         ply: nextPly,
         san: mv.san,
-        uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
+        uci: playedUci,
         from: mv.from,
         to: mv.to,
         color: mv.color,
@@ -2492,6 +2648,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       currentFen,
       currentPly,
       finalizeGame,
+      isActiveMatch,
       isMultiplayerGame,
       isPassAndPlayGame,
       isPlayingVsCpu,
@@ -2500,6 +2657,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       multiplayerRoomId,
       myMultiplayerSide,
       passAndPlayAutoFlip,
+      reviewSummary,
       settings.soundEnabled,
       whiteClockMs,
     ]
@@ -2567,7 +2725,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     let cancelled = false;
 
     // Case 1: Starting position or loaded FEN at Move 0 (ply === 0)
-    if (currentPly === 0) {
+    if (currentPly === 0 && !variationRef.current) {
       if (currentChess.isGameOver()) {
         setCoachChecking(false);
         setCoachNudge(null);
@@ -2640,10 +2798,13 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     }
 
     // Case 2: Viewing any move (ply > 0) — works live AND when stepping backward/forward (< / >)
-    const targetMv = moves[currentPly - 1];
+    const activeVar = variationRef.current;
+    const isExploringVar = activeVar !== null && activeVar.ply > 0;
+    const targetMv = isExploringVar ? activeVar.moves[activeVar.ply - 1] : moves[currentPly - 1];
     if (!targetMv) return;
 
     const isLatestPlayVsCpu =
+      !isExploringVar &&
       activeTab === 'play' &&
       isPlayingVsCpu &&
       !gameOverText &&
@@ -2800,24 +2961,26 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
           beforeLines
         );
 
-        // Stamp live classification onto the move so ChessBoard displays the corner badge directly on the square
-        setMoves((prev) => {
-          const target = prev[evaluatedPly - 1];
-          if (!target || target.uci !== targetMv.uci) return prev;
-          const next = [...prev];
-          next[evaluatedPly - 1] = {
-            ...target,
-            classification: cls.classification,
-            evalBefore,
-            evalAfter,
-            bestMoveUci,
-            bestMoveSan,
-            bestLinePvSan,
-          };
-          return next;
-        });
+        // Stamp live classification onto the main-line move only (never overwrite when exploring a sideline)
+        if (!isExploringVar) {
+          setMoves((prev) => {
+            const target = prev[evaluatedPly - 1];
+            if (!target || target.uci !== targetMv.uci) return prev;
+            const next = [...prev];
+            next[evaluatedPly - 1] = {
+              ...target,
+              classification: cls.classification,
+              evalBefore,
+              evalAfter,
+              bestMoveUci,
+              bestMoveSan,
+              bestLinePvSan,
+            };
+            return next;
+          });
+        }
 
-        if (isMistakeOrWorse && evaluatedPly === moves.length && (!isPlayingVsCpu || targetMv.color === playerSide)) {
+        if (!isExploringVar && isMistakeOrWorse && evaluatedPly === moves.length && (!isPlayingVsCpu || targetMv.color === playerSide)) {
           flashBoardFeedback(
             {
               square: targetMv.to as Square,
@@ -2881,6 +3044,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     isPlayingVsCpu,
     moves.length,
     playerSide,
+    variation,
   ]);
 
   // ---- Auto CPU move when playing vs Stockfish ----
@@ -2953,7 +3117,8 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     if (activeTab !== 'analyze' || isPlayingVsCpu || !autoAiAnalyze || !analysisWaitForAi || reviewing) {
       return;
     }
-    if (currentPly !== moves.length || currentChess.isGameOver()) {
+    const atLineEnd = variation ? variation.ply === variation.moves.length : currentPly === moves.length;
+    if (!atLineEnd || currentChess.isGameOver()) {
       setAnalysisWaitForAi(false);
       return;
     }
@@ -2978,7 +3143,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, analysisWaitForAi, autoAiAnalyze, currentFen, currentPly, isPlayingVsCpu, moves.length, reviewing]);
+  }, [activeTab, analysisWaitForAi, autoAiAnalyze, currentFen, currentPly, isPlayingVsCpu, moves.length, reviewing, variation]);
 
   // ---- Multiplayer room and challenge handlers ----
   const enterMultiplayerRoomGame = useCallback(
@@ -2997,6 +3162,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       setIsPlayingVsCpu(false);
       setMoves([]);
       setCurrentPly(0);
+      setVariation(null);
       setGameOverText(null);
       setPremoves([]);
       setHintUci(null);
@@ -3210,6 +3376,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       setInitialFen(targetFen);
       setMoves(startingMoves);
       setCurrentPly(startingPly);
+      setVariation(null);
       setOrientation(opponentType === 'pass_and_play' ? 'w' : resolvedSide);
       setPlayerSide(resolvedSide);
       setIsMultiplayerGame(false);
@@ -3331,6 +3498,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     setInitialFen(fen);
     setMoves([]);
     setCurrentPly(0);
+    setVariation(null);
     setReviewSummary(null);
     setGameTitle(title);
     setWhiteLabel('White');
@@ -3403,6 +3571,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       });
       setInitialFen(startFen);
       setMoves(built);
+      setVariation(null);
       setCurrentPly(
         typeof targetPly === 'number'
           ? Math.max(0, Math.min(built.length, targetPly))
@@ -3726,10 +3895,12 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     return null;
   }, [activeTab, watchedLiveMeta, currentPly, moves.length, liveNowTick, currentChess, initialFen]);
 
-  const handleLoadEngineLine = (line: EngineLine) => {
+  const handleLoadEngineLine = (line: EngineLine, lineLabel = 'Best line') => {
+    const activeVar = variationRef.current;
+    const basePly = activeVar ? activeVar.branchPly + activeVar.ply : currentPly;
     const baseChess = new Chess(currentFen);
     const added: AnalyzedMove[] = [];
-    let ply = currentPly;
+    let ply = basePly;
     for (const san of line.pvSan) {
       const before = baseChess.fen();
       try {
@@ -3750,11 +3921,40 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         break;
       }
     }
-    if (added.length > 0) {
-      setMoves((prev) => [...prev.slice(0, currentPly), ...added]);
-      setCurrentPly((p) => p + 1);
-      setIsPlayingVsCpu(false);
+    if (added.length === 0) return;
+
+    const shouldUseVariation =
+      !isActiveMatch &&
+      (activeVar !== null ||
+        currentPly < moves.length ||
+        reviewSummary !== null ||
+        activeSavedGameIdRef.current !== null);
+
+    if (shouldUseVariation) {
+      if (activeVar !== null) {
+        const merged = [...activeVar.moves.slice(0, activeVar.ply), ...added];
+        setVariation({
+          ...activeVar,
+          moves: merged,
+          ply: Math.min(merged.length, activeVar.ply + 1),
+          source: 'engine',
+          label: lineLabel,
+        });
+      } else {
+        setVariation({
+          branchPly: currentPly,
+          moves: added,
+          ply: 1,
+          source: 'engine',
+          label: lineLabel,
+        });
+      }
+      return;
     }
+
+    setMoves((prev) => [...prev.slice(0, currentPly), ...added]);
+    setCurrentPly((p) => p + 1);
+    setIsPlayingVsCpu(false);
   };
 
   const handleRequestHint = async () => {
@@ -3770,6 +3970,24 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   };
 
   const handleUndo = () => {
+    const activeVar = variationRef.current;
+    if (activeVar !== null) {
+      if (activeVar.ply <= 1) {
+        setVariation(null);
+      } else {
+        const nextVarMoves = activeVar.moves.slice(0, activeVar.ply - 1);
+        setVariation({
+          ...activeVar,
+          moves: nextVarMoves,
+          ply: nextVarMoves.length,
+        });
+      }
+      setHintUci(null);
+      setBoardFeedback(null);
+      setCoachChecking(false);
+      setCoachNudge(null);
+      return;
+    }
     if (isMultiplayerGame || (isPlayingVsCpu && gameRated && !gameOverText) || moves.length === 0) return;
     const step = isPlayingVsCpu && moves.length >= 2 && currentChess.turn() === playerSide ? 2 : 1;
     const nextPly = Math.max(0, currentPly - step);
@@ -3889,6 +4107,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
   const handleRunReview = async () => {
     if (moves.length === 0 || reviewing) return;
+    setVariation(null);
     cancelReviewRef.current = false;
     setReviewing(true);
     setAnalyzeSub('review');
@@ -4138,6 +4357,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     setInitialFen(START_FEN);
     setMoves([]);
     setCurrentPly(0);
+    setVariation(null);
     setIsPlayingVsCpu(false);
     setIsPassAndPlayGame(false);
     setGameOverText(null);
@@ -4179,6 +4399,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     setInitialFen(START_FEN);
     setMoves(built);
     setCurrentPly(built.length);
+    setVariation(null);
     setIsPlayingVsCpu(false);
     setIsPassAndPlayGame(false);
     setGameOverText(null);
@@ -4201,6 +4422,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     setInitialFen(eg.fen);
     setMoves([]);
     setCurrentPly(0);
+    setVariation(null);
     setIsPlayingVsCpu(false);
     setIsPassAndPlayGame(false);
     setGameOverText(null);
@@ -4235,6 +4457,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       setInitialFen(cleanFen);
       setMoves([]);
       setCurrentPly(0);
+      setVariation(null);
       setIsPlayingVsCpu(false);
       setIsPassAndPlayGame(false);
       setGameOverText(null);
@@ -4452,7 +4675,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       ? 'Find Player'
       : 'More';
 
-  const latestEval = engineLines[0]?.score ?? moves[currentPly - 1]?.evalAfter ?? null;
+  const latestEval =
+    engineLines[0]?.score ??
+    (variation && variation.ply > 0 ? variation.moves[variation.ply - 1]?.evalAfter : moves[currentPly - 1]?.evalAfter) ??
+    null;
   const hasActiveMoreTool = activeTab === 'more' && moreTool !== 'menu';
   const showBoardLayout = !isInlineToolView && activeTab !== 'feed' && activeTab !== 'more';
 
@@ -4740,6 +4966,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                   setInitialFen(fen);
                   setMoves([]);
                   setCurrentPly(0);
+                  setVariation(null);
                   setIsPlayingVsCpu(false);
                   setIsPassAndPlayGame(false);
                   setGameOverText(null);
@@ -4966,7 +5193,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                   {!isActiveMatch || gameOverText ? (
                     <div className="space-y-4">
                       {gameOverText && moves.length > 0 && (
-                        <div className="p-3 rounded-2xl app-surface-subtle space-y-2 border" style={{borderColor: 'var(--app-border-subtle)'}}>
+                        <div className="pb-3.5 border-b space-y-2.5" style={{borderColor: 'var(--app-border-subtle)'}}>
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-bold" style={{color: 'var(--app-primary)'}}>
                               {gameOverText}
@@ -4975,10 +5202,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                               <button
                                 type="button"
                                 onClick={handleCopyCurrentPgn}
-                                className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 app-card app-hover"
+                                className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 app-surface-subtle hover:opacity-85 whitespace-nowrap"
                               >
                                 {copiedPgn ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                                <span>{copiedPgn ? 'Copied!' : 'Copy PGN'}</span>
+                                <span>{copiedPgn ? 'Copied' : 'PGN'}</span>
                               </button>
                               <button
                                 type="button"
@@ -4992,10 +5219,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                                     void handleRunReview();
                                   }
                                 }}
-                                className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 app-primary-btn"
+                                className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 app-primary-btn whitespace-nowrap"
                               >
                                 <Sparkles className="w-3 h-3" />
-                                <span>{reviewSummary ? 'View Review' : 'Review'}</span>
+                                <span>{reviewSummary ? 'View review' : 'Review'}</span>
                               </button>
                             </div>
                           </div>
@@ -5004,79 +5231,181 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                               type="button"
                               onClick={() => void handleRematchRoom()}
                               disabled={rematchBusy}
-                              className="w-full min-h-[34px] rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                              className="w-full min-h-[36px] rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
                               <span>
-                                {multiplayerRoom.rematchRoomId ? 'Join Rematch' : 'Offer Rematch (swap colors)'}
+                                {multiplayerRoom.rematchRoomId ? 'Join rematch' : 'Offer rematch'}
                               </span>
                             </button>
                           )}
                         </div>
                       )}
-                      <div className="flex items-center justify-between">
-                        <h2 className="font-display text-base font-bold">New game</h2>
-                        <span className="font-mono text-xs tabular-nums" style={{color: 'var(--app-muted)'}}>
-                          Rating {playerRating.rating}
-                        </span>
-                      </div>
 
-                      <div>
-                        <div className="text-xs font-medium mb-2" style={{color: 'var(--app-muted)'}}>
-                          Choose opponent
-                        </div>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          {[
-                            {id: 'engine', label: 'Stockfish', icon: '🤖'},
-                            {id: 'human_online', label: 'Online Human', icon: '👥'},
-                            {id: 'pass_and_play', label: 'Pass & Play', icon: '🤝'},
-                          ].map((opt) => {
-                            const active = opponentType === opt.id;
-                            return (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() => {
-                                  setOpponentType(opt.id as any);
-                                  if (opt.id === 'human_online') {
-                                    setLobbyModalOpen(true);
-                                  }
-                                }}
-                                className="min-h-[42px] px-1.5 rounded-xl text-xs font-semibold flex flex-col items-center justify-center gap-0.5 transition-colors"
-                                style={
-                                  active
-                                    ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
-                                    : {backgroundColor: 'var(--app-surface-subtle)', color: 'var(--app-text)'}
+                      {/* Opponent type segmented control */}
+                      <div className="grid grid-cols-3 gap-1 p-1 rounded-xl app-surface-subtle">
+                        {[
+                          {id: 'engine', label: 'Computer'},
+                          {id: 'human_online', label: 'Online'},
+                          {id: 'pass_and_play', label: '2-Player'},
+                        ].map((opt) => {
+                          const active = opponentType === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                setOpponentType(opt.id as any);
+                                if (opt.id === 'human_online') {
+                                  setLobbyModalOpen(true);
                                 }
-                              >
-                                <span className="text-sm">{opt.icon}</span>
-                                <span className="text-[11px] leading-none">{opt.label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
+                              }}
+                              className="min-h-[36px] px-2 rounded-lg text-xs font-semibold whitespace-nowrap border transition-colors"
+                              style={
+                                active
+                                  ? {
+                                      backgroundColor: 'var(--app-primary-soft)',
+                                      borderColor: 'var(--app-primary-border)',
+                                      color: 'var(--app-text)',
+                                    }
+                                  : {borderColor: 'transparent', color: 'var(--app-muted)'}
+                              }
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
                       </div>
 
-                      <div>
-                        <div className="flex items-center justify-between text-xs font-medium mb-2">
-                          <span style={{color: 'var(--app-muted)'}}>Time control</span>
+                      {/* Computer Opponent (clean single-surface row) */}
+                      {opponentType === 'engine' && (
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium" style={{color: 'var(--app-muted)'}}>
+                              Opponent
+                            </span>
+                            <div className="flex items-center gap-3 text-xs">
+                              {(['bot', 'slider'] as const).map((mode) => {
+                                const active = opponentEngineMode === mode;
+                                return (
+                                  <button
+                                    key={mode}
+                                    type="button"
+                                    onClick={() => setOpponentEngineMode(mode)}
+                                    className={`pb-0.5 font-semibold transition-colors whitespace-nowrap ${
+                                      active ? 'border-b-2' : 'opacity-60 hover:opacity-100'
+                                    }`}
+                                    style={
+                                      active
+                                        ? {borderColor: 'var(--app-primary)', color: 'var(--app-text)'}
+                                        : {color: 'var(--app-muted)'}
+                                    }
+                                  >
+                                    {mode === 'bot' ? 'Bots' : 'Custom Elo'}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {opponentEngineMode === 'bot' ? (
+                            <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl app-surface-subtle">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="text-2xl leading-none shrink-0" aria-hidden="true">
+                                  {activeBot.avatar}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-sm font-semibold truncate">
+                                    {activeBot.name}
+                                  </div>
+                                  <div className="text-xs tabular-nums truncate" style={{color: 'var(--app-muted)'}}>
+                                    {activeBot.rating} Elo · {botSelectionMode === 'random' ? 'Matched' : activeBot.style}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const rand = pickRandomBotNearRating(playerRating.rating, selectedBotId);
+                                    handleSelectBot(rand, 'random');
+                                  }}
+                                  title={`Pick random bot near ${playerRating.rating} Elo`}
+                                  aria-label="Random bot"
+                                  className="min-h-[34px] min-w-[34px] rounded-lg inline-flex items-center justify-center app-card hover:opacity-85"
+                                >
+                                  <Shuffle className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setBotSelectModalOpen(true)}
+                                  className="min-h-[34px] px-3 rounded-lg text-xs font-semibold app-card hover:opacity-85 whitespace-nowrap"
+                                >
+                                  Change
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="px-3 py-2.5 rounded-xl app-surface-subtle space-y-2">
+                              <div className="flex items-center justify-between text-xs">
+                                <span style={{color: 'var(--app-muted)'}}>Stockfish strength</span>
+                                <span className="font-mono font-bold tabular-nums text-sm" style={{color: 'var(--app-primary)'}}>
+                                  {setupElo} Elo
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={400}
+                                max={3000}
+                                step={50}
+                                value={setupElo}
+                                onChange={(e) => setSetupElo(Number(e.target.value))}
+                                className="w-full"
+                                style={{accentColor: 'var(--app-primary)'}}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {opponentType === 'human_online' && (
+                        <div className="px-3 py-2.5 rounded-xl app-surface-subtle text-xs" style={{color: 'var(--app-muted)'}}>
+                          Find online players or share a private game link in the lobby.
+                        </div>
+                      )}
+
+                      {opponentType === 'pass_and_play' && (
+                        <label className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl app-surface-subtle text-xs cursor-pointer">
+                          <span className="font-medium">Auto-flip board each turn</span>
+                          <input
+                            type="checkbox"
+                            checked={passAndPlayAutoFlip}
+                            onChange={(e) => setPassAndPlayAutoFlip(e.target.checked)}
+                            className="w-4 h-4 app-range"
+                          />
+                        </label>
+                      )}
+
+                      {/* Time control */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium" style={{color: 'var(--app-muted)'}}>
+                            Time control
+                          </span>
                           <button
                             type="button"
                             onClick={() => setCustomTcActive((v) => !v)}
-                            className="text-[11px] inline-flex items-center gap-1 font-semibold"
+                            className="font-semibold hover:underline whitespace-nowrap"
                             style={{color: 'var(--app-primary)'}}
                           >
-                            <Sliders className="w-3 h-3" />
-                            <span>{customTcActive ? 'Use Presets' : 'Custom Clock'}</span>
+                            {customTcActive ? 'Presets' : 'Custom'}
                           </button>
                         </div>
 
                         {customTcActive ? (
-                          <div className="p-3 rounded-2xl app-surface-subtle space-y-2.5">
+                          <div className="px-3 py-2.5 rounded-xl app-surface-subtle space-y-2.5">
                             <div className="flex items-center justify-between text-xs">
-                              <span style={{color: 'var(--app-muted)'}}>
-                                Base time: {effectiveSetupTc.baseSeconds / 60} min
-                              </span>
+                              <span style={{color: 'var(--app-muted)'}}>Base minutes</span>
                               <span className="font-mono font-bold tabular-nums">
                                 {effectiveSetupTc.baseSeconds / 60}m + {effectiveSetupTc.incrementSeconds}s
                               </span>
@@ -5105,8 +5434,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                               />
                             </div>
                             <div className="flex items-center justify-between text-xs">
-                              <span style={{color: 'var(--app-muted)'}}>Increment: +{customIncrementSeconds} sec</span>
-                              <span className="text-[10px] opacity-70">0–120s per move</span>
+                              <span style={{color: 'var(--app-muted)'}}>Increment (sec)</span>
+                              <span className="font-mono tabular-nums" style={{color: 'var(--app-muted)'}}>
+                                +{customIncrementSeconds}s
+                              </span>
                             </div>
                             <div className="flex items-center gap-2">
                               <input
@@ -5144,11 +5475,19 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                                     setSetupTc(tc);
                                     setCustomTcActive(false);
                                   }}
-                                  className="min-h-[40px] px-2 rounded-xl text-xs font-semibold tabular-nums transition-colors"
+                                  className="min-h-[38px] px-2 rounded-xl text-xs font-semibold tabular-nums whitespace-nowrap border transition-colors"
                                   style={
                                     active
-                                      ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
-                                      : {backgroundColor: 'var(--app-surface-subtle)', color: 'var(--app-text)'}
+                                      ? {
+                                          backgroundColor: 'var(--app-primary-soft)',
+                                          borderColor: 'var(--app-primary-border)',
+                                          color: 'var(--app-text)',
+                                        }
+                                      : {
+                                          backgroundColor: 'var(--app-surface-subtle)',
+                                          borderColor: 'transparent',
+                                          color: 'var(--app-muted)',
+                                        }
                                   }
                                 >
                                   {tc.label}
@@ -5159,487 +5498,460 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                         )}
                       </div>
 
-                      {opponentType === 'engine' && (
+                      {/* Play as + Game rules (balanced full-width rows) */}
+                      {opponentType !== 'pass_and_play' && (
                         <div className="space-y-3">
-                          {/* Mutually exclusive mode toggle: Bot vs Stockfish Slider */}
-                          <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl app-surface-subtle">
-                            {(['bot', 'slider'] as const).map((mode) => {
-                              const active = opponentEngineMode === mode;
-                              return (
-                                <button
-                                  key={mode}
-                                  type="button"
-                                  onClick={() => setOpponentEngineMode(mode)}
-                                  className="min-h-[36px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-                                  style={
-                                    active
-                                      ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
-                                      : {color: 'var(--app-muted)'}
-                                  }
-                                >
-                                  {mode === 'bot' ? <Swords className="w-3.5 h-3.5" /> : <Sliders className="w-3.5 h-3.5" />}
-                                  <span>{mode === 'bot' ? 'Bots' : 'Stockfish Elo'}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          {opponentEngineMode === 'bot' ? (
-                            <div>
-                              <div className="p-3 rounded-2xl app-surface-subtle border flex items-center justify-between gap-3" style={{borderColor: 'var(--app-border-subtle)'}}>
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <span className="text-3xl p-2 rounded-xl app-card shrink-0 flex items-center justify-center">
-                                    {activeBot.avatar}
-                                  </span>
-                                  <div className="min-w-0 space-y-0.5">
-                                    <div className="text-sm font-bold truncate flex items-center gap-1.5">
-                                      <span className="truncate">{activeBot.name}</span>
-                                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md app-card shrink-0">
-                                        {activeBot.rating} Elo
-                                      </span>
-                                    </div>
-                                    <p className="text-[11px] truncate" style={{color: 'var(--app-muted)'}}>
-                                      {botSelectionMode === 'random'
-                                        ? `Random bot matched near ${playerRating.rating} Elo · ${activeBot.description}`
-                                        : activeBot.description}
-                                    </p>
-                                  </div>
-                                </div>
-                              </div>
-                              <div className="grid grid-cols-2 gap-2 mt-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const rand = pickRandomBotNearRating(playerRating.rating, selectedBotId);
-                                    handleSelectBot(rand, 'random');
-                                  }}
-                                  className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
-                                    botSelectionMode === 'random' ? 'app-primary-btn' : 'app-secondary-btn'
-                                  }`}
-                                >
-                                  <Sparkles className="w-3.5 h-3.5" />
-                                  <span>Random Bot (~{playerRating.rating})</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setBotSelectModalOpen(true)}
-                                  className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
-                                    botSelectionMode === 'custom' ? 'app-primary-btn' : 'app-secondary-btn'
-                                  }`}
-                                >
-                                  <Swords className="w-3.5 h-3.5" />
-                                  <span>Browse Bots ({BOT_PROFILES.length})</span>
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="p-3 rounded-2xl app-surface-subtle border space-y-2.5" style={{borderColor: 'var(--app-border-subtle)'}}>
-                              <div className="flex items-center justify-between text-xs">
-                                <span className="font-bold">Stockfish Engine Rating</span>
-                                <span className="font-mono font-bold tabular-nums text-sm" style={{color: 'var(--app-primary)'}}>
-                                  {setupElo} Elo
-                                </span>
-                              </div>
-                              <input
-                                type="range"
-                                min={400}
-                                max={3000}
-                                step={50}
-                                value={setupElo}
-                                onChange={(e) => setSetupElo(Number(e.target.value))}
-                                className="w-full"
-                                style={{accentColor: 'var(--app-primary)'}}
-                              />
-                              <div className="text-[11px]" style={{color: 'var(--app-muted)'}}>
-                                Pure Stockfish engine set to fixed skill level and Elo depth.
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Rated vs Casual Game mode (Fair Play automatically enforced in Rated games) */}
                           <div className="space-y-1.5">
-                            <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl app-surface-subtle">
-                              {[
-                                {id: true, label: 'Rated (Fair Play)', icon: <Shield className="w-3.5 h-3.5" />},
-                                {id: false, label: 'Casual / Practice', icon: <Sparkles className="w-3.5 h-3.5" />},
-                              ].map((opt) => {
-                                const active = setupRated === opt.id;
+                            <div className="text-xs font-medium" style={{color: 'var(--app-muted)'}}>
+                              Play as
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {([
+                                {id: 'w' as const, label: 'White'},
+                                {id: 'random' as const, label: 'Random'},
+                                {id: 'b' as const, label: 'Black'},
+                              ]).map((s) => {
+                                const active = setupSide === s.id;
                                 return (
                                   <button
-                                    key={String(opt.id)}
+                                    key={s.id}
                                     type="button"
-                                    onClick={() => setSetupRated(opt.id)}
-                                    className="min-h-[34px] rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                                    onClick={() => setSetupSide(s.id)}
+                                    className="min-h-[40px] px-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap border transition-colors"
                                     style={
                                       active
-                                        ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
-                                        : {color: 'var(--app-muted)'}
+                                        ? {
+                                            backgroundColor: 'var(--app-primary-soft)',
+                                            borderColor: 'var(--app-primary-border)',
+                                            color: 'var(--app-text)',
+                                          }
+                                        : {
+                                            backgroundColor: 'var(--app-surface-subtle)',
+                                            borderColor: 'transparent',
+                                            color: 'var(--app-muted)',
+                                          }
                                     }
                                   >
-                                    {opt.icon}
-                                    <span>{opt.label}</span>
+                                    <span
+                                      aria-hidden="true"
+                                      className="w-3.5 h-3.5 rounded-full shrink-0 border"
+                                      style={
+                                        s.id === 'w'
+                                          ? {
+                                              backgroundColor: '#ffffff',
+                                              borderColor: 'rgba(15, 23, 42, 0.28)',
+                                            }
+                                          : s.id === 'b'
+                                          ? {
+                                              backgroundColor: '#1e293b',
+                                              borderColor: 'rgba(255, 255, 255, 0.28)',
+                                            }
+                                          : {
+                                              background: 'linear-gradient(135deg, #ffffff 50%, #1e293b 50%)',
+                                              borderColor: 'rgba(100, 116, 139, 0.4)',
+                                            }
+                                      }
+                                    />
+                                    <span>{s.label}</span>
                                   </button>
                                 );
                               })}
                             </div>
-                            <p className="text-[11px] px-1" style={{color: 'var(--app-muted)'}}>
-                              {setupRated
-                                ? 'Fair play active: Coach, hints, undo & engine eval are disabled.'
-                                : 'Casual mode: Coach, hints & undo are available (can enable Coach in Settings).'}
-                            </p>
-                          </div>
-                        </div>
-                      )}
-
-                      {opponentType === 'pass_and_play' && (
-                        <label className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl app-surface-subtle text-xs cursor-pointer">
-                          <span className="font-medium">Auto-flip board after each move</span>
-                          <input
-                            type="checkbox"
-                            checked={passAndPlayAutoFlip}
-                            onChange={(e) => setPassAndPlayAutoFlip(e.target.checked)}
-                            className="w-4 h-4 app-range"
-                          />
-                        </label>
-                      )}
-
-                      {opponentType !== 'pass_and_play' && (
-                        <div>
-                          <div className="text-xs font-medium mb-2" style={{color: 'var(--app-muted)'}}>
-                            Play as
-                          </div>
-                          <div className="grid grid-cols-3 gap-1.5">
-                            {(['w', 'random', 'b'] as const).map((s) => {
-                              const active = setupSide === s;
-                              return (
-                                <button
-                                  key={s}
-                                  type="button"
-                                  onClick={() => setSetupSide(s)}
-                                  className="min-h-[40px] rounded-xl text-xs font-semibold transition-colors"
-                                  style={
-                                    active
-                                      ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
-                                      : {backgroundColor: 'var(--app-surface-subtle)', color: 'var(--app-text)'}
-                                  }
-                                >
-                                  {s === 'w' ? 'White' : s === 'b' ? 'Black' : 'Random'}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {opponentType !== 'human_online' && (
-                        <div className="space-y-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-medium" style={{color: 'var(--app-muted)'}}>
-                              Load position
-                            </span>
-                            {playPositionMode !== 'standard' && (
-                              <button
-                                type="button"
-                                onClick={() => handleResetLoadedPosition('standard')}
-                                className="text-[11px] font-semibold inline-flex items-center gap-1 hover:underline"
-                                style={{color: 'var(--app-primary)'}}
-                              >
-                                <RotateCcw className="w-3 h-3" />
-                                <span>Reset to Standard</span>
-                              </button>
-                            )}
                           </div>
 
-                          <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl app-surface-subtle">
-                            {[
-                              {id: 'standard' as const, label: 'Standard', icon: <Swords className="w-3 h-3" />},
-                              {id: 'openings' as const, label: 'Openings', icon: <BookOpen className="w-3 h-3" />},
-                              {id: 'endgames' as const, label: 'Endgames', icon: <Crown className="w-3 h-3" />},
-                              {id: 'custom' as const, label: 'Custom', icon: <Grid3X3 className="w-3 h-3" />},
-                            ].map((opt) => {
-                              const active = playPositionMode === opt.id;
-                              return (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  onClick={() => {
-                                    if (opt.id === 'standard') {
-                                      handleResetLoadedPosition('standard');
-                                    } else if (opt.id === 'openings') {
-                                      if (playPositionMode !== 'openings') {
-                                        handleResetLoadedPosition('openings');
-                                      }
-                                    } else if (opt.id === 'endgames') {
-                                      setPlayPositionMode('endgames');
-                                    } else {
-                                      setPlayPositionMode('custom');
-                                      if (!customFenInput && currentFen !== START_FEN) {
-                                        setCustomFenInput(currentFen);
-                                      }
-                                    }
-                                  }}
-                                  className="min-h-[34px] px-1 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap"
-                                  style={
-                                    active
-                                      ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
-                                      : {color: 'var(--app-muted)'}
-                                  }
-                                >
-                                  {opt.icon}
-                                  <span>{opt.label}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          {playPositionMode === 'openings' && (
-                            <div className="p-2.5 rounded-2xl app-surface-subtle">
-                              <Suspense fallback={<PanelSuspenseFallback />}>
-                              <PracticePanel
-                                embeddedInPlay={true}
-                                subTab="openings"
-                                defaultOpponentElo={settings.engineElo}
-                                isStartPosition={initialFen === START_FEN}
-                                moves={moves}
-                                currentPly={currentPly}
-                                selectedOpening={selectedOpening}
-                                selectedEndgame={selectedEndgame}
-                                onSelectOpening={handleSelectOpening}
-                                onSelectEndgame={handleSelectEndgame}
-                                onSelectPly={(ply) => {
-                                  setCurrentPly(ply);
-                                  setPlayOpeningMoves(moves.slice(0, ply));
-                                }}
-                                onPlayExplorerSan={(san) => {
-                                  const g = new Chess(currentFen);
-                                  try {
-                                    const mv = g.move(san);
-                                    if (mv) {
-                                      const beforeFen = currentFen;
-                                      if (commitMove(mv.from, mv.to, mv.promotion, false)) {
-                                        const added: AnalyzedMove = {
-                                          ply: currentPly + 1,
-                                          san: mv.san,
-                                          uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
-                                          from: mv.from,
-                                          to: mv.to,
-                                          color: mv.color,
-                                          fenBefore: beforeFen,
-                                          fenAfter: g.fen(),
-                                        };
-                                        setPlayOpeningMoves([...moves.slice(0, currentPly), added]);
-                                      }
-                                    }
-                                  } catch {
-                                    // ignore
-                                  }
-                                }}
-                                onResetPracticeBoard={() => handleResetLoadedPosition('openings')}
-                                onPlayCurrentPosition={(side, elo, rated) =>
-                                  startNewGame({
-                                    fen: initialFen === START_FEN ? START_FEN : currentFen,
-                                    moves: initialFen === START_FEN ? moves.slice(0, currentPly) : undefined,
-                                    side,
-                                    elo,
-                                    rated,
-                                    title: gameTitle,
-                                  })
-                                }
-                                onAnalyzeCurrentPosition={() => setActiveTab('analyze')}
-                                savedGames={savedGames}
-                                onDrillStatusChange={setRepertoireDrill}
-                              />
-                              </Suspense>
-                            </div>
-                          )}
-
-                          {playPositionMode === 'endgames' && (
-                            <div className="p-2.5 rounded-2xl app-surface-subtle">
-                              <Suspense fallback={<PanelSuspenseFallback />}>
-                              <PracticePanel
-                                embeddedInPlay={true}
-                                subTab="endgames"
-                                defaultOpponentElo={settings.engineElo}
-                                isStartPosition={initialFen === START_FEN}
-                                moves={moves}
-                                currentPly={currentPly}
-                                selectedOpening={selectedOpening}
-                                selectedEndgame={selectedEndgame}
-                                onSelectOpening={handleSelectOpening}
-                                onSelectEndgame={handleSelectEndgame}
-                                onSelectPly={setCurrentPly}
-                                onPlayExplorerSan={() => {}}
-                                onResetPracticeBoard={() => handleResetLoadedPosition('endgames')}
-                                onPlayCurrentPosition={(side, elo, rated) =>
-                                  startNewGame({fen: currentFen, side, elo, rated, title: gameTitle})
-                                }
-                                onAnalyzeCurrentPosition={() => setActiveTab('analyze')}
-                                savedGames={savedGames}
-                                onStartEndgameConversionDrill={(eg) => {
-                                  handleSelectEndgame(eg);
-                                  startNewGame({
-                                    fen: eg.fen,
-                                    side: eg.playerSide,
-                                    elo: eg.recommendedElo,
-                                    rated: false,
-                                    title: `Conversion: ${eg.name}`,
-                                  });
-                                }}
-                              />
-                              </Suspense>
-                            </div>
-                          )}
-
-                          {playPositionMode === 'custom' && (
-                            <div className="p-3 rounded-2xl app-surface-subtle space-y-2.5">
-                              <div className="flex gap-1.5">
-                                <input
-                                  type="text"
-                                  value={customFenInput}
-                                  onChange={(e) => {
-                                    setCustomFenInput(e.target.value);
-                                    if (customFenError) setCustomFenError(null);
-                                  }}
-                                  placeholder="Paste FEN position…"
-                                  className="flex-1 min-w-0 min-h-[36px] px-2.5 rounded-xl font-mono text-[11px] app-input"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleApplyCustomPlayFen(customFenInput)}
-                                  className="min-h-[36px] px-3 rounded-xl text-xs font-semibold app-secondary-btn shrink-0"
-                                >
-                                  Load
-                                </button>
+                          {opponentType === 'engine' && (
+                            <div className="space-y-1.5">
+                              <div className="text-xs font-medium" style={{color: 'var(--app-muted)'}}>
+                                Rules
                               </div>
-                              {customFenError && (
-                                <p className="text-[11px] text-rose-500 font-medium">{customFenError}</p>
-                              )}
-                              {customPlayFen && (
-                                <div
-                                  className="rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]"
-                                  style={{
-                                    backgroundColor: 'var(--app-primary-soft)',
-                                    border: '1px solid var(--app-primary-border)',
-                                  }}
-                                >
-                                  <span className="truncate font-medium">
-                                    Custom FEN loaded on board
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => openFreeAnalysis(customPlayFen, 'Custom position')}
-                                    className="font-semibold hover:underline shrink-0"
-                                    style={{color: 'var(--app-primary)'}}
-                                  >
-                                    Analyze
-                                  </button>
-                                </div>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setBoardEditorReturnToPlay(true);
-                                  setMobileSheetOpen(false);
-                                  setActiveTab('more');
-                                  setMoreTool('editor');
-                                }}
-                                className="w-full min-h-[38px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 app-card app-hover"
-                              >
-                                <Grid3X3 className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
-                                <span>Open Visual Board Editor</span>
-                              </button>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                {([
+                                  {id: true, label: 'Rated', desc: 'Updates Elo · Fair play'},
+                                  {id: false, label: 'Casual', desc: 'Hints, coach & undo'},
+                                ]).map((opt) => {
+                                  const active = setupRated === opt.id;
+                                  return (
+                                    <button
+                                      key={String(opt.id)}
+                                      type="button"
+                                      onClick={() => setSetupRated(opt.id)}
+                                      className="px-3 py-2 rounded-xl text-left border transition-colors"
+                                      style={
+                                        active
+                                          ? {
+                                              backgroundColor: 'var(--app-primary-soft)',
+                                              borderColor: 'var(--app-primary-border)',
+                                              color: 'var(--app-text)',
+                                            }
+                                          : {
+                                              backgroundColor: 'var(--app-surface-subtle)',
+                                              borderColor: 'transparent',
+                                              color: 'var(--app-muted)',
+                                            }
+                                      }
+                                    >
+                                      <div className="flex items-center justify-between gap-1.5">
+                                        <span className="text-xs font-semibold">{opt.label}</span>
+                                        {active && (
+                                          <Check className="w-3.5 h-3.5 shrink-0" style={{color: 'var(--app-primary)'}} />
+                                        )}
+                                      </div>
+                                      <div className="text-[11px] leading-snug mt-0.5 truncate opacity-80">
+                                        {opt.desc}
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
                             </div>
                           )}
                         </div>
                       )}
 
-                      <div className="space-y-2 pt-1">
+                      {/* Single primary CTA + quiet secondary links */}
+                      <div className="space-y-2.5 pt-1">
                         {opponentType === 'human_online' ? (
                           <button
                             type="button"
                             onClick={() => setLobbyModalOpen(true)}
-                            className="w-full min-h-[46px] rounded-2xl text-sm font-semibold inline-flex items-center justify-center gap-2 app-primary-btn shadow-md"
+                            className="w-full min-h-[46px] rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 app-primary-btn"
                           >
                             <Users className="w-4 h-4" />
-                            <span>Open Online Lobby</span>
+                            <span>Open online lobby</span>
                           </button>
                         ) : (
                           <button
                             type="button"
                             onClick={() => startNewGame()}
-                            className="w-full min-h-[46px] rounded-2xl text-sm font-semibold inline-flex items-center justify-center gap-2 app-primary-btn"
+                            className="w-full min-h-[46px] rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 app-primary-btn"
                           >
                             <Play className="w-4 h-4" />
                             <span>
                               {opponentType === 'pass_and_play'
                                 ? playPositionMode === 'openings' && (selectedOpening || playOpeningMoves.length > 0)
-                                  ? 'Pass & Play from opening'
+                                  ? 'Start opening game'
                                   : playPositionMode === 'endgames' && selectedEndgame
-                                  ? 'Pass & Play endgame'
+                                  ? 'Start endgame'
                                   : playPositionMode === 'custom' && customPlayFen
-                                  ? 'Pass & Play custom position'
-                                  : 'Start Pass & Play'
+                                  ? 'Start custom position'
+                                  : 'Start 2-player game'
                                 : playPositionMode === 'openings' && (selectedOpening || playOpeningMoves.length > 0)
-                                ? 'Start from opening'
+                                ? 'Play from opening'
                                 : playPositionMode === 'endgames' && selectedEndgame
-                                ? 'Start endgame'
+                                ? 'Play endgame'
                                 : playPositionMode === 'custom' && customPlayFen
-                                ? 'Start custom position'
-                                : 'Start game'}
+                                ? 'Play custom position'
+                                : 'Play'}
                             </span>
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => setQuickStartOpen(true)}
-                          className="w-full min-h-[40px] rounded-2xl text-xs font-semibold app-card app-hover border border-transparent inline-flex items-center justify-center gap-2"
-                        >
-                          <Swords className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
-                          <span>Quick Match Dialog</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openFreeAnalysis()}
-                          className="w-full min-h-[40px] rounded-2xl text-xs font-semibold app-secondary-btn"
-                        >
-                          Open analysis board
-                        </button>
+                        <div className="flex items-center justify-center gap-2.5 text-xs" style={{color: 'var(--app-muted)'}}>
+                          <button
+                            type="button"
+                            onClick={() => openFreeAnalysis()}
+                            className="hover:underline whitespace-nowrap"
+                          >
+                            Analysis board
+                          </button>
+                          <span aria-hidden="true">·</span>
+                          <button
+                            type="button"
+                            onClick={() => setImportOpen(true)}
+                            className="hover:underline whitespace-nowrap"
+                          >
+                            Import PGN
+                          </button>
+                          <span aria-hidden="true">·</span>
+                          <button
+                            type="button"
+                            onClick={() => setQuickStartOpen(true)}
+                            className="hover:underline whitespace-nowrap"
+                          >
+                            Quick match
+                          </button>
+                        </div>
                       </div>
+
+                      {/* Progressive disclosure: Starting position (Openings, Endgames, Custom FEN) */}
+                      {opponentType !== 'human_online' && (
+                        <div className="pt-3 border-t space-y-2.5" style={{borderColor: 'var(--app-border-subtle)'}}>
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowStartPosPicker((v) => !v)}
+                              aria-expanded={showStartPosPicker || playPositionMode !== 'standard'}
+                              className="flex items-center gap-1.5 text-xs font-medium hover:opacity-80"
+                              style={{color: 'var(--app-muted)'}}
+                            >
+                              <span>Starting position</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-semibold" style={{color: 'var(--app-text)'}}>
+                                {playPositionMode === 'standard'
+                                  ? 'Standard'
+                                  : playPositionMode === 'openings'
+                                  ? selectedOpening?.name ?? 'Opening'
+                                  : playPositionMode === 'endgames'
+                                  ? selectedEndgame?.name ?? 'Endgame'
+                                  : 'Custom FEN'}
+                              </span>
+                              <ChevronDown
+                                className={`w-3.5 h-3.5 transition-transform ${
+                                  showStartPosPicker || playPositionMode !== 'standard' ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </button>
+                            {playPositionMode !== 'standard' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleResetLoadedPosition('standard');
+                                  setShowStartPosPicker(false);
+                                }}
+                                className="text-[11px] font-semibold hover:underline whitespace-nowrap"
+                                style={{color: 'var(--app-primary)'}}
+                              >
+                                Reset
+                              </button>
+                            )}
+                          </div>
+
+                          {(showStartPosPicker || playPositionMode !== 'standard') && (
+                            <>
+                              <div className="grid grid-cols-4 gap-1 p-1 rounded-xl app-surface-subtle">
+                                {[
+                                  {id: 'standard' as const, label: 'Standard'},
+                                  {id: 'openings' as const, label: 'Openings'},
+                                  {id: 'endgames' as const, label: 'Endgames'},
+                                  {id: 'custom' as const, label: 'Custom'},
+                                ].map((opt) => {
+                                  const active = playPositionMode === opt.id;
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() => {
+                                        if (opt.id === 'standard') {
+                                          handleResetLoadedPosition('standard');
+                                        } else if (opt.id === 'openings') {
+                                          if (playPositionMode !== 'openings') {
+                                            handleResetLoadedPosition('openings');
+                                          }
+                                        } else if (opt.id === 'endgames') {
+                                          setPlayPositionMode('endgames');
+                                        } else {
+                                          setPlayPositionMode('custom');
+                                          if (!customFenInput && currentFen !== START_FEN) {
+                                            setCustomFenInput(currentFen);
+                                          }
+                                        }
+                                      }}
+                                      className="min-h-[32px] px-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap"
+                                      style={
+                                        active
+                                          ? {
+                                              backgroundColor: 'var(--app-primary-soft)',
+                                              borderColor: 'var(--app-primary-border)',
+                                              color: 'var(--app-text)',
+                                            }
+                                          : {borderColor: 'transparent', color: 'var(--app-muted)'}
+                                      }
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+
+                              {playPositionMode === 'openings' && (
+                                <div className="p-2.5 rounded-xl app-surface-subtle">
+                                  <Suspense fallback={<PanelSuspenseFallback />}>
+                                  <PracticePanel
+                                    embeddedInPlay={true}
+                                    subTab="openings"
+                                    defaultOpponentElo={settings.engineElo}
+                                    isStartPosition={initialFen === START_FEN}
+                                    moves={moves}
+                                    currentPly={currentPly}
+                                    selectedOpening={selectedOpening}
+                                    selectedEndgame={selectedEndgame}
+                                    onSelectOpening={handleSelectOpening}
+                                    onSelectEndgame={handleSelectEndgame}
+                                    onSelectPly={(ply) => {
+                                      jumpToMainPly(ply);
+                                      setPlayOpeningMoves(moves.slice(0, ply));
+                                    }}
+                                    onPlayExplorerSan={(san) => {
+                                      const g = new Chess(currentFen);
+                                      try {
+                                        const mv = g.move(san);
+                                        if (mv) {
+                                          const beforeFen = currentFen;
+                                          if (commitMove(mv.from, mv.to, mv.promotion, false)) {
+                                            const added: AnalyzedMove = {
+                                              ply: currentPly + 1,
+                                              san: mv.san,
+                                              uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
+                                              from: mv.from,
+                                              to: mv.to,
+                                              color: mv.color,
+                                              fenBefore: beforeFen,
+                                              fenAfter: g.fen(),
+                                            };
+                                            setPlayOpeningMoves([...moves.slice(0, currentPly), added]);
+                                          }
+                                        }
+                                      } catch {
+                                        // ignore
+                                      }
+                                    }}
+                                    onResetPracticeBoard={() => handleResetLoadedPosition('openings')}
+                                    onPlayCurrentPosition={(side, elo, rated) =>
+                                      startNewGame({
+                                        fen: initialFen === START_FEN ? START_FEN : currentFen,
+                                        moves: initialFen === START_FEN ? moves.slice(0, currentPly) : undefined,
+                                        side,
+                                        elo,
+                                        rated,
+                                        title: gameTitle,
+                                      })
+                                    }
+                                    onAnalyzeCurrentPosition={() => setActiveTab('analyze')}
+                                    savedGames={savedGames}
+                                    onDrillStatusChange={setRepertoireDrill}
+                                  />
+                                  </Suspense>
+                                </div>
+                              )}
+
+                              {playPositionMode === 'endgames' && (
+                                <div className="p-2.5 rounded-xl app-surface-subtle">
+                                  <Suspense fallback={<PanelSuspenseFallback />}>
+                                  <PracticePanel
+                                    embeddedInPlay={true}
+                                    subTab="endgames"
+                                    defaultOpponentElo={settings.engineElo}
+                                    isStartPosition={initialFen === START_FEN}
+                                    moves={moves}
+                                    currentPly={currentPly}
+                                    selectedOpening={selectedOpening}
+                                    selectedEndgame={selectedEndgame}
+                                    onSelectOpening={handleSelectOpening}
+                                    onSelectEndgame={handleSelectEndgame}
+                                    onSelectPly={jumpToMainPly}
+                                    onPlayExplorerSan={() => {}}
+                                    onResetPracticeBoard={() => handleResetLoadedPosition('endgames')}
+                                    onPlayCurrentPosition={(side, elo, rated) =>
+                                      startNewGame({fen: currentFen, side, elo, rated, title: gameTitle})
+                                    }
+                                    onAnalyzeCurrentPosition={() => setActiveTab('analyze')}
+                                    savedGames={savedGames}
+                                    onStartEndgameConversionDrill={(eg) => {
+                                      handleSelectEndgame(eg);
+                                      startNewGame({
+                                        fen: eg.fen,
+                                        side: eg.playerSide,
+                                        elo: eg.recommendedElo,
+                                        rated: false,
+                                        title: `Conversion: ${eg.name}`,
+                                      });
+                                    }}
+                                  />
+                                  </Suspense>
+                                </div>
+                              )}
+
+                              {playPositionMode === 'custom' && (
+                                <div className="p-2.5 rounded-xl app-surface-subtle space-y-2">
+                                  <div className="flex gap-1.5">
+                                    <input
+                                      type="text"
+                                      value={customFenInput}
+                                      onChange={(e) => {
+                                        setCustomFenInput(e.target.value);
+                                        if (customFenError) setCustomFenError(null);
+                                      }}
+                                      placeholder="Paste FEN position…"
+                                      className="flex-1 min-w-0 min-h-[36px] px-2.5 rounded-lg font-mono text-[11px] app-input"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => handleApplyCustomPlayFen(customFenInput)}
+                                      className="min-h-[36px] px-3 rounded-lg text-xs font-semibold app-card hover:opacity-85 shrink-0"
+                                    >
+                                      Load
+                                    </button>
+                                  </div>
+                                  {customFenError && (
+                                    <p className="text-[11px] text-rose-500 font-medium">{customFenError}</p>
+                                  )}
+                                  {customPlayFen && (
+                                    <div className="flex items-center justify-between gap-2 text-[11px] px-1">
+                                      <span className="truncate" style={{color: 'var(--app-muted)'}}>
+                                        Custom FEN loaded on board
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => openFreeAnalysis(customPlayFen, 'Custom position')}
+                                        className="font-semibold hover:underline shrink-0"
+                                        style={{color: 'var(--app-primary)'}}
+                                      >
+                                        Analyze
+                                      </button>
+                                    </div>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setBoardEditorReturnToPlay(true);
+                                      setMobileSheetOpen(false);
+                                      setActiveTab('more');
+                                      setMoreTool('editor');
+                                    }}
+                                    className="w-full min-h-[36px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 app-card hover:opacity-85"
+                                  >
+                                    <Grid3X3 className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
+                                    <span>Open visual board editor</span>
+                                  </button>
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
                   ) : (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-col flex-1 min-h-0 gap-3">
+                      {/* 2-row active match header (no title truncation) */}
+                      <div className="space-y-2.5 pb-3 border-b shrink-0" style={{borderColor: 'var(--app-border-subtle)'}}>
                         <div className="min-w-0">
-                          <div className="text-sm font-bold truncate">{gameTitle}</div>
-                          <div className="text-[11px] flex items-center gap-1.5" style={{color: 'var(--app-muted)'}}>
-                            {isFairPlayActive ? (
-                              <>
-                                <Shield className="w-3 h-3 text-emerald-500 shrink-0" />
-                                <span className="truncate">
-                                  {isMultiplayerGame
-                                    ? multiplayerRoom?.status === 'waiting'
-                                      ? `Waiting for opponent · ${multiplayerRoomId}`
-                                      : `Fair play · Room ${multiplayerRoomId}`
-                                    : isPassAndPlayGame
-                                    ? 'Fair play · Pass & Play'
-                                    : 'Fair play · Rated game'}
-                                </span>
-                              </>
-                            ) : opponentType === 'pass_and_play' ? (
-                              'Pass & Play (Local 2-Player)'
-                            ) : (
-                              currentOpening?.name || 'Casual Practice vs Bot'
+                          <div className="text-sm font-bold leading-snug">{gameTitle}</div>
+                          <div className="text-xs flex items-center gap-1.5 mt-0.5" style={{color: 'var(--app-muted)'}}>
+                            {isFairPlayActive && (
+                              <Shield className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                             )}
+                            <span className="truncate">
+                              {isFairPlayActive
+                                ? isMultiplayerGame
+                                  ? multiplayerRoom?.status === 'waiting'
+                                    ? `Waiting for opponent · ${multiplayerRoomId}`
+                                    : `Fair play · Room ${multiplayerRoomId}`
+                                  : isPassAndPlayGame
+                                  ? 'Fair play · 2-Player'
+                                  : 'Fair play · Rated'
+                                : opponentType === 'pass_and_play'
+                                ? 'Local 2-Player'
+                                : currentOpening?.name || 'Casual game'}
+                            </span>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {(!isMultiplayerGame || multiplayerRoom?.status === 'active') && !gameOverText && (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {(!isMultiplayerGame || multiplayerRoom?.status === 'active') && !gameOverText ? (
                             <button
                               type="button"
                               onClick={() => void handleOfferDraw()}
                               disabled={drawOfferBusy}
-                              className="min-h-[34px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1 app-surface-subtle disabled:opacity-50"
+                              className="min-h-[36px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 app-surface-subtle hover:opacity-85 disabled:opacity-50"
                               title={
                                 isMultiplayerGame && multiplayerRoom?.drawOfferBy === myMultiplayerSide
                                   ? 'Cancel draw offer'
@@ -5649,21 +5961,23 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                               <Handshake className="w-3.5 h-3.5" />
                               <span>
                                 {isMultiplayerGame && multiplayerRoom?.drawOfferBy === myMultiplayerSide
-                                  ? 'Cancel'
+                                  ? 'Cancel draw'
                                   : drawOfferBusy
                                   ? 'Checking…'
-                                  : 'Draw'}
+                                  : 'Offer draw'}
                               </span>
                             </button>
+                          ) : (
+                            <div />
                           )}
 
                           <button
                             type="button"
                             onClick={handleResignOrAbort}
-                            className={`min-h-[34px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
+                            className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
                               resignConfirming
                                 ? 'bg-rose-600 text-white'
-                                : 'app-surface-subtle text-rose-500'
+                                : 'app-surface-subtle text-rose-500 hover:opacity-85'
                             }`}
                           >
                             <Flag className="w-3.5 h-3.5" />
@@ -5671,7 +5985,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                               {isMultiplayerGame && (multiplayerRoom?.status === 'waiting' || moves.length === 0)
                                 ? 'Abort'
                                 : resignConfirming
-                                ? 'Confirm?'
+                                ? 'Confirm resign'
                                 : 'Resign'}
                             </span>
                           </button>
@@ -5684,7 +5998,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                         multiplayerRoom?.status === 'active' &&
                         multiplayerRoom.drawOfferBy &&
                         multiplayerRoom.drawOfferBy !== myMultiplayerSide && (
-                          <div className="p-2.5 rounded-xl bg-amber-500/12 border border-amber-500/30 flex items-center justify-between gap-2 text-xs">
+                          <div className="p-2.5 rounded-xl bg-amber-500/12 border border-amber-500/30 flex items-center justify-between gap-2 text-xs shrink-0">
                             <span className="font-semibold">Opponent offered a draw</span>
                             <div className="flex gap-1.5">
                               <button
@@ -5711,46 +6025,57 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                           type="button"
                           onClick={() => void handleRematchRoom()}
                           disabled={rematchBusy}
-                          className="w-full min-h-[38px] rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                          className="w-full min-h-[38px] rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 shrink-0"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                           <span>
-                            {multiplayerRoom.rematchRoomId ? 'Join Rematch' : 'Offer Rematch (swap colors)'}
+                            {multiplayerRoom.rematchRoomId ? 'Join rematch' : 'Offer rematch'}
                           </span>
                         </button>
                       )}
 
-                      <div className="divide-y max-h-[300px] overflow-y-auto thin-scroll" style={{borderColor: 'var(--app-border-subtle)'}}>
-                        {moveRows.map((r) => (
-                          <div key={r.num} className="grid grid-cols-[2rem_1fr_1fr] gap-1 py-1 text-xs font-mono">
-                            <span className="opacity-45 tabular-nums">{r.num}.</span>
-                            <button
-                              type="button"
-                              onClick={() => r.white && setCurrentPly(r.white.ply)}
-                              className="text-left px-2 py-1 rounded-lg truncate"
-                              style={
-                                r.white && currentPly === r.white.ply
-                                  ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', fontWeight: 700}
-                                  : undefined
-                              }
-                            >
-                              {r.white?.san}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => r.black && setCurrentPly(r.black.ply)}
-                              className="text-left px-2 py-1 rounded-lg truncate"
-                              style={
-                                r.black && currentPly === r.black.ply
-                                  ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', fontWeight: 700}
-                                  : undefined
-                              }
-                            >
-                              {r.black?.san}
-                            </button>
-                          </div>
-                        ))}
-                      </div>
+                      {moveRows.length === 0 ? (
+                        <div className="py-10 text-center text-xs" style={{color: 'var(--app-muted)'}}>
+                          {isMultiplayerGame && multiplayerRoom?.status === 'waiting'
+                            ? 'Waiting for opponent to join…'
+                            : 'Make your first move on the board.'}
+                        </div>
+                      ) : (
+                        <div
+                          className="flex-1 min-h-0 overflow-y-auto thin-scroll divide-y"
+                          style={{borderColor: 'var(--app-border-subtle)'}}
+                        >
+                          {moveRows.map((r) => (
+                            <div key={r.num} className="grid grid-cols-[2rem_1fr_1fr] gap-1 py-1 text-xs font-mono">
+                              <span className="opacity-45 tabular-nums py-1">{r.num}.</span>
+                              <button
+                                type="button"
+                                onClick={() => r.white && jumpToMainPly(r.white.ply)}
+                                className="text-left px-2 py-1 rounded-lg truncate"
+                                style={
+                                  r.white && currentPly === r.white.ply
+                                    ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', fontWeight: 700}
+                                    : undefined
+                                }
+                              >
+                                {r.white?.san}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => r.black && jumpToMainPly(r.black.ply)}
+                                className="text-left px-2 py-1 rounded-lg truncate"
+                                style={
+                                  r.black && currentPly === r.black.ply
+                                    ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', fontWeight: 700}
+                                    : undefined
+                                }
+                              >
+                                {r.black?.san}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </>
@@ -5765,7 +6090,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                         moves={moves}
                         currentPly={currentPly}
                         onSelectPly={(p) => {
-                          setCurrentPly(p);
+                          jumpToMainPly(p);
                         }}
                       />
                     </div>
@@ -5829,7 +6154,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleLoadEngineLine(line);
+                                  handleLoadEngineLine(line, idx === 0 ? 'Best line' : `Line #${idx + 1}`);
                                   setMobileSheetOpen(false);
                                 }}
                                 className="text-[11px] font-semibold hover:underline"
@@ -5860,7 +6185,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                             {r.white ? (
                               <button
                                 type="button"
-                                onClick={() => setCurrentPly(r.white!.ply)}
+                                onClick={() => jumpToMainPly(r.white!.ply)}
                                 className="px-2 py-1.5 rounded-lg flex items-center justify-between gap-1 text-left"
                                 style={
                                   currentPly === r.white.ply
@@ -5877,7 +6202,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                             {r.black ? (
                               <button
                                 type="button"
-                                onClick={() => setCurrentPly(r.black!.ply)}
+                                onClick={() => jumpToMainPly(r.black!.ply)}
                                 className="px-2 py-1.5 rounded-lg flex items-center justify-between gap-1 text-left"
                                 style={
                                   currentPly === r.black.ply
@@ -6243,7 +6568,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
           const analyzeCoachData = (() => {
             if (activeTab !== 'analyze' || isFairPlayActive) return null;
-            const mv = currentPly > 0 ? moves[currentPly - 1] : undefined;
+            const mv = activeDisplayedMove;
             if (!mv && engineLines.length === 0) return null;
             const evalText =
               mv?.evalAfter != null
@@ -6262,7 +6587,9 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                 summary = mv ? `Played ${mv.san}.` : 'Evaluating position…';
               }
             } else if (mv) {
-              summary = `Played ${mv.san}. Run Game Review or enable auto-analyze for deeper Coach notes.`;
+              summary = isInVariation
+                ? `Exploring ${mv.san} — main game line is preserved.`
+                : `Played ${mv.san}. Run Game Review or enable auto-analyze for deeper Coach notes.`;
             }
             const bestLineText =
               mv?.bestLinePvSan && mv.bestLinePvSan.length > 0
@@ -6271,9 +6598,9 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                 ? engineLines[0].pvSan.slice(0, 5).join(' ')
                 : undefined;
             return {
-              currentPly,
+              currentPly: isInVariation ? variation.branchPly + variation.ply : currentPly,
               moveSan: mv?.san,
-              classification: mv?.classification,
+              classification: isInVariation ? undefined : mv?.classification,
               evalText,
               summary,
               bestLineText,
@@ -6284,7 +6611,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
             <div className="w-full lg:h-full flex flex-col lg:flex-row items-center lg:items-start justify-start lg:justify-center gap-2 lg:gap-6 min-h-0">
               {/* Board Column: Board + immediate transport bar cleanly aligned; Coach/notes scroll smoothly below */}
               <div
-                className="min-w-0 w-full max-w-[min(100vw-2rem,100dvh-200px)] lg:max-w-[min(100%,calc(100vh-160px))] mx-auto lg:mx-0 lg:h-full lg:overflow-y-auto thin-scroll lg:pr-1 pb-2 flex flex-col items-center justify-center gap-1.5 sm:gap-2"
+                className="min-w-0 w-full max-w-[min(100vw-2rem,100dvh-200px)] lg:max-w-[min(100%,calc(100dvh-230px))] mx-auto lg:mx-0 lg:h-full lg:overflow-y-auto thin-scroll lg:pr-1 pb-2 flex flex-col items-center justify-start gap-1.5 sm:gap-2"
               >
                 {/* Compact Stage Context Strip right below Top Bar (zero empty top void) */}
                 <div className="w-full app-surface-subtle rounded-2xl px-3 py-1.5 flex items-center justify-between gap-2.5 shrink-0">
@@ -6307,14 +6634,16 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                           <Sliders className="w-3.5 h-3.5" />
                           <span>Setup</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => startNewGame()}
-                          className="min-h-[34px] px-2.5 rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-                        >
-                          <Play className="w-3.5 h-3.5" />
-                          <span>New</span>
-                        </button>
+                        {(isActiveMatch || Boolean(gameOverText)) && (
+                          <button
+                            type="button"
+                            onClick={() => startNewGame()}
+                            className="min-h-[34px] px-2.5 rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <Play className="w-3.5 h-3.5" />
+                            <span>New</span>
+                          </button>
+                        )}
                       </>
                     )}
                     {activeTab === 'analyze' && (
@@ -6336,7 +6665,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                         {watchedLiveMeta?.isLive && currentPly < moves.length && (
                           <button
                             type="button"
-                            onClick={() => setCurrentPly(moves.length)}
+                            onClick={() => jumpToMainPly(moves.length)}
                             className="min-h-[34px] px-2.5 rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                           >
                             <span>Jump to Live</span>
@@ -6447,7 +6776,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                 })()}
 
                 {/* Board Frame with generous Eval Bar spacing */}
-                <div className="w-full app-surface rounded-3xl p-2 sm:p-2.5 flex items-stretch gap-3 sm:gap-3.5">
+                <div className="w-full shrink-0 app-surface rounded-3xl p-2 sm:p-2.5 flex items-stretch gap-3 sm:gap-3.5">
                   {activeTab === 'analyze' && !isFairPlayActive && (
                     <EvalBar score={latestEval} orientation={orientation} />
                   )}
@@ -6562,7 +6891,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                         premoves={premoves}
                         onPremovesChange={setPremoves}
                         lastMove={lastMove}
-                        lastMoveClassification={moves[currentPly - 1]?.classification}
+                        lastMoveClassification={isInVariation ? undefined : moves[currentPly - 1]?.classification}
                         showBadges={
                           !isFairPlayActive &&
                           (settings.showBadges ||
@@ -6826,6 +7155,74 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                   </div>
                 )}
 
+                {/* Inline non-destructive sideline strip (only visible while exploring alternative moves or engine lines) */}
+                {variation && (activeTab === 'play' || activeTab === 'analyze') && (
+                  <div
+                    className="w-full app-surface rounded-2xl px-2.5 py-1.5 flex items-center justify-between gap-2 shrink-0"
+                    style={{
+                      border: '1px solid var(--app-primary-border)',
+                      backgroundColor: 'var(--app-primary-soft)',
+                    }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0 flex-1 overflow-x-auto thin-scroll">
+                      <span
+                        className="inline-flex items-center gap-1 text-[11px] font-bold shrink-0 whitespace-nowrap"
+                        style={{color: 'var(--app-primary)'}}
+                      >
+                        <GitBranch className="w-3.5 h-3.5 shrink-0" />
+                        <span>{variation.label ?? (variation.source === 'engine' ? 'Best line' : 'Sideline')}</span>
+                      </span>
+                      <span className="text-[11px] tabular-nums opacity-60 shrink-0 whitespace-nowrap">
+                        {(() => {
+                          const offset = initialTurn === 'b' ? 1 : 0;
+                          const fullMove = initialFullmoveNumber + Math.floor((variation.branchPly + offset) / 2);
+                          return `from ${fullMove}${variation.branchPly % 2 === (initialTurn === 'b' ? 0 : 1) ? '...' : '.'}`;
+                        })()}
+                      </span>
+                      <div className="flex items-center gap-1 font-mono text-[11.5px] shrink-0">
+                        {variation.moves.map((vm, i) => {
+                          const absIdx = variation.branchPly + i + (initialTurn === 'b' ? 1 : 0);
+                          const moveNum = initialFullmoveNumber + Math.floor(absIdx / 2);
+                          const isWhite = vm.color === 'w';
+                          const showNum = isWhite || i === 0;
+                          const isActive = variation.ply === i + 1;
+                          return (
+                            <button
+                              key={`${vm.ply}-${vm.uci}-${i}`}
+                              type="button"
+                              onClick={() => setVariation({...variation, ply: i + 1})}
+                              className="px-1.5 py-0.5 rounded-md transition-colors whitespace-nowrap tabular-nums"
+                              style={
+                                isActive
+                                  ? {
+                                      backgroundColor: 'var(--app-primary)',
+                                      color: 'var(--app-primary-ink, #fff)',
+                                      fontWeight: 700,
+                                    }
+                                  : {
+                                      color: 'var(--app-text)',
+                                    }
+                              }
+                            >
+                              {showNum ? `${moveNum}${isWhite ? '.' : '...'} ` : ''}
+                              {vm.san}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setVariation(null)}
+                      className="min-h-[28px] px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 shrink-0 whitespace-nowrap app-card hover:opacity-85"
+                      title="Return to main game line"
+                    >
+                      <ArrowLeft className="w-3 h-3" />
+                      <span>Back to game</span>
+                    </button>
+                  </div>
+                )}
+
                 {/* Compact Icon Transport & Feature Bar (Zero horizontal scroll; wraps cleanly if needed) */}
                 <div className="w-full app-surface rounded-2xl p-1 flex flex-wrap items-center justify-between gap-1 shrink-0">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -6902,7 +7299,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                               type="button"
                               onClick={() => {
                                 if (engineLines[safeLineIdx]) {
-                                  handleLoadEngineLine(engineLines[safeLineIdx]);
+                                  handleLoadEngineLine(
+                                    engineLines[safeLineIdx],
+                                    safeLineIdx === 0 ? 'Best line' : `Line #${safeLineIdx + 1}`
+                                  );
                                 }
                               }}
                               disabled={!engineLines[safeLineIdx]}
@@ -7193,7 +7593,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                             else if (trainingSubTab === 'traps') handleSelectTrapPly(0);
                             else if (trainingSubTab === 'study') handleSelectStudyPly(0);
                           } else {
-                            setCurrentPly(0);
+                            jumpToMainPly(0);
                           }
                         }}
                         disabled={
@@ -7201,7 +7601,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                             ? trainingSubTab === 'quizzes' ||
                               (trainingSubTab === 'traps' && boundedTrapViewPly === 0) ||
                               (trainingSubTab === 'study' && boundedStudyPly === 0)
-                            : currentPly === 0
+                            : currentPly === 0 && !variation
                         }
                         aria-label="First move"
                         title="Starting position (Move 0)"
@@ -7223,17 +7623,17 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                               resetQuizState((quizIndex - 1 + filteredQuizzes.length) % filteredQuizzes.length);
                             }
                           } else {
-                            setCurrentPly((p) => Math.max(0, p - 1));
+                            stepBack();
                           }
                         }}
                         disabled={
                           activeTab === 'training'
                             ? (trainingSubTab === 'traps' && boundedTrapViewPly === 0) ||
                               (trainingSubTab === 'study' && boundedStudyPly === 0)
-                            : currentPly === 0
+                            : currentPly === 0 && !variation
                         }
                         aria-label="Previous move"
-                        title="Previous move"
+                        title={variation && variation.ply <= 1 ? 'Return to main game line' : 'Previous move'}
                         className="min-h-[38px] min-w-[36px] sm:min-w-[40px] rounded-xl inline-flex items-center justify-center disabled:opacity-30 hover:opacity-80"
                       >
                         <ChevronLeft className="w-5 h-5" />
@@ -7252,17 +7652,19 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                               resetQuizState(quizIndex);
                             }
                           } else {
-                            setCurrentPly((p) => Math.min(moves.length, p + 1));
+                            stepForward();
                           }
                         }}
                         disabled={
                           activeTab === 'training'
                             ? (trainingSubTab === 'traps' && boundedTrapViewPly >= trapHistory.length) ||
                               (trainingSubTab === 'study' && boundedStudyPly >= studyHistory.length)
+                            : variation
+                            ? variation.ply >= variation.moves.length
                             : currentPly >= moves.length
                         }
                         aria-label="Next move"
-                        title="Next move"
+                        title={variation ? 'Next move in sideline' : 'Next move'}
                         className="min-h-[38px] min-w-[36px] sm:min-w-[40px] rounded-xl inline-flex items-center justify-center disabled:opacity-30 hover:opacity-80"
                       >
                         <ChevronRight className="w-5 h-5" />
@@ -7275,7 +7677,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                             else if (trainingSubTab === 'traps') handleSelectTrapPly(trapHistory.length);
                             else if (trainingSubTab === 'study') handleSelectStudyPly(studyHistory.length);
                           } else {
-                            setCurrentPly(moves.length);
+                            jumpToMainPly(moves.length);
                           }
                         }}
                         disabled={
@@ -7283,10 +7685,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                             ? trainingSubTab === 'quizzes' ||
                               (trainingSubTab === 'traps' && boundedTrapViewPly >= trapHistory.length) ||
                               (trainingSubTab === 'study' && boundedStudyPly >= studyHistory.length)
-                            : currentPly >= moves.length
+                            : !variation && currentPly >= moves.length
                         }
                         aria-label="Last move"
-                        title="Latest move"
+                        title={variation ? 'Jump to end of main game' : 'Latest move'}
                         className="min-h-[38px] min-w-[34px] sm:min-w-[38px] rounded-xl inline-flex items-center justify-center disabled:opacity-30 hover:opacity-80"
                       >
                         <ChevronLast className="w-5 h-5" />
@@ -7308,7 +7710,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                   isStandardStart={initialFen === START_FEN}
                   initialTurn={initialTurn}
                   initialFullmoveNumber={initialFullmoveNumber}
-                  onSelectPly={setCurrentPly}
+                  onSelectPly={jumpToMainPly}
                   gameOverText={gameOverText}
                   coachEnabled={coachEnabled}
                   coachChecking={coachChecking}
@@ -7415,8 +7817,13 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
               <aside
                 className="hidden lg:flex flex-col w-[370px] xl:w-[410px] h-full max-h-[780px] min-h-0 app-surface rounded-3xl overflow-hidden shrink-0"
               >
-                <div className="px-5 py-3.5 border-b flex items-center justify-between shrink-0" style={{borderColor: 'var(--app-border-subtle)'}}>
+                <div className="px-5 py-3 border-b flex items-center justify-between shrink-0" style={{borderColor: 'var(--app-border-subtle)'}}>
                   <h1 className="font-display text-sm font-bold">{panelTitle}</h1>
+                  {activeTab === 'play' && (!isActiveMatch || gameOverText) && (
+                    <span className="text-xs font-mono tabular-nums" style={{color: 'var(--app-muted)'}}>
+                      Rating {playerRating.rating}
+                    </span>
+                  )}
                   {activeTab === 'analyze' && (
                     <button
                       type="button"
@@ -7428,7 +7835,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                     </button>
                   )}
                 </div>
-                <div className="flex-1 min-h-0 overflow-y-auto thin-scroll p-5">
+                <div className="flex-1 min-h-0 overflow-y-auto thin-scroll p-5 flex flex-col">
                   {panelBody}
                 </div>
               </aside>
@@ -7597,6 +8004,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
             setInitialFen(partialGame.startFen ?? START_FEN);
             setMoves(partialGame.analyzedMoves ?? []);
             setCurrentPly(partialGame.currentPly);
+            setVariation(null);
             setPlayerSide(partialGame.playerColor);
             setOrientation(partialGame.orientation);
             setWhiteLabel(partialGame.white);
