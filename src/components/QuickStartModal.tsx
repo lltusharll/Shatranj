@@ -1,7 +1,9 @@
 import React, {useMemo, useState} from 'react';
-import {Bot, Cpu, Shuffle, X} from 'lucide-react';
+import {Bot, Cpu, Shuffle, Users, X} from 'lucide-react';
 import {BOT_PROFILES, BotProfile, pickRandomBotNearRating} from '../chess/bots';
 import {Color, TIME_CONTROL_PRESETS, TimeControlConfig} from '../chess/types';
+
+export type PassAndPlayViewMode = 'tabletop' | 'auto_flip' | 'fixed';
 
 interface QuickStartModalProps {
   open: boolean;
@@ -9,14 +11,16 @@ interface QuickStartModalProps {
   userRating: number;
   initialElo?: number;
   selectedBotId?: string;
+  initialPassAndPlayView?: PassAndPlayViewMode;
   onSelectBot?: (bot: BotProfile) => void;
   onOpenBotCatalog?: () => void;
   onStartGame: (params: {
-    opponentMode: 'slider' | 'bot';
+    opponentMode: 'slider' | 'bot' | 'pass_and_play';
     elo: number;
     botId?: string;
     timeControl: TimeControlConfig;
     side: Color | 'random';
+    passAndPlayView?: PassAndPlayViewMode;
   }) => void;
 }
 
@@ -38,6 +42,28 @@ const SIDE_OPTIONS: Array<{id: Color | 'random'; label: string; glyph: string}> 
   {id: 'b', label: 'Black', glyph: '♚'},
 ];
 
+const PASS_VIEW_OPTIONS: Array<{
+  id: PassAndPlayViewMode;
+  label: string;
+  hint: string;
+}> = [
+  {
+    id: 'tabletop',
+    label: 'Face-to-face',
+    hint: 'Opposite player’s pieces face straight toward their side of the phone.',
+  },
+  {
+    id: 'auto_flip',
+    label: 'Auto-flip',
+    hint: 'Whole board rotates 180° after every move.',
+  },
+  {
+    id: 'fixed',
+    label: 'Fixed',
+    hint: 'Keep one fixed board orientation without rotating pieces.',
+  },
+];
+
 function strengthLabel(elo: number): string {
   if (elo < 1000) return 'Beginner';
   if (elo < 1350) return 'Casual';
@@ -53,11 +79,12 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
   userRating,
   initialElo = 1200,
   selectedBotId,
+  initialPassAndPlayView = 'tabletop',
   onSelectBot,
   onOpenBotCatalog,
   onStartGame,
 }) => {
-  const [opponentMode, setOpponentMode] = useState<'slider' | 'bot'>('slider');
+  const [opponentMode, setOpponentMode] = useState<'slider' | 'bot' | 'pass_and_play'>('slider');
   const [elo, setElo] = useState<number>(() =>
     Math.max(700, Math.min(2800, initialElo || userRating || 1200))
   );
@@ -65,6 +92,7 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
     if (selectedBotId && BOT_PROFILES.some((b) => b.id === selectedBotId)) return selectedBotId;
     return pickRandomBotNearRating(userRating || 1200).id;
   });
+  const [passAndPlayView, setPassAndPlayView] = useState<PassAndPlayViewMode>(initialPassAndPlayView);
   const [tcMode, setTcMode] = useState<'unlimited' | 'rapid10' | 'blitz5' | 'blitz3'>('unlimited');
   const [side, setSide] = useState<Color | 'random'>('random');
 
@@ -132,10 +160,14 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
       botId: opponentMode === 'bot' ? activeBot.id : undefined,
       timeControl: selectedTc,
       side,
+      passAndPlayView: opponentMode === 'pass_and_play' ? passAndPlayView : undefined,
     });
   };
 
   if (!open) return null;
+
+  const activePassView =
+    PASS_VIEW_OPTIONS.find((opt) => opt.id === passAndPlayView) ?? PASS_VIEW_OPTIONS[0];
 
   return (
     <div
@@ -168,35 +200,48 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
         </div>
 
         {/* Clean single-column configuration */}
-        <div className="px-6 pb-6 space-y-6">
+        <div className="px-6 pb-6 space-y-5">
           {/* Opponent */}
           <div className="space-y-3.5">
-            <div className="grid grid-cols-2 p-1 rounded-xl app-surface-subtle">
+            <div className="grid grid-cols-3 p-1 rounded-xl app-surface-subtle gap-0.5">
               <button
                 type="button"
                 onClick={() => setOpponentMode('slider')}
-                className="min-h-[36px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all"
+                className="min-h-[36px] px-1.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-all"
                 style={
                   opponentMode === 'slider'
                     ? {backgroundColor: 'var(--app-surface)', color: 'var(--app-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.08)'}
                     : {color: 'var(--app-muted)'}
                 }
               >
-                <Cpu className="w-3.5 h-3.5" />
+                <Cpu className="w-3.5 h-3.5 shrink-0" />
                 <span>Stockfish</span>
               </button>
               <button
                 type="button"
                 onClick={() => setOpponentMode('bot')}
-                className="min-h-[36px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all"
+                className="min-h-[36px] px-1.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-all"
                 style={
                   opponentMode === 'bot'
                     ? {backgroundColor: 'var(--app-surface)', color: 'var(--app-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.08)'}
                     : {color: 'var(--app-muted)'}
                 }
               >
-                <Bot className="w-3.5 h-3.5" />
+                <Bot className="w-3.5 h-3.5 shrink-0" />
                 <span>Bots</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpponentMode('pass_and_play')}
+                className="min-h-[36px] px-1.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-all"
+                style={
+                  opponentMode === 'pass_and_play'
+                    ? {backgroundColor: 'var(--app-surface)', color: 'var(--app-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.08)'}
+                    : {color: 'var(--app-muted)'}
+                }
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" />
+                <span>Pass &amp; Play</span>
               </button>
             </div>
 
@@ -244,7 +289,7 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
                   })}
                 </div>
               </div>
-            ) : (
+            ) : opponentMode === 'bot' ? (
               <div className="flex items-center justify-between gap-3 py-1.5 border-y app-border-subtle">
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="text-2xl leading-none shrink-0" aria-hidden="true">
@@ -287,6 +332,31 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
                   )}
                 </div>
               </div>
+            ) : (
+              <div className="space-y-2 pt-0.5">
+                <div className="text-xs font-medium app-muted">Board view</div>
+                <div className="grid grid-cols-3 p-1 rounded-xl app-surface-subtle gap-0.5">
+                  {PASS_VIEW_OPTIONS.map((opt) => {
+                    const active = passAndPlayView === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPassAndPlayView(opt.id)}
+                        className="min-h-[34px] px-1 rounded-lg text-[11.5px] font-semibold whitespace-nowrap transition-all"
+                        style={
+                          active
+                            ? {backgroundColor: 'var(--app-surface)', color: 'var(--app-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.08)'}
+                            : {color: 'var(--app-muted)'}
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] app-muted leading-snug">{activePassView.hint}</p>
+              </div>
             )}
           </div>
 
@@ -316,32 +386,61 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
           </div>
 
           {/* Side */}
-          <div className="space-y-2">
-            <div className="text-xs font-medium app-muted">Play as</div>
-            <div className="grid grid-cols-3 p-1 rounded-xl app-surface-subtle gap-0.5">
-              {SIDE_OPTIONS.map((opt) => {
-                const active = side === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setSide(opt.id)}
-                    className="min-h-[34px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all"
-                    style={
-                      active
-                        ? {backgroundColor: 'var(--app-surface)', color: 'var(--app-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.08)'}
-                        : {color: 'var(--app-muted)'}
-                    }
-                  >
-                    <span className="text-sm leading-none opacity-80" aria-hidden="true">
-                      {opt.glyph}
-                    </span>
-                    <span>{opt.label}</span>
-                  </button>
-                );
-              })}
+          {opponentMode !== 'pass_and_play' ? (
+            <div className="space-y-2">
+              <div className="text-xs font-medium app-muted">Play as</div>
+              <div className="grid grid-cols-3 p-1 rounded-xl app-surface-subtle gap-0.5">
+                {SIDE_OPTIONS.map((opt) => {
+                  const active = side === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSide(opt.id)}
+                      className="min-h-[34px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all"
+                      style={
+                        active
+                          ? {backgroundColor: 'var(--app-surface)', color: 'var(--app-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.08)'}
+                          : {color: 'var(--app-muted)'}
+                      }
+                    >
+                      <span className="text-sm leading-none opacity-80" aria-hidden="true">
+                        {opt.glyph}
+                      </span>
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          ) : passAndPlayView !== 'auto_flip' ? (
+            <div className="space-y-2">
+              <div className="text-xs font-medium app-muted">Bottom side</div>
+              <div className="grid grid-cols-2 p-1 rounded-xl app-surface-subtle gap-0.5">
+                {SIDE_OPTIONS.filter((opt) => opt.id !== 'random').map((opt) => {
+                  const active = (side === 'b' ? 'b' : 'w') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSide(opt.id)}
+                      className="min-h-[34px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all"
+                      style={
+                        active
+                          ? {backgroundColor: 'var(--app-surface)', color: 'var(--app-text)', boxShadow: '0 1px 2px rgba(0,0,0,0.08)'}
+                          : {color: 'var(--app-muted)'}
+                      }
+                    >
+                      <span className="text-sm leading-none opacity-80" aria-hidden="true">
+                        {opt.glyph}
+                      </span>
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
 
           {/* Actions */}
           <div className="pt-1 space-y-2">

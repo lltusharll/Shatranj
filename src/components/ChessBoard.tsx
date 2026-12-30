@@ -41,6 +41,8 @@ interface ChessBoardProps {
   interactive: boolean;
   /** Restrict which side can be moved manually (undefined = both sides) */
   movableColor?: Color;
+  /** Rotate pieces belonging to the top/opposite side 180deg for face-to-face tabletop Pass & Play */
+  rotateOpponentPieces?: boolean;
   /** Allow queuing up to MAX_PREMOVES premoves when it is the opponent's turn */
   allowPremove?: boolean;
   premoves?: PremoveMove[];
@@ -143,6 +145,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
   isDark: isDarkProp,
   interactive,
   movableColor,
+  rotateOpponentPieces = false,
   allowPremove = false,
   premoves = [],
   onPremovesChange,
@@ -784,9 +787,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
                 {/* Piece SVG */}
                 {piece && (
                   <div
-                    className={`w-[88%] h-[88%] flex items-center justify-center z-10 transition-opacity duration-75 ${
+                    className={`w-[88%] h-[88%] flex items-center justify-center z-10 transition-transform duration-150 ${
                       canMovePiece(sq) ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
-                    } ${isBeingDragged ? 'opacity-25' : 'opacity-100'}`}
+                    } ${isBeingDragged ? 'opacity-25' : 'opacity-100'} ${
+                      rotateOpponentPieces && piece.color !== orientation ? 'rotate-180' : ''
+                    }`}
                   >
                     <ChessPiece type={piece.type} color={piece.color} />
                   </div>
@@ -943,7 +948,10 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
               top: drag.y,
               width: drag.pieceSize,
               height: drag.pieceSize,
-              transform: 'translate(-50%, -50%)',
+              transform:
+                rotateOpponentPieces && drag.piece.color !== orientation
+                  ? 'translate(-50%, -50%) rotate(180deg)'
+                  : 'translate(-50%, -50%)',
             }}
           >
             <ChessPiece type={drag.piece.type} color={drag.piece.color} />
@@ -964,7 +972,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
           }}
         >
           <div
-            className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 p-3 flex flex-col items-center gap-2"
+            className={`bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 p-3 flex flex-col items-center gap-2 ${
+              rotateOpponentPieces && pendingPromo.color !== orientation ? 'rotate-180' : ''
+            }`}
             onPointerDown={(e) => e.stopPropagation()}
             onPointerUp={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
