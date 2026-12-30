@@ -42,6 +42,7 @@ import {
   studyGameToSavedGame,
 } from '../chess/studyGamesData';
 import {FollowedPlayer, LiveBoardGame, LiveBroadcastTournament, SavedGame} from '../chess/types';
+import {useBackTrap} from '../hooks/backManager';
 
 type SearchScope = 'auto' | 'fide' | 'chess.com' | 'lichess';
 
@@ -290,6 +291,20 @@ export const PlayerFinderPanel: React.FC<PlayerFinderPanelProps> = ({
       setLoadingTournDetail(false);
     }
   };
+
+  useBackTrap(Boolean(expandedBroadcastId || selectedCcTournId), 55, () => {
+    if (selectedCcTournId) {
+      setSelectedCcTournId(null);
+      setCcTournDetail(null);
+      return true;
+    }
+    if (expandedBroadcastId) {
+      setExpandedBroadcastId(null);
+      setBroadcastRoundGames([]);
+      return true;
+    }
+    return false;
+  });
 
   const findFollowedForFide = (fideId: string | number): FollowedPlayer | undefined => {
     const idStr = String(fideId);

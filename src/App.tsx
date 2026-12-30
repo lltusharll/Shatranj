@@ -23,6 +23,7 @@ import {
   Copy,
   Crown,
   Download,
+  EyeOff,
   Flag,
   GitBranch,
   GraduationCap,
@@ -194,7 +195,16 @@ import {
 import {DEFAULT_PLAYER_RATING, PlayerRating, updateGlicko2} from './chess/rating';
 import {hexToRgba, ThemeStudioPopover, useAppTheme, AppThemeProvider} from './components/AppTheme';
 import {AppDock, AppTab} from './components/AppDock';
+import type {FeedTab} from './components/GamesPanel';
+import type {MistakeOpenContext} from './components/GameMistakeReport';
+import type {InsightsSubTab} from './components/InsightsView';
 import type {TrainingSubTab, TrapMode} from './components/TrainingPanel';
+import {
+  AnalyzedMistakeMoment,
+  DEFAULT_MISTAKE_FILTERS,
+  MISTAKE_PATTERN_META,
+  MistakeFilters,
+} from './chess/mistakeAnalyzer';
 import {
   LiveCoachFeedback,
   RepertoireDrillBoardStatus,
@@ -247,12 +257,15 @@ const TrainingPanel = lazy(() =>
 const PuzzlesTab = lazy(() =>
   import('./components/PuzzlesTab').then((m) => ({default: m.PuzzlesTab}))
 );
+const InsightsView = lazy(() =>
+  import('./components/InsightsView').then((m) => ({default: m.InsightsView}))
+);
 import {QuickStartModal} from './components/QuickStartModal';
 import {SwipeableSheet} from './components/SwipeableSheet';
 import {MobileTabSwipeWrapper} from './components/MobileTabSwipeWrapper';
 
 type AnalyzeSub = 'lines' | 'moves' | 'review';
-type MoreTool = 'menu' | 'clock' | 'editor' | 'players';
+type MoreTool = 'menu' | 'clock' | 'editor' | 'players' | 'blindfold';
 
 interface VariationState {
   branchPly: number;
@@ -418,17 +431,36 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   });
 
   const [myProfileInitialTab, setMyProfileInitialTab] = useState<
-    'stats' | 'mistakes' | 'games' | 'online' | 'following'
+    'stats' | 'games' | 'online' | 'following'
   >('stats');
+  const [insightsSubTab, setInsightsSubTab] = useState<InsightsSubTab>('mistakes');
+  const [insightsStatsScope, setInsightsStatsScope] = useState<'app' | 'online' | 'all'>('app');
+  const [mistakeFilters, setMistakeFilters] = useState<MistakeFilters>(DEFAULT_MISTAKE_FILTERS);
+  const [mistakeMomentsLimit, setMistakeMomentsLimit] = useState<number>(15);
+  const [mistakeShowFilters, setMistakeShowFilters] = useState<boolean>(true);
+  const [lastOpenedMomentId, setLastOpenedMomentId] = useState<string | null>(null);
+  const [activeMistakeSession, setActiveMistakeSession] = useState<{
+    queue: AnalyzedMistakeMoment[];
+    index: number;
+  } | null>(null);
+  const [feedSubTab, setFeedSubTab] = useState<FeedTab>('top25');
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const tabScrollPositionsRef = useRef<Record<string, number>>({});
+  const profilePlayerStackRef = useRef<FollowedPlayer[]>([]);
+
   const [backExitHintVisible, setBackExitHintVisible] = useState(false);
   const backExitTimerRef = useRef<number | null>(null);
   const lastBackExitPressRef = useRef<number>(0);
-  const sentinelActiveRef = useRef(false);
+  const pushedSentinelDepthRef = useRef<number>(0);
+  const ignorePopCountRef = useRef<number>(0);
+  const hasUserInteractedRef = useRef<boolean>(false);
   const returnStackRef = useRef<
     Array<{
       tab: AppTab;
       moreTool?: MoreTool;
-      reopenProfileTab?: 'stats' | 'mistakes' | 'games' | 'online' | 'following';
+      reopenProfileTab?: 'stats' | 'games' | 'online' | 'following';
+      reopenPlayer?: FollowedPlayer;
+      reopenInsightsSubTab?: InsightsSubTab;
     }>
   >([]);
   const [trapCountTick, setTrapCountTick] = useState(0);
@@ -725,10 +757,51 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const initialFenRef = useRef<string>(initialFen);
   initialFenRef.current = initialFen;
 
+  const openPlayerProfile = useCallback((nextPlayer: FollowedPlayer) => {
+    setSelectedProfilePlayer((prev) => {
+      if (prev && prev.id !== nextPlayer.id) {
+        profilePlayerStackRef.current = [...profilePlayerStackRef.current.slice(-6), prev];
+      }
+      return nextPlayer;
+    });
+  }, []);
+
+  const closePlayerProfile = useCallback(() => {
+    const prev = profilePlayerStackRef.current.pop();
+    setSelectedProfilePlayer(prev ?? null);
+  }, []);
+
+  const restoreReturnEntry = useCallback(
+    (prev: {
+      tab: AppTab;
+      moreTool?: MoreTool;
+      reopenProfileTab?: 'stats' | 'games' | 'online' | 'following';
+      reopenPlayer?: FollowedPlayer;
+      reopenInsightsSubTab?: InsightsSubTab;
+    }) => {
+      setActiveTab(prev.tab);
+      setMoreTool(prev.moreTool ?? 'menu');
+      if (prev.reopenInsightsSubTab) {
+        setInsightsSubTab(prev.reopenInsightsSubTab);
+      }
+      if (prev.reopenProfileTab) {
+        setMyProfileInitialTab(prev.reopenProfileTab);
+        setMyProfileOpen(true);
+      }
+      if (prev.reopenPlayer) {
+        setSelectedProfilePlayer(prev.reopenPlayer);
+      }
+      if (prev.tab !== 'analyze') {
+        setActiveMistakeSession(null);
+      }
+    },
+    []
+  );
+
   // Register App-level modal / drawer / sub-view traps in exact visual stacking order
   // (Higher priority always closes first: 100 fullscreen clock, 95 tournament picker, 92 quick start,
   //  90 modals, 82 player profile, 78 MyProfile inner tabs/drawer, 70 mobile sheet, 65 result popup,
-  //  55 opening detail, 50 More tool menu, 30 return stack / non-home tab -> Play home)
+  //  60 pen mode, 58 variation sideline, 55 opening detail, 50 More tool menu, 30 return stack -> Play home)
   useBackTrap(quickStartOpen, 92, () => {
     setQuickStartOpen(false);
     return true;
@@ -767,11 +840,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     return true;
   });
   useBackTrap(Boolean(selectedProfilePlayer), 82, () => {
-    setSelectedProfilePlayer(null);
-    return true;
-  });
-  useBackTrap(mobileSheetOpen, 70, () => {
-    setMobileSheetOpen(false);
+    closePlayerProfile();
     return true;
   });
   const currentResultOverlayKey =
@@ -788,6 +857,16 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     setDismissedResultKey(currentResultOverlayKey);
     return true;
   });
+  const isPenActiveOnBoard =
+    penMode &&
+    (activeTab === 'play' ||
+      activeTab === 'analyze' ||
+      activeTab === 'puzzles' ||
+      activeTab === 'training');
+  useBackTrap(isPenActiveOnBoard, 60, () => {
+    setPenMode(false);
+    return true;
+  });
   useBackTrap(
     Boolean(variation) && (activeTab === 'play' || activeTab === 'analyze'),
     58,
@@ -801,78 +880,151 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     return true;
   });
   useBackTrap(activeTab === 'more' && moreTool !== 'menu', 50, () => {
+    if (moreTool === 'editor' && boardEditorReturnToPlay) {
+      setBoardEditorReturnToPlay(false);
+      setMoreTool('menu');
+      setActiveTab('play');
+      return true;
+    }
+    if (moreTool === 'players' && returnStackRef.current.length > 0) {
+      const prev = returnStackRef.current.pop();
+      if (prev) {
+        restoreReturnEntry(prev);
+        return true;
+      }
+    }
     setMoreTool('menu');
     return true;
   });
   useBackTrap(activeTab !== 'play', 30, () => {
     const prev = returnStackRef.current.pop();
     if (prev) {
-      setActiveTab(prev.tab);
-      if (prev.moreTool) setMoreTool(prev.moreTool);
-      if (prev.reopenProfileTab) {
-        setMyProfileInitialTab(prev.reopenProfileTab);
-        setMyProfileOpen(true);
-      }
+      restoreReturnEntry(prev);
       return true;
     }
+    setActiveMistakeSession(null);
     setActiveTab('play');
     setMoreTool('menu');
     return true;
   });
 
-  const hasAnyBackLayer =
-    hasActiveBackTraps() ||
-    quickStartOpen ||
-    botSelectModalOpen ||
-    (profileEditorOpen && userProfile.setupCompleted) ||
-    importOpen ||
-    settingsOpen ||
-    themeStudioOpen ||
-    loginModalOpen ||
-    lobbyModalOpen ||
-    Boolean(pendingChallengeId) ||
-    Boolean(selectedProfilePlayer) ||
-    myProfileOpen ||
-    mobileSheetOpen ||
-    isResultPopupVisible ||
-    Boolean(selectedOpening && activeTab === 'training') ||
-    (activeTab === 'more' && moreTool !== 'menu') ||
-    activeTab !== 'play';
+  const desiredSentinelDepth = (() => {
+    const layers =
+      (quickStartOpen && hasUserInteractedRef.current ? 1 : 0) +
+      (botSelectModalOpen ? 1 : 0) +
+      (profileEditorOpen && userProfile.setupCompleted ? 1 : 0) +
+      (importOpen ? 1 : 0) +
+      (settingsOpen ? 1 : 0) +
+      (themeStudioOpen ? 1 : 0) +
+      (loginModalOpen ? 1 : 0) +
+      (lobbyModalOpen ? 1 : 0) +
+      (pendingChallengeId ? 1 : 0) +
+      (selectedProfilePlayer ? 1 + profilePlayerStackRef.current.length : 0) +
+      (myProfileOpen ? 1 : 0) +
+      (mobileSheetOpen ? 1 : 0) +
+      (isResultPopupVisible ? 1 : 0) +
+      (isPenActiveOnBoard ? 1 : 0) +
+      (Boolean(variation) && (activeTab === 'play' || activeTab === 'analyze') ? 1 : 0) +
+      (Boolean(selectedOpening && activeTab === 'training') ? 1 : 0) +
+      (activeTab === 'more' && moreTool !== 'menu' ? 1 : 0) +
+      (activeTab !== 'play' ? 1 + returnStackRef.current.length : 0);
+    return Math.min(
+      12,
+      Math.max(hasActiveBackTraps() && hasUserInteractedRef.current ? 1 : 0, layers)
+    );
+  })();
+  const desiredSentinelDepthRef = useRef(desiredSentinelDepth);
+  desiredSentinelDepthRef.current = desiredSentinelDepth;
 
-  // Keep a single Web History sentinel entry active whenever a back layer exists
-  // so mobile browser / PWA / WebView edge-swipe navigates inside the app instead of closing it.
-  useEffect(() => {
+  const pushWebHistoryToTarget = useCallback((targetDepth: number) => {
     if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return;
-    if (hasAnyBackLayer && !sentinelActiveRef.current) {
+    if (!hasUserInteractedRef.current) return;
+    while (pushedSentinelDepthRef.current < targetDepth) {
       try {
-        window.history.pushState({__apexBack: true}, '');
-        sentinelActiveRef.current = true;
+        window.history.pushState(
+          {__apexBack: true, d: pushedSentinelDepthRef.current + 1},
+          ''
+        );
+        pushedSentinelDepthRef.current += 1;
       } catch {
-        // ignore sandboxed history errors
+        break;
       }
     }
-  }, [hasAnyBackLayer, trapCountTick]);
+  }, []);
+
+  // Capture user activation immediately so Chromium / Android WebView trusts pushed back entries
+  useEffect(() => {
+    if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return;
+    const onUserActivate = () => {
+      hasUserInteractedRef.current = true;
+      pushWebHistoryToTarget(
+        Math.max(
+          desiredSentinelDepthRef.current,
+          hasActiveBackTraps() ? 1 : 0
+        )
+      );
+    };
+    window.addEventListener('pointerdown', onUserActivate, {capture: true, passive: true});
+    window.addEventListener('keydown', onUserActivate, {capture: true, passive: true});
+    return () => {
+      window.removeEventListener('pointerdown', onUserActivate, true);
+      window.removeEventListener('keydown', onUserActivate, true);
+    };
+  }, [pushWebHistoryToTarget]);
+
+  // Synchronize Web History stack depth with active in-app overlays & navigation stack
+  useEffect(() => {
+    if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return;
+    const ua = (navigator as Navigator & {userActivation?: {hasBeenActive?: boolean}})
+      .userActivation;
+    if (ua?.hasBeenActive) {
+      hasUserInteractedRef.current = true;
+    }
+    if (!hasUserInteractedRef.current) return;
+
+    if (pushedSentinelDepthRef.current < desiredSentinelDepth) {
+      pushWebHistoryToTarget(desiredSentinelDepth);
+    } else if (
+      pushedSentinelDepthRef.current > desiredSentinelDepth &&
+      (window.history.state as {__apexBack?: boolean} | null)?.__apexBack
+    ) {
+      // Unwind excess entries when user closed a view via an in-app button instead of phone Back
+      const excess = pushedSentinelDepthRef.current - desiredSentinelDepth;
+      if (excess > 0) {
+        ignorePopCountRef.current += excess;
+        pushedSentinelDepthRef.current -= excess;
+        try {
+          window.history.go(-excess);
+        } catch {
+          ignorePopCountRef.current = Math.max(0, ignorePopCountRef.current - excess);
+        }
+      }
+    }
+  }, [desiredSentinelDepth, trapCountTick, pushWebHistoryToTarget]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return;
     const onPopState = () => {
-      sentinelActiveRef.current = false;
+      if (ignorePopCountRef.current > 0) {
+        ignorePopCountRef.current -= 1;
+        return;
+      }
+      pushedSentinelDepthRef.current = Math.max(0, pushedSentinelDepthRef.current - 1);
       const handled = runTopBackTrap();
       if (!handled) return;
       window.setTimeout(() => {
-        if (hasActiveBackTraps() && !sentinelActiveRef.current) {
-          try {
-            window.history.pushState({__apexBack: true}, '');
-            sentinelActiveRef.current = true;
-          } catch {
-            // ignore
-          }
+        if (
+          hasActiveBackTraps() &&
+          pushedSentinelDepthRef.current === 0 &&
+          hasUserInteractedRef.current
+        ) {
+          pushWebHistoryToTarget(Math.max(1, desiredSentinelDepthRef.current));
         }
       }, 0);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [pushWebHistoryToTarget]);
 
   // Android native hardware/edge-swipe back button with 2s double-back exit guard at Play home
   useEffect(() => {
@@ -1944,7 +2096,8 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const matDiffW = material.white - material.black;
 
   const isInlineToolView =
-    activeTab === 'blindfold' || (activeTab === 'more' && (moreTool === 'clock' || moreTool === 'editor'));
+    activeTab === 'insights' ||
+    (activeTab === 'more' && (moreTool === 'clock' || moreTool === 'editor' || moreTool === 'blindfold'));
 
   // ---- Save partial game automatically while playing CPU ----
   useEffect(() => {
@@ -2680,11 +2833,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       }
       const resolved = resolveFollowedPlayerByName(clean, followedPlayers, hints);
       if (resolved) {
-        setMyProfileOpen(false);
-        setSelectedProfilePlayer(resolved);
+        openPlayerProfile(resolved);
       }
     },
-    [followedPlayers, userProfile.username]
+    [followedPlayers, openPlayerProfile, userProfile.username]
   );
 
   // Clear square hint when stepping to another move
@@ -3419,6 +3571,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       turnStartRef.current = Date.now();
       activeSavedGameIdRef.current = null;
       setWatchedLiveMeta(null);
+      setActiveMistakeSession(null);
       setActiveTab('play');
       setMoreTool('menu');
       setAnalysisWaitForAi(false);
@@ -3495,6 +3648,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     setAnalysisWaitForAi(false);
     setGameOverText(null);
     setWatchedLiveMeta(null);
+    setActiveMistakeSession(null);
     setInitialFen(fen);
     setMoves([]);
     setCurrentPly(0);
@@ -3511,16 +3665,39 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const loadSavedGame = (
     game: SavedGame,
     targetPly?: number,
-    fromProfileTab?: 'stats' | 'mistakes' | 'games' | 'online' | 'following'
-  ) => {
-    // Remember where the user came from so Back returns straight there (e.g. Profile -> Mistakes or Feed)
-    if (fromProfileTab) {
-      returnStackRef.current.push({tab: activeTab, reopenProfileTab: fromProfileTab});
-    } else if (activeTab !== 'analyze') {
-      returnStackRef.current.push({tab: activeTab, moreTool});
+    fromProfileTab?: 'stats' | 'games' | 'online' | 'following',
+    options?: {
+      pushReturnStack?: boolean;
+      preserveMistakeSession?: boolean;
     }
-    if (returnStackRef.current.length > 8) {
-      returnStackRef.current = returnStackRef.current.slice(-8);
+  ) => {
+    hasUserInteractedRef.current = true;
+    if (mainScrollRef.current && (activeTab === 'insights' || activeTab === 'feed')) {
+      tabScrollPositionsRef.current[activeTab] = mainScrollRef.current.scrollTop;
+    }
+    if (!options?.preserveMistakeSession) {
+      setActiveMistakeSession(null);
+    }
+    if (options?.pushReturnStack !== false) {
+      // Remember where the user came from so Back returns straight there (Insights -> Mistakes, Player Profile, Feed, etc.)
+      if (fromProfileTab || selectedProfilePlayer) {
+        returnStackRef.current.push({
+          tab: activeTab,
+          moreTool,
+          reopenProfileTab: fromProfileTab ?? (myProfileOpen ? 'following' : undefined),
+          reopenPlayer: selectedProfilePlayer ?? undefined,
+        });
+      } else if (activeTab === 'insights') {
+        returnStackRef.current.push({
+          tab: 'insights',
+          reopenInsightsSubTab: insightsSubTab,
+        });
+      } else if (activeTab !== 'analyze') {
+        returnStackRef.current.push({tab: activeTab, moreTool});
+      }
+      if (returnStackRef.current.length > 8) {
+        returnStackRef.current = returnStackRef.current.slice(-8);
+      }
     }
     setIsPlayingVsCpu(false);
     setAnalysisWaitForAi(false);
@@ -4601,13 +4778,73 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     }
   };
 
+  const handleOpenMistakeMoment = (
+    game: SavedGame,
+    ply: number,
+    context?: MistakeOpenContext
+  ) => {
+    if (context) {
+      setActiveMistakeSession({queue: context.queue, index: context.index});
+      setLastOpenedMomentId(context.moment.id);
+    } else {
+      setActiveMistakeSession(null);
+    }
+    loadSavedGame(game, ply, undefined, {
+      preserveMistakeSession: Boolean(context),
+    });
+  };
+
+  const jumpToMistakeIndex = (nextIdx: number) => {
+    if (!activeMistakeSession || activeMistakeSession.queue.length === 0) return;
+    const bounded = Math.max(0, Math.min(activeMistakeSession.queue.length - 1, nextIdx));
+    const target = activeMistakeSession.queue[bounded];
+    if (!target) return;
+    setActiveMistakeSession({queue: activeMistakeSession.queue, index: bounded});
+    setLastOpenedMomentId(target.id);
+    loadSavedGame(target.game, target.ply, undefined, {
+      pushReturnStack: false,
+      preserveMistakeSession: true,
+    });
+  };
+
+  const handleReturnFromAnalyze = () => {
+    const prev = returnStackRef.current.pop();
+    if (prev) {
+      restoreReturnEntry(prev);
+      return;
+    }
+    setActiveMistakeSession(null);
+    setInsightsSubTab('mistakes');
+    setActiveTab('insights');
+  };
+
+  const handleGoBackFromPlayers = () => {
+    if (returnStackRef.current.length > 0) {
+      const prev = returnStackRef.current.pop();
+      if (prev) {
+        restoreReturnEntry(prev);
+        return;
+      }
+    }
+    setMoreTool('menu');
+  };
+
   const handleSelectDockTab = (tab: AppTab) => {
+    hasUserInteractedRef.current = true;
+    if (mainScrollRef.current && (activeTab === 'insights' || activeTab === 'feed')) {
+      tabScrollPositionsRef.current[activeTab] = mainScrollRef.current.scrollTop;
+    }
     if (tab !== activeTab) {
       if (tab === 'play') {
         // Returning home resets the return stack cleanly
         returnStackRef.current = [];
+        setActiveMistakeSession(null);
       } else if (activeTab !== 'play') {
-        returnStackRef.current.push({tab: activeTab, moreTool});
+        returnStackRef.current.push({
+          tab: activeTab,
+          moreTool,
+          ...(activeTab === 'insights' ? {reopenInsightsSubTab: insightsSubTab} : {}),
+        });
         if (returnStackRef.current.length > 8) {
           returnStackRef.current = returnStackRef.current.slice(-8);
         }
@@ -4628,6 +4865,19 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       }
     }
   };
+
+  // Restore scroll position when returning to scrollable top-level hubs (Insights / Feed)
+  useEffect(() => {
+    if (activeTab !== 'insights' && activeTab !== 'feed') return;
+    const savedTop = tabScrollPositionsRef.current[activeTab];
+    if (typeof savedTop !== 'number' || savedTop <= 0) return;
+    const raf = window.requestAnimationFrame(() => {
+      if (mainScrollRef.current) {
+        mainScrollRef.current.scrollTop = savedTop;
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeTab, insightsSubTab]);
 
   // ---- Ambient radial mesh for Glass & Tinted Canvas ----
   const showAmbientMesh = theme.surfaceMode === 'glass' || theme.includeBackground;
@@ -4653,8 +4903,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         : 'Play vs Stockfish'
       : activeTab === 'analyze'
       ? currentOpening?.name || gameTitle
-      : activeTab === 'blindfold'
-      ? 'Blindfold Trainer'
+      : activeTab === 'insights'
+      ? insightsSubTab === 'mistakes'
+        ? 'Insights · Mistakes'
+        : 'Insights · Stats'
       : activeTab === 'training'
       ? trainingSubTab === 'calc'
         ? 'Blind Calculation'
@@ -4671,6 +4923,8 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       ? 'Chess Clock'
       : moreTool === 'editor'
       ? 'Board Editor'
+      : moreTool === 'blindfold'
+      ? 'Blindfold Trainer'
       : moreTool === 'players'
       ? 'Find Player'
       : 'More';
@@ -4900,6 +5154,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
       {/* Main Content Area: explicitly terminates above floating dock so content scrolls cleanly and never slips behind it */}
       <main
+        ref={mainScrollRef}
         className={`flex-1 min-h-0 w-full max-w-[1280px] mx-auto ${
           theme.dockPosition === 'left'
             ? showBoardLayout
@@ -4914,20 +5169,80 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
             : 'overflow-y-auto thin-scroll px-3 sm:px-5 pt-4 pb-6 mb-[calc(76px+env(safe-area-inset-bottom))]'
         }`}
       >
-        {/* Inline Full-Width Tools */}
-        {activeTab === 'blindfold' && (
-          <MobileTabSwipeWrapper onClose={() => setActiveTab('play')} tabName="Blindfold">
-            <div className="app-surface rounded-3xl p-4 sm:p-5 max-w-4xl mx-auto">
+        {/* Dedicated Top-Level Mistakes & Stats Hub */}
+        {activeTab === 'insights' && (
+          <MobileTabSwipeWrapper onClose={() => handleSelectDockTab('play')} tabName="Insights">
+            <div className="app-surface rounded-3xl p-4 sm:p-6 max-w-4xl mx-auto">
               <Suspense fallback={<PanelSuspenseFallback />}>
-                <BlindfoldView
-                  settings={settings}
-                  engineElo={settings.engineElo}
-                  playerName={userProfile.username || 'You'}
-                  onStatsChange={handleBlindfoldStatsChange}
+                <InsightsView
+                  profile={userProfile}
+                  savedGames={savedGames}
+                  playerRating={playerRating}
+                  puzzleStats={puzzleStats}
+                  isOnline={isOnline}
+                  cloudSynced={Boolean(cloudUserId)}
+                  subTab={insightsSubTab}
+                  onSubTabChange={setInsightsSubTab}
+                  statsScope={insightsStatsScope}
+                  onStatsScopeChange={setInsightsStatsScope}
+                  mistakeFilters={mistakeFilters}
+                  onMistakeFiltersChange={setMistakeFilters}
+                  momentsLimit={mistakeMomentsLimit}
+                  onMomentsLimitChange={setMistakeMomentsLimit}
+                  showFilters={mistakeShowFilters}
+                  onToggleFilters={() => setMistakeShowFilters((s) => !s)}
+                  activeMomentId={lastOpenedMomentId}
+                  onOpenMoment={handleOpenMistakeMoment}
+                  onOpenGamesHub={() => {
+                    if (mainScrollRef.current) {
+                      tabScrollPositionsRef.current['insights'] = mainScrollRef.current.scrollTop;
+                    }
+                    setMyProfileInitialTab('games');
+                    setMyProfileOpen(true);
+                  }}
+                  onOpenProfileEditor={() => setProfileEditorOpen(true)}
+                  onMergeSavedGames={(games) => setSavedGames(games)}
+                  onBatchApplyReviews={(updates) => {
+                    if (updates.length === 0) return;
+                    const byId = new Map(updates.map((u) => [u.game.id, u]));
+                    setSavedGames((prev) =>
+                      prev.map((g) => {
+                        const u = byId.get(g.id);
+                        return u ? {...g, summary: u.summary, analyzedMoves: u.analyzedMoves} : g;
+                      })
+                    );
+                    if (cloudUserId && isOnline) {
+                      const batch = updates.slice(0, 15);
+                      window.setTimeout(() => {
+                        void (async () => {
+                          for (const u of batch) {
+                            const safeId = toSafeGameDocId(u.game.id);
+                            syncedGameIdsRef.current.add(safeId);
+                            await saveGameToCloud(cloudUserId, u.game);
+                          }
+                        })();
+                      }, 300);
+                    }
+                  }}
                 />
               </Suspense>
             </div>
           </MobileTabSwipeWrapper>
+        )}
+
+        {/* Inline Full-Width Tools */}
+        {activeTab === 'more' && moreTool === 'blindfold' && (
+          <div className="app-surface rounded-3xl p-4 sm:p-5 max-w-4xl mx-auto">
+            <Suspense fallback={<PanelSuspenseFallback />}>
+              <BlindfoldView
+                settings={settings}
+                engineElo={settings.engineElo}
+                playerName={userProfile.username || 'You'}
+                onStatsChange={handleBlindfoldStatsChange}
+                onBack={() => setMoreTool('menu')}
+              />
+            </Suspense>
+          </div>
         )}
 
         {activeTab === 'more' && moreTool === 'clock' && (
@@ -5005,22 +5320,25 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
           <div className="app-surface rounded-3xl p-4 sm:p-5 max-w-3xl mx-auto space-y-3">
             <button
               type="button"
-              onClick={() => {
-                setMoreTool('menu');
-                setMyProfileOpen(true);
-              }}
+              onClick={handleGoBackFromPlayers}
               className="inline-flex items-center gap-1.5 text-xs font-semibold hover:opacity-80"
               style={{color: 'var(--app-primary)'}}
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back to Profile</span>
+              <span>
+                {returnStackRef.current[returnStackRef.current.length - 1]?.tab === 'feed'
+                  ? 'Back to Feed'
+                  : returnStackRef.current[returnStackRef.current.length - 1]?.reopenProfileTab
+                  ? 'Back to Profile'
+                  : 'Back to More'}
+              </span>
             </button>
             <Suspense fallback={<PanelSuspenseFallback />}>
               <PlayerFinderPanel
                 followedPlayers={followedPlayers}
                 onToggleFollow={handleToggleFollow}
                 onLoadGame={loadSavedGame}
-                onOpenPlayerProfile={setSelectedProfilePlayer}
+                onOpenPlayerProfile={openPlayerProfile}
                 isOnline={isOnline}
               />
             </Suspense>
@@ -5029,13 +5347,15 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
         {/* Unified Feed & Top 25 View */}
         {activeTab === 'feed' && (
-          <MobileTabSwipeWrapper onClose={() => setActiveTab('play')} tabName="Feed">
+          <MobileTabSwipeWrapper onClose={() => handleSelectDockTab('play')} tabName="Feed">
             <div className="app-surface rounded-3xl p-4 sm:p-6 max-w-6xl mx-auto">
               <Suspense fallback={<PanelSuspenseFallback />}>
                 <GamesPanel
                   isOnline={isOnline}
                   boardTheme={settings.boardTheme}
                   isDark={darkMode}
+                  activeSubTab={feedSubTab}
+                  onSubTabChange={setFeedSubTab}
                   showLiveTournaments={settings.showLiveTournaments}
                   onEnableLiveTournaments={() =>
                     setSettings((s) => ({...s, showLiveTournaments: true}))
@@ -5051,10 +5371,17 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                   }
                   onLoadGame={loadSavedGame}
                   onOpenFindPlayer={() => {
+                    if (mainScrollRef.current) {
+                      tabScrollPositionsRef.current['feed'] = mainScrollRef.current.scrollTop;
+                    }
+                    returnStackRef.current.push({tab: 'feed'});
+                    if (returnStackRef.current.length > 8) {
+                      returnStackRef.current = returnStackRef.current.slice(-8);
+                    }
                     setActiveTab('more');
                     setMoreTool('players');
                   }}
-                  onOpenPlayerProfile={setSelectedProfilePlayer}
+                  onOpenPlayerProfile={openPlayerProfile}
                   onOpenPlayerByName={handleOpenPlayerByName}
                   onEnableOnlineMode={() =>
                     setUserProfile((prev) => ({
@@ -5071,7 +5398,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
         {/* More Hub Menu */}
         {activeTab === 'more' && moreTool === 'menu' && (
-          <MobileTabSwipeWrapper onClose={() => setActiveTab('play')} tabName="More">
+          <MobileTabSwipeWrapper onClose={() => handleSelectDockTab('play')} tabName="More">
             <div className="app-surface rounded-3xl p-4 sm:p-6 max-w-xl mx-auto space-y-3">
               <div className="flex items-center justify-between">
                 <h1 className="font-display text-lg font-bold">More</h1>
@@ -5098,16 +5425,28 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
               <div className="space-y-1.5">
                 {[
                   {
+                    label: 'Blindfold Trainer',
+                    desc: 'Play & calculate without seeing pieces',
+                    icon: <EyeOff className="w-4 h-4" />,
+                    onClick: () => setMoreTool('blindfold'),
+                  },
+                  {
+                    label: 'Find Players',
+                    desc: 'Search FIDE, Chess.com, Lichess & Masters',
+                    icon: <Users className="w-4 h-4" />,
+                    onClick: () => setMoreTool('players'),
+                  },
+                  {
                     label: 'Feed & Games',
                     desc: `Top 25, Live FIDE & ${followedPlayers.length} followed`,
                     icon: <Newspaper className="w-4 h-4" />,
-                    onClick: () => setActiveTab('feed'),
+                    onClick: () => handleSelectDockTab('feed'),
                   },
                   {
                     label: 'Puzzles',
                     desc: `Streak ${puzzleStats.streak} · Solved ${puzzleStats.solvedCount}`,
                     icon: <Puzzle className="w-4 h-4" />,
-                    onClick: () => setActiveTab('puzzles'),
+                    onClick: () => handleSelectDockTab('puzzles'),
                   },
                   {
                     label: 'Theme Studio & Dock',
@@ -7155,6 +7494,74 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                   </div>
                 )}
 
+                {/* Mistake Review Queue Switcher (lets users step directly Prev/Next or return to Mistakes list) */}
+                {activeTab === 'analyze' && activeMistakeSession && activeMistakeSession.queue.length > 0 && (() => {
+                  const curIdx = activeMistakeSession.index;
+                  const total = activeMistakeSession.queue.length;
+                  const curMoment = activeMistakeSession.queue[curIdx];
+                  if (!curMoment) return null;
+                  return (
+                    <div className="w-full app-surface rounded-2xl px-2.5 py-1.5 flex items-center justify-between gap-2 shrink-0 border app-border-subtle">
+                      <button
+                        type="button"
+                        onClick={handleReturnFromAnalyze}
+                        className="min-h-[34px] px-2.5 rounded-xl app-surface-subtle text-xs font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap hover:opacity-85"
+                        style={{color: 'var(--app-primary)'}}
+                        title="Back to Mistakes list"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        <span>Mistakes</span>
+                      </button>
+
+                      <div className="min-w-0 flex-1 text-center px-1">
+                        <div className="text-[11.5px] font-semibold truncate tabular-nums">
+                          <span className="font-mono" style={{color: 'var(--app-primary)'}}>
+                            {curIdx + 1}/{total}
+                          </span>
+                          <span className="mx-1 opacity-40">·</span>
+                          <span className="font-mono">
+                            {curMoment.moveNumber}.{curMoment.color === 'b' ? '..' : ''} {curMoment.san}
+                          </span>
+                          <span className="hidden sm:inline opacity-75">
+                            {' '}· {MISTAKE_PATTERN_META[curMoment.pattern].label}
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] app-muted truncate font-mono tabular-nums">
+                          -{curMoment.winProbLoss.toFixed(0)}%
+                          {curMoment.bestMoveSan && curMoment.bestMoveSan !== curMoment.san
+                            ? ` · best ${curMoment.bestMoveSan}`
+                            : ''}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => jumpToMistakeIndex(curIdx - 1)}
+                          disabled={curIdx <= 0}
+                          aria-label="Previous mistake"
+                          title="Previous mistake"
+                          className="min-h-[34px] min-w-[34px] px-2 rounded-xl app-surface-subtle text-xs font-semibold inline-flex items-center justify-center gap-0.5 whitespace-nowrap disabled:opacity-35 hover:opacity-85"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                          <span className="hidden sm:inline">Prev</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => jumpToMistakeIndex(curIdx + 1)}
+                          disabled={curIdx >= total - 1}
+                          aria-label="Next mistake"
+                          title="Next mistake"
+                          className="min-h-[34px] min-w-[34px] px-2 rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-0.5 whitespace-nowrap disabled:opacity-35"
+                        >
+                          <span className="hidden sm:inline">Next</span>
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {/* Inline non-destructive sideline strip (only visible while exploring alternative moves or engine lines) */}
                 {variation && (activeTab === 'play' || activeTab === 'analyze') && (
                   <div
@@ -8033,32 +8440,13 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
               void saveGameToCloud(cloudUserId, updatedGame);
             }
           }}
-          onBatchApplyReviews={(updates) => {
-            if (updates.length === 0) return;
-            const byId = new Map(updates.map((u) => [u.game.id, u]));
-            setSavedGames((prev) =>
-              prev.map((g) => {
-                const u = byId.get(g.id);
-                return u ? {...g, summary: u.summary, analyzedMoves: u.analyzedMoves} : g;
-              })
-            );
-            if (cloudUserId && isOnline) {
-              // Sync recovered move-by-move reviews sequentially in the background
-              const batch = updates.slice(0, 15);
-              window.setTimeout(() => {
-                void (async () => {
-                  for (const u of batch) {
-                    const safeId = toSafeGameDocId(u.game.id);
-                    syncedGameIdsRef.current.add(safeId);
-                    await saveGameToCloud(cloudUserId, u.game);
-                  }
-                })();
-              }, 300);
-            }
-          }}
-          onOpenPlayerProfile={setSelectedProfilePlayer}
+          onOpenPlayerProfile={openPlayerProfile}
           onToggleFollow={handleToggleFollow}
           onOpenFindPlayer={() => {
+            returnStackRef.current.push({tab: activeTab, moreTool, reopenProfileTab: 'following'});
+            if (returnStackRef.current.length > 8) {
+              returnStackRef.current = returnStackRef.current.slice(-8);
+            }
             setMyProfileOpen(false);
             setActiveTab('more');
             setMoreTool('players');
@@ -8093,10 +8481,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
             player={selectedProfilePlayer}
             followedPlayers={followedPlayers}
             isOnline={isOnline}
-            onClose={() => setSelectedProfilePlayer(null)}
+            onClose={closePlayerProfile}
             onLoadGame={loadSavedGame}
             onToggleFollow={handleToggleFollow}
-            onOpenPlayerProfile={setSelectedProfilePlayer}
+            onOpenPlayerProfile={openPlayerProfile}
           />
         </Suspense>
       )}

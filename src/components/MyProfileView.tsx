@@ -21,7 +21,6 @@ import {
 } from 'lucide-react';
 import {COUNTRY_OPTIONS, getFederationInfo} from '../chess/countries';
 import {
-  hydrateGamesFromReviewCache,
   reviewSavedGameWithEngine,
   syncRecentOnlineGames,
 } from '../chess/batchGameReview';
@@ -41,7 +40,6 @@ import {FULL_STOCKFISH_LABEL} from '../chess/stockfishCache';
 import {PuzzleStats, UserProfile} from '../chess/storage';
 import {AnalyzedMove, EngineSettings, FollowedPlayer, GameSummaryStats, SavedGame} from '../chess/types';
 import {useBackTrap} from '../hooks/backManager';
-import {GameMistakeReport} from './GameMistakeReport';
 import {PlayerAvatar} from './PlayerAvatar';
 import {ProfileStatsSection} from './ProfileStatsSection';
 
@@ -434,13 +432,13 @@ interface MyProfileViewProps {
   partialLabel?: string;
   isOnline: boolean;
   cloudSynced?: boolean;
-  initialTab?: 'stats' | 'mistakes' | 'games' | 'online' | 'following';
+  initialTab?: 'stats' | 'games' | 'online' | 'following';
   onClose: () => void;
   onEditProfile: () => void;
   onLoadGame: (
     game: SavedGame,
     initialPly?: number,
-    fromProfileTab?: 'stats' | 'mistakes' | 'games' | 'online' | 'following'
+    fromProfileTab?: 'stats' | 'games' | 'online' | 'following'
   ) => void;
   onDeleteGame?: (id: string) => void;
   onClearAllGames?: () => void;
@@ -454,9 +452,6 @@ interface MyProfileViewProps {
     summary: GameSummaryStats,
     analyzedMoves?: AnalyzedMove[],
     gameSnapshot?: SavedGame
-  ) => void;
-  onBatchApplyReviews?: (
-    updates: Array<{game: SavedGame; summary: GameSummaryStats; analyzedMoves: AnalyzedMove[]}>
   ) => void;
   onOpenPlayerProfile?: (player: FollowedPlayer) => void;
   onToggleFollow?: (player: FollowedPlayer) => void;
@@ -485,12 +480,11 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
   engineSettings,
   onMergeSavedGames,
   onUpdateGameSummary,
-  onBatchApplyReviews,
   onOpenPlayerProfile,
   onToggleFollow,
   onOpenFindPlayer,
 }) => {
-  type ProfileTabId = 'stats' | 'mistakes' | 'games' | 'online' | 'following';
+  type ProfileTabId = 'stats' | 'games' | 'online' | 'following';
   const [tab, setTab] = useState<ProfileTabId>(initialTab);
   const tabHistoryRef = useRef<ProfileTabId[]>([]);
   const switchTab = useCallback((next: ProfileTabId) => {
@@ -534,57 +528,12 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
     moveTotal: number;
   } | null>(null);
   const cancelBatchRef = useRef(false);
-  const [hydratingReviews, setHydratingReviews] = useState(false);
-  const hydratedGameIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     return () => {
       cancelBatchRef.current = true;
     };
   }, []);
-
-  // Re-attach move-by-move reviews saved in IndexedDB only when viewing the Mistakes tab
-  useEffect(() => {
-    if (tab !== 'mistakes' || savedGames.length === 0) return;
-    const needsCheck = savedGames.some(
-      (g) =>
-        !hydratedGameIdsRef.current.has(g.id) &&
-        (!g.analyzedMoves || !g.analyzedMoves.some((m) => Boolean(m.classification)))
-    );
-    if (!needsCheck) return;
-
-    let cancelled = false;
-    setHydratingReviews(true);
-    const timer = window.setTimeout(() => {
-      void hydrateGamesFromReviewCache(savedGames)
-        .then(({matchedUpdates}) => {
-          if (cancelled) return;
-          const fresh = matchedUpdates.filter((item) => !hydratedGameIdsRef.current.has(item.game.id));
-          for (const g of savedGames) {
-            hydratedGameIdsRef.current.add(g.id);
-          }
-          if (fresh.length === 0) return;
-          if (onBatchApplyReviews) {
-            onBatchApplyReviews(fresh);
-          } else if (onMergeSavedGames) {
-            const patchById = new Map(fresh.map((u) => [u.game.id, u]));
-            onMergeSavedGames(
-              savedGames.map((g) => {
-                const p = patchById.get(g.id);
-                return p ? {...g, summary: p.summary, analyzedMoves: p.analyzedMoves} : g;
-              })
-            );
-          }
-        })
-        .finally(() => {
-          if (!cancelled) setHydratingReviews(false);
-        });
-    }, 0);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [tab, savedGames, onBatchApplyReviews, onMergeSavedGames]);
 
   const onlineSeed = useMemo<PlayerProfileSeed | null>(() => {
     if (!profile.chessComUsername && !profile.lichessUsername) return null;
@@ -920,12 +869,11 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
             </div>
           </div>
 
-          {/* 5-tab bar: Stats · Mistakes · Games · Online · Following */}
+          {/* 4-tab bar: Stats · Games · Online · Following */}
           <div className="flex items-center gap-4 border-b app-border-subtle overflow-x-auto thin-scroll">
             {(
               [
                 {id: 'stats', label: 'Stats'},
-                {id: 'mistakes', label: 'Mistakes'},
                 {id: 'games', label: `Games (${savedGames.length})`},
                 {id: 'online', label: 'Online'},
                 {id: 'following', label: `Following (${followedPlayers.length})`},
@@ -964,22 +912,6 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
               />
               <OpeningPerformanceSection games={appGames} />
             </div>
-          )}
-
-          {/* TAB 2: COMBINED MISTAKE & IMPROVEMENT ANALYSIS */}
-          {tab === 'mistakes' && (
-            <GameMistakeReport
-              games={savedGames}
-              playerRating={playerRating.rating}
-              cloudSynced={cloudSynced}
-              isOnline={isOnline}
-              hydratingReviews={hydratingReviews}
-              onOpenMoment={(game, ply) => onLoadGame(game, ply, 'mistakes')}
-              onGoToReviewOnline={() => {
-                switchTab('games');
-                setGamesScope(onlineSeed ? 'online' : 'app');
-              }}
-            />
           )}
 
           {/* TAB 2: MY GAMES (This App vs Online Apps) */}
@@ -1121,11 +1053,11 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                           <div
                             role="button"
                             tabIndex={0}
-                            onClick={() => onLoadGame(g)}
+                            onClick={() => onLoadGame(g, undefined, 'games')}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' || e.key === ' ') {
                                 e.preventDefault();
-                                onLoadGame(g);
+                                onLoadGame(g, undefined, 'games');
                               }
                             }}
                             className="flex-1 min-w-0 cursor-pointer text-left space-y-0.5 rounded-lg px-1 -mx-1 py-1 app-hover"
@@ -1362,11 +1294,11 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                           key={g.id}
                           role="button"
                           tabIndex={0}
-                          onClick={() => onLoadGame(g)}
+                          onClick={() => onLoadGame(g, undefined, 'games')}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
-                              onLoadGame(g);
+                              onLoadGame(g, undefined, 'games');
                             }
                           }}
                           className="w-full cursor-pointer py-2.5 flex items-center justify-between gap-2 text-left app-hover rounded-lg px-1 -mx-1"
@@ -1681,7 +1613,7 @@ interface OpeningPerfRow {
   winRate: number;
 }
 
-const OpeningPerformanceSection: React.FC<{games: SavedGame[]}> = ({games}) => {
+export const OpeningPerformanceSection: React.FC<{games: SavedGame[]}> = ({games}) => {
   const [filter, setFilter] = useState<'all' | 'stockfish' | 'human'>('all');
   const [sortBy, setSortBy] = useState<'games' | 'weakest' | 'strongest'>('games');
 

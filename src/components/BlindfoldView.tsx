@@ -1,6 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Chess, PieceSymbol, Square} from 'chess.js';
 import {
+  ArrowLeft,
   ChevronFirst,
   ChevronLeft,
   ChevronRight,
@@ -33,6 +34,7 @@ interface BlindfoldViewProps {
   engineElo: number;
   playerName: string;
   onStatsChange?: () => void;
+  onBack?: () => void;
 }
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
@@ -143,7 +145,13 @@ function MentalBoard({
   );
 }
 
-export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo, playerName, onStatsChange}) => {
+export const BlindfoldView: React.FC<BlindfoldViewProps> = ({
+  settings,
+  engineElo,
+  playerName,
+  onStatsChange,
+  onBack,
+}) => {
   const [subMode, setSubMode] = useState<SubMode>('play');
   const [vis, setVis] = useState<BoardVis>('grid');
   const [speechEnabled, setSpeechEnabled] = useState<boolean>(false);
@@ -403,6 +411,20 @@ export const BlindfoldView: React.FC<BlindfoldViewProps> = ({settings, engineElo
 
   return (
     <div className="w-full max-w-[1040px] mx-auto space-y-4">
+      {onBack && (
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={onBack}
+            className="min-h-[36px] px-2 -ml-2 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold app-hover"
+            style={{color: 'var(--app-primary)'}}
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back to More</span>
+          </button>
+          <span className="text-xs font-semibold app-muted">Blindfold Trainer</span>
+        </div>
+      )}
       {/* Compact Unified Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="inline-flex items-center p-1 rounded-xl app-card">

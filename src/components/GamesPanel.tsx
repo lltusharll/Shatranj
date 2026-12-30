@@ -64,6 +64,8 @@ interface GamesPanelProps {
   showLiveTournaments?: boolean;
   onEnableLiveTournaments?: () => void;
   initialTab?: FeedTab;
+  activeSubTab?: FeedTab;
+  onSubTabChange?: (tab: FeedTab) => void;
   boardTheme?: BoardThemeId;
   isDark?: boolean;
 }
@@ -209,6 +211,8 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
   showLiveTournaments = true,
   onEnableLiveTournaments,
   initialTab = 'top25',
+  activeSubTab,
+  onSubTabChange,
   boardTheme = 'emerald',
   isDark = false,
 }) => {
@@ -227,7 +231,15 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
     },
     [followedPlayers, onOpenPlayerByName, onOpenPlayerProfile]
   );
-  const [subTab, setSubTab] = useState<FeedTab>(initialTab);
+  const [internalSubTab, setInternalSubTab] = useState<FeedTab>(initialTab);
+  const subTab = activeSubTab ?? internalSubTab;
+  const setSubTab = useCallback(
+    (next: FeedTab) => {
+      if (onSubTabChange) onSubTabChange(next);
+      else setInternalSubTab(next);
+    },
+    [onSubTabChange]
+  );
   const [broadcasts, setBroadcasts] = useState<FollowedBroadcastTournament[]>([]);
   const [selectedTourId, setSelectedTourId] = useState<string | null>(null);
   const [selectedRoundId, setSelectedRoundId] = useState<string | null>(null);
@@ -264,11 +276,16 @@ export const GamesPanel: React.FC<GamesPanelProps> = ({
   const tourPickerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setSubTab(initialTab);
-  }, [initialTab]);
+    if (!activeSubTab) setInternalSubTab(initialTab);
+  }, [initialTab, activeSubTab]);
 
   useBackTrap(tourPickerOpen, 95, () => {
     setTourPickerOpen(false);
+    return true;
+  });
+
+  useBackTrap(subTab === 'live' && viewMode !== 'boards', 45, () => {
+    setViewMode('boards');
     return true;
   });
 

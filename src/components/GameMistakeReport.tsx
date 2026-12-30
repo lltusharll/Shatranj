@@ -22,13 +22,26 @@ import {
 import {ClassificationBadge} from './ClassificationBadge';
 import {SavedGame} from '../chess/types';
 
+export interface MistakeOpenContext {
+  moment: AnalyzedMistakeMoment;
+  queue: AnalyzedMistakeMoment[];
+  index: number;
+}
+
 interface GameMistakeReportProps {
   games: SavedGame[];
   playerRating: number;
   cloudSynced: boolean;
   isOnline: boolean;
   hydratingReviews?: boolean;
-  onOpenMoment: (game: SavedGame, ply: number) => void;
+  filters?: MistakeFilters;
+  onFiltersChange?: (next: MistakeFilters) => void;
+  momentsLimit?: number;
+  onMomentsLimitChange?: (next: number) => void;
+  showFilters?: boolean;
+  onToggleFilters?: () => void;
+  activeMomentId?: string | null;
+  onOpenMoment: (game: SavedGame, ply: number, context?: MistakeOpenContext) => void;
   onGoToReviewOnline: () => void;
 }
 
@@ -67,12 +80,40 @@ export const GameMistakeReport: React.FC<GameMistakeReportProps> = ({
   cloudSynced,
   isOnline,
   hydratingReviews = false,
+  filters: controlledFilters,
+  onFiltersChange,
+  momentsLimit: controlledMomentsLimit,
+  onMomentsLimitChange,
+  showFilters: controlledShowFilters,
+  onToggleFilters,
+  activeMomentId = null,
   onOpenMoment,
   onGoToReviewOnline,
 }) => {
-  const [filters, setFilters] = useState<MistakeFilters>(DEFAULT_MISTAKE_FILTERS);
-  const [showFilters, setShowFilters] = useState(true);
-  const [momentsLimit, setMomentsLimit] = useState(15);
+  const [internalFilters, setInternalFilters] = useState<MistakeFilters>(DEFAULT_MISTAKE_FILTERS);
+  const [internalShowFilters, setInternalShowFilters] = useState(true);
+  const [internalMomentsLimit, setInternalMomentsLimit] = useState(15);
+
+  const filters = controlledFilters ?? internalFilters;
+  const showFilters = controlledShowFilters ?? internalShowFilters;
+  const momentsLimit = controlledMomentsLimit ?? internalMomentsLimit;
+
+  const applyFilters = (updater: MistakeFilters | ((prev: MistakeFilters) => MistakeFilters)) => {
+    const next = typeof updater === 'function' ? updater(filters) : updater;
+    if (onFiltersChange) onFiltersChange(next);
+    else setInternalFilters(next);
+  };
+
+  const applyMomentsLimit = (updater: number | ((prev: number) => number)) => {
+    const next = typeof updater === 'function' ? updater(momentsLimit) : updater;
+    if (onMomentsLimitChange) onMomentsLimitChange(next);
+    else setInternalMomentsLimit(next);
+  };
+
+  const toggleFiltersPanel = () => {
+    if (onToggleFilters) onToggleFilters();
+    else setInternalShowFilters((s) => !s);
+  };
 
   const report = useMemo(
     () => buildCombinedMistakeReport(games, filters, playerRating),
@@ -93,13 +134,13 @@ export const GameMistakeReport: React.FC<GameMistakeReportProps> = ({
   }, [filters]);
 
   const updateFilter = <K extends keyof MistakeFilters>(key: K, value: MistakeFilters[K]) => {
-    setFilters((prev) => ({...prev, [key]: value}));
-    setMomentsLimit(15);
+    applyFilters((prev) => ({...prev, [key]: value}));
+    applyMomentsLimit(15);
   };
 
   const resetFilters = () => {
-    setFilters(DEFAULT_MISTAKE_FILTERS);
-    setMomentsLimit(15);
+    applyFilters(DEFAULT_MISTAKE_FILTERS);
+    applyMomentsLimit(15);
   };
 
   const maxPatternLoss = Math.max(
@@ -199,7 +240,7 @@ export const GameMistakeReport: React.FC<GameMistakeReportProps> = ({
 
         <button
           type="button"
-          onClick={() => setShowFilters((s) => !s)}
+          onClick={toggleFiltersPanel}
           className="h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 app-surface-subtle app-hover shrink-0"
         >
           <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -671,14 +712,26 @@ export const GameMistakeReport: React.FC<GameMistakeReportProps> = ({
               <p className="text-xs app-muted py-3">No positions match the active filters.</p>
             ) : (
               <div className="divide-y app-border-subtle">
-                {report.topMoments.slice(0, momentsLimit).map((m: AnalyzedMistakeMoment) => {
+                {report.topMoments.slice(0, momentsLimit).map((m: AnalyzedMistakeMoment, idx: number) => {
                   const thinkStr = formatThinkSec(m.thinkTimeMs);
+                  const isLastOpened = Boolean(activeMomentId && activeMomentId === m.id);
                   return (
                     <button
                       key={m.id}
                       type="button"
-                      onClick={() => onOpenMoment(m.game, m.ply)}
-                      className="w-full py-2.5 flex items-center justify-between gap-2 text-left app-hover rounded-lg px-1 -mx-1 transition-colors"
+                      onClick={() =>
+                        onOpenMoment(m.game, m.ply, {
+                          moment: m,
+                          queue: report.topMoments,
+                          index: idx,
+                        })
+                      }
+                      className="w-full py-2.5 flex items-center justify-between gap-2 text-left app-hover rounded-lg px-2 -mx-2 transition-colors"
+                      style={
+                        isLastOpened
+                          ? {backgroundColor: 'var(--app-primary-soft)'}
+                          : undefined
+                      }
                     >
                       <div className="flex items-start gap-2.5 min-w-0 flex-1">
                         <div className="pt-0.5 shrink-0">
@@ -692,6 +745,14 @@ export const GameMistakeReport: React.FC<GameMistakeReportProps> = ({
                             {m.bestMoveSan && m.bestMoveSan !== m.san && (
                               <span className="text-[11px] font-normal app-muted font-mono">
                                 → best {m.bestMoveSan}
+                              </span>
+                            )}
+                            {isLastOpened && (
+                              <span
+                                className="text-[10px] font-semibold"
+                                style={{color: 'var(--app-primary)'}}
+                              >
+                                · Last opened
                               </span>
                             )}
                           </div>
@@ -729,7 +790,7 @@ export const GameMistakeReport: React.FC<GameMistakeReportProps> = ({
             {report.topMoments.length > momentsLimit && (
               <button
                 type="button"
-                onClick={() => setMomentsLimit((n) => n + 20)}
+                onClick={() => applyMomentsLimit((n) => n + 20)}
                 className="w-full py-2 text-xs font-semibold app-muted hover:text-[var(--app-text)] app-hover rounded-lg transition-colors"
               >
                 Show more moments ({report.topMoments.length - momentsLimit} left)
