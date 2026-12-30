@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {Bot, Cpu, Shuffle, Users, X} from 'lucide-react';
 import {BOT_PROFILES, BotProfile, pickRandomBotNearRating} from '../chess/bots';
 import {Color, TIME_CONTROL_PRESETS, TimeControlConfig} from '../chess/types';
@@ -14,6 +14,7 @@ interface QuickStartModalProps {
   initialPassAndPlayView?: PassAndPlayViewMode;
   onSelectBot?: (bot: BotProfile) => void;
   onOpenBotCatalog?: () => void;
+  onPlayFriend?: () => void;
   onStartGame: (params: {
     opponentMode: 'slider' | 'bot' | 'pass_and_play';
     elo: number;
@@ -82,6 +83,7 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
   initialPassAndPlayView = 'tabletop',
   onSelectBot,
   onOpenBotCatalog,
+  onPlayFriend,
   onStartGame,
 }) => {
   const [opponentMode, setOpponentMode] = useState<'slider' | 'bot' | 'pass_and_play'>('slider');
@@ -95,6 +97,22 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
   const [passAndPlayView, setPassAndPlayView] = useState<PassAndPlayViewMode>(initialPassAndPlayView);
   const [tcMode, setTcMode] = useState<'unlimited' | 'rapid10' | 'blitz5' | 'blitz3'>('unlimited');
   const [side, setSide] = useState<Color | 'random'>('random');
+
+  useEffect(() => {
+    if (!open) return;
+    if (initialElo) {
+      setElo(Math.max(700, Math.min(2800, initialElo)));
+    }
+    setPassAndPlayView(initialPassAndPlayView);
+    if (selectedBotId && BOT_PROFILES.some((b) => b.id === selectedBotId)) {
+      setActiveBotId(selectedBotId);
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, initialElo, initialPassAndPlayView, selectedBotId, onClose]);
 
   const activeBot = useMemo(
     () => BOT_PROFILES.find((b) => b.id === activeBotId) ?? BOT_PROFILES[0],
@@ -451,6 +469,16 @@ export const QuickStartModal: React.FC<QuickStartModalProps> = ({
             >
               Play
             </button>
+            {onPlayFriend && (
+              <button
+                type="button"
+                onClick={onPlayFriend}
+                className="w-full min-h-[40px] rounded-xl app-surface-subtle text-xs font-semibold inline-flex items-center justify-center gap-2 transition-opacity hover:opacity-90"
+              >
+                <Users className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
+                <span>Play a friend online</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}

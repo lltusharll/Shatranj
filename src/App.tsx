@@ -62,6 +62,7 @@ import {
   EngineStatus,
   FollowedPlayer,
   GameSummaryStats,
+  PartialGameState,
   PuzzleItem,
   SavedGame,
   TIME_CONTROL_PRESETS,
@@ -100,8 +101,10 @@ import {
 import {
   saveUserDataToCloud,
   saveGameToCloud,
+  saveGamesBatchToCloud,
   deleteGameFromCloud,
   deleteAllGamesFromCloud,
+  deleteAccountAndCloudData,
   fetchUserDataFromCloud,
   setActiveRoomIdInCloud,
   shouldPreferLocalGame,
@@ -135,9 +138,11 @@ import {CLASSIFICATION_META, classifyMove, computeGameSummary, evalToNumericCp, 
 import {
   buildBlunderPuzzlesFromReview,
   buildPgnFromMoves,
+  buildToughestMistakePuzzlesFromGames,
   enrichReviewedMove,
   parseGameOverDisplay,
 } from './chess/reviewHelpers';
+import {hydrateGamesFromReviewCache} from './chess/batchGameReview';
 import {buildMoveCoachReport, explainPvLine} from './chess/explainer';
 import {detectOpening, PopularOpening} from './chess/openings';
 import {EndgameItem} from './chess/endgames';
@@ -192,7 +197,7 @@ import {
   saveUserProfile,
   UserProfile,
 } from './chess/storage';
-import {DEFAULT_PLAYER_RATING, PlayerRating, updateGlicko2} from './chess/rating';
+import {DEFAULT_PLAYER_RATING, formatLichessRating, PlayerRating, updateGlicko2} from './chess/rating';
 import {hexToRgba, ThemeStudioPopover, useAppTheme, AppThemeProvider} from './components/AppTheme';
 import {AppDock, AppTab} from './components/AppDock';
 import type {FeedTab} from './components/GamesPanel';
@@ -201,10 +206,19 @@ import type {InsightsSubTab} from './components/InsightsView';
 import type {TrainingSubTab, TrapMode} from './components/TrainingPanel';
 import {
   AnalyzedMistakeMoment,
+  buildCombinedMistakeReport,
   DEFAULT_MISTAKE_FILTERS,
   MISTAKE_PATTERN_META,
   MistakeFilters,
 } from './chess/mistakeAnalyzer';
+import {
+  buildDailyPlanSteps,
+  DailyPlanState,
+  DailyPlanStepId,
+  loadDailyPlanState,
+  markDailyPlanStepDone,
+  saveDailyPlanState,
+} from './chess/dailyPlan';
 import {
   LiveCoachFeedback,
   RepertoireDrillBoardStatus,
@@ -259,6 +273,9 @@ const PuzzlesTab = lazy(() =>
 );
 const InsightsView = lazy(() =>
   import('./components/InsightsView').then((m) => ({default: m.InsightsView}))
+);
+const MistakeQuizModal = lazy(() =>
+  import('./components/MistakeQuizModal').then((m) => ({default: m.MistakeQuizModal}))
 );
 import {PassAndPlayViewMode, QuickStartModal} from './components/QuickStartModal';
 import {SwipeableSheet} from './components/SwipeableSheet';
@@ -372,16 +389,37 @@ function resolveInitialPuzzleState(puzzle: PuzzleItem): {
 
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<EngineSettings>(loadSettings);
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  const effectiveDarkMode =
+    settings.themeMode === 'system' ? systemPrefersDark : settings.darkMode;
 
   useEffect(() => {
     saveSettings(settings);
-    document.documentElement.classList.toggle('dark', settings.darkMode);
-  }, [settings]);
+    document.documentElement.classList.toggle('dark', effectiveDarkMode);
+  }, [settings, effectiveDarkMode]);
 
   return (
     <AppThemeProvider
-      darkMode={settings.darkMode}
-      onToggleDark={() => setSettings((s) => ({...s, darkMode: !s.darkMode}))}
+      darkMode={effectiveDarkMode}
+      onToggleDark={() =>
+        setSettings((s) => {
+          const nextDark = !(s.themeMode === 'system' ? systemPrefersDark : s.darkMode);
+          return {...s, darkMode: nextDark, themeMode: nextDark ? 'dark' : 'light'};
+        })
+      }
     >
       <AppWorkspace settings={settings} setSettings={setSettings} />
     </AppThemeProvider>
@@ -409,6 +447,8 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
+  const [exportPgnOpen, setExportPgnOpen] = useState(false);
+  const [moreQuickGroup, setMoreQuickGroup] = useState<'board' | 'analysis' | null>(null);
 
   // ---- Profiles & social ----
   const [userProfile, setUserProfile] = useState<UserProfile>(loadUserProfile);
@@ -422,8 +462,8 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const [boardIdleDismissed, setBoardIdleDismissed] = useState<boolean>(false);
 
   const [myProfileInitialTab, setMyProfileInitialTab] = useState<
-    'stats' | 'games' | 'online' | 'following'
-  >('stats');
+    'games' | 'online' | 'following'
+  >('games');
   const [insightsSubTab, setInsightsSubTab] = useState<InsightsSubTab>('mistakes');
   const [insightsStatsScope, setInsightsStatsScope] = useState<'app' | 'online' | 'all'>('app');
   const [mistakeFilters, setMistakeFilters] = useState<MistakeFilters>(DEFAULT_MISTAKE_FILTERS);
@@ -434,6 +474,15 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     queue: AnalyzedMistakeMoment[];
     index: number;
   } | null>(null);
+  const [mistakeQuizOpen, setMistakeQuizOpen] = useState(false);
+  const [mistakeQuizMoments, setMistakeQuizMoments] = useState<AnalyzedMistakeMoment[]>([]);
+  const [dailyPlan, setDailyPlan] = useState<DailyPlanState>(loadDailyPlanState);
+  useEffect(() => {
+    saveDailyPlanState(dailyPlan);
+  }, [dailyPlan]);
+  const completeDailyPlanStep = useCallback((stepId: DailyPlanStepId) => {
+    setDailyPlan((prev) => markDailyPlanStepDone(prev, stepId));
+  }, []);
   const [feedSubTab, setFeedSubTab] = useState<FeedTab>('top25');
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const tabScrollPositionsRef = useRef<Record<string, number>>({});
@@ -449,7 +498,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     Array<{
       tab: AppTab;
       moreTool?: MoreTool;
-      reopenProfileTab?: 'stats' | 'games' | 'online' | 'following';
+      reopenProfileTab?: 'games' | 'online' | 'following';
       reopenPlayer?: FollowedPlayer;
       reopenInsightsSubTab?: InsightsSubTab;
     }>
@@ -516,6 +565,52 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const [resignConfirming, setResignConfirming] = useState<boolean>(false);
   const [drawOfferBusy, setDrawOfferBusy] = useState<boolean>(false);
   const [drawOfferStatusMsg, setDrawOfferStatusMsg] = useState<string | null>(null);
+  const [appToast, setAppToast] = useState<{
+    message: string;
+    kind: 'info' | 'success' | 'error';
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
+  const appToastTimerRef = useRef<number | null>(null);
+  const pendingDeleteTimersRef = useRef<Map<string, number>>(new Map());
+  const [abandonConfirmOpen, setAbandonConfirmOpen] = useState<boolean>(false);
+  const pendingQuickStartRef = useRef<{
+    opponentMode: 'slider' | 'bot' | 'pass_and_play';
+    elo: number;
+    botId?: string;
+    timeControl: TimeControlConfig;
+    side: Color | 'random';
+    passAndPlayView?: PassAndPlayViewMode;
+  } | null>(null);
+  const showAppToast = useCallback(
+    (
+      message: string,
+      kind: 'info' | 'success' | 'error' = 'info',
+      opts?: {durationMs?: number; actionLabel?: string; onAction?: () => void}
+    ) => {
+      if (appToastTimerRef.current) {
+        window.clearTimeout(appToastTimerRef.current);
+      }
+      setAppToast({
+        message,
+        kind,
+        actionLabel: opts?.actionLabel,
+        onAction: opts?.onAction,
+      });
+      appToastTimerRef.current = window.setTimeout(() => {
+        setAppToast(null);
+        appToastTimerRef.current = null;
+      }, opts?.durationMs ?? (opts?.actionLabel ? 5000 : 3200));
+    },
+    []
+  );
+  const dismissAppToast = useCallback(() => {
+    if (appToastTimerRef.current) {
+      window.clearTimeout(appToastTimerRef.current);
+      appToastTimerRef.current = null;
+    }
+    setAppToast(null);
+  }, []);
   const [penMode, setPenMode] = useState<boolean>(false);
   const [penColor, setPenColor] = useState<AnnotationColor>('orange');
   const [clearAnnotationsSignal, setClearAnnotationsSignal] = useState<number>(0);
@@ -644,6 +739,58 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const [woodpeckerState, setWoodpeckerState] = useState<WoodpeckerState | null>(loadWoodpeckerState);
   const [woodpeckerElapsedMs, setWoodpeckerElapsedMs] = useState(0);
   const [puzzleStats, setPuzzleStats] = useState<PuzzleStats>(loadPuzzleStats);
+
+  // Build toughest-first personal puzzles from ALL reviewed games (local + Chess.com + Lichess),
+  // merged with any single-game Analyze reviews that aren't already in savedGames.
+  const allMistakePuzzles = useMemo<PuzzleItem[]>(() => {
+    const fromReviewedGames = buildToughestMistakePuzzlesFromGames(
+      savedGames,
+      playerRating.rating,
+      60
+    );
+    const seen = new Set(
+      fromReviewedGames.map(
+        (p) => `${p.fen.split(' ').slice(0, 4).join(' ')}|${(p.solutionUci[0] ?? '').slice(0, 4)}`
+      )
+    );
+    const merged = [...fromReviewedGames];
+    for (const bp of blunderPuzzles) {
+      const key = `${bp.fen.split(' ').slice(0, 4).join(' ')}|${(bp.solutionUci[0] ?? '').slice(0, 4)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(bp);
+    }
+    return merged;
+  }, [savedGames, blunderPuzzles, playerRating.rating]);
+
+  // Auto-hydrate cached IndexedDB reviews when opening Puzzles -> Mistakes
+  const hydratedPuzzlesReviewsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (puzzleMode !== 'mistakes' || savedGames.length === 0) return;
+    const needsCheck = savedGames.some(
+      (g) =>
+        !hydratedPuzzlesReviewsRef.current.has(g.id) &&
+        (!g.analyzedMoves || !g.analyzedMoves.some((m) => Boolean(m.classification)))
+    );
+    if (!needsCheck) return;
+    let cancelled = false;
+    void hydrateGamesFromReviewCache(savedGames).then(({matchedUpdates}) => {
+      if (cancelled) return;
+      for (const g of savedGames) hydratedPuzzlesReviewsRef.current.add(g.id);
+      if (matchedUpdates.length === 0) return;
+      const byId = new Map(matchedUpdates.map((u) => [u.game.id, u]));
+      setSavedGames((prev) =>
+        prev.map((g) => {
+          const u = byId.get(g.id);
+          return u ? {...g, summary: u.summary, analyzedMoves: u.analyzedMoves} : g;
+        })
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [puzzleMode, savedGames]);
+
   const allPuzzles = useMemo(
     () => (cachedPuzzles.length > 0 ? [...cachedPuzzles, ...CURATED_PUZZLE_LIST] : CURATED_PUZZLE_LIST),
     [cachedPuzzles]
@@ -656,14 +803,14 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     return matches.length > 0 ? matches : allPuzzles;
   }, [allPuzzles, puzzleThemeFilter]);
   const activePuzzlePool = useMemo(() => {
-    if (puzzleMode === 'mistakes' && blunderPuzzles.length > 0) return blunderPuzzles;
+    if (puzzleMode === 'mistakes' && allMistakePuzzles.length > 0) return allMistakePuzzles;
     if (puzzleMode === 'woodpecker' && woodpeckerState) {
       const byId = new Map(allPuzzles.map((p) => [p.id, p]));
       const list = woodpeckerState.puzzleIds.map((id) => byId.get(id)).filter(Boolean) as PuzzleItem[];
       if (list.length > 0) return list;
     }
     return filteredTacticsPuzzles;
-  }, [puzzleMode, blunderPuzzles, woodpeckerState, allPuzzles, filteredTacticsPuzzles]);
+  }, [puzzleMode, allMistakePuzzles, woodpeckerState, allPuzzles, filteredTacticsPuzzles]);
   const [puzzleIndex, setPuzzleIndex] = useState(0);
   const activePuzzle =
     puzzleMode === 'woodpecker' && woodpeckerState
@@ -766,7 +913,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     (prev: {
       tab: AppTab;
       moreTool?: MoreTool;
-      reopenProfileTab?: 'stats' | 'games' | 'online' | 'following';
+      reopenProfileTab?: 'games' | 'online' | 'following';
       reopenPlayer?: FollowedPlayer;
       reopenInsightsSubTab?: InsightsSubTab;
     }) => {
@@ -807,6 +954,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   });
   useBackTrap(importOpen, 90, () => {
     setImportOpen(false);
+    return true;
+  });
+  useBackTrap(exportPgnOpen, 90, () => {
+    setExportPgnOpen(false);
     return true;
   });
   useBackTrap(settingsOpen, 90, () => {
@@ -905,6 +1056,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       (botSelectModalOpen ? 1 : 0) +
       (profileEditorOpen && userProfile.setupCompleted ? 1 : 0) +
       (importOpen ? 1 : 0) +
+      (exportPgnOpen ? 1 : 0) +
       (settingsOpen ? 1 : 0) +
       (themeStudioOpen ? 1 : 0) +
       (loginModalOpen ? 1 : 0) +
@@ -1196,23 +1348,57 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     return () => unsub();
   }, []);
 
-  // Mark presence offline gently on tab close (no 45s polling loop!)
+  // Cleanup toast & pending cloud-delete timers on unmount
   useEffect(() => {
-    if (!firebaseUser) return;
-    const onUnload = () => {
-      try {
-        void recordUserPresence(firebaseUser, 'offline', {
-          displayName: latestPresenceCtxRef.current.userProfile.username || firebaseUser.displayName || 'Player',
-          rating: latestPresenceCtxRef.current.playerRating.rating,
-          rd: latestPresenceCtxRef.current.playerRating.rd,
-        });
-      } catch {
-        // ignore
+    const timers = pendingDeleteTimersRef.current;
+    return () => {
+      if (appToastTimerRef.current) window.clearTimeout(appToastTimerRef.current);
+      timers.forEach((id) => window.clearTimeout(id));
+      timers.clear();
+    };
+  }, []);
+
+  // Warn before accidental refresh/tab close during an active match, and mark presence offline
+  useEffect(() => {
+    const shouldWarnUnload = isActiveMatch && !gameOverText && moves.length > 0;
+    if (!firebaseUser && !shouldWarnUnload) return;
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (firebaseUser) {
+        try {
+          void recordUserPresence(firebaseUser, 'offline', {
+            displayName: latestPresenceCtxRef.current.userProfile.username || firebaseUser.displayName || 'Player',
+            rating: latestPresenceCtxRef.current.playerRating.rating,
+            rd: latestPresenceCtxRef.current.playerRating.rd,
+          });
+        } catch {
+          // ignore
+        }
+      }
+      if (shouldWarnUnload) {
+        e.preventDefault();
+        e.returnValue = '';
       }
     };
     window.addEventListener('beforeunload', onUnload);
     return () => window.removeEventListener('beforeunload', onUnload);
-  }, [firebaseUser]);
+  }, [firebaseUser, gameOverText, isActiveMatch, moves.length]);
+
+  // Close Import PGN/FEN modal & Abandon dialog on Escape
+  useEffect(() => {
+    if (!importOpen && !abandonConfirmOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (abandonConfirmOpen) {
+          setAbandonConfirmOpen(false);
+          pendingQuickStartRef.current = null;
+        } else if (importOpen) {
+          setImportOpen(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [importOpen, abandonConfirmOpen]);
 
   // Incoming challenges subscription (with subtle chime on new arrival)
   const prevChallengeCountRef = useRef(0);
@@ -1273,14 +1459,22 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       setSavedGames(mergedGames);
       saveGamesList(mergedGames);
 
-      // Push any offline games (and migrate legacy inline games if any) into /users/{uid}/games subcollection
-      const toMigrate = [...gamesToPushUp, ...(cloudData.legacySavedGames ?? []).slice(0, 50)];
-      for (const g of toMigrate.slice(0, 40)) {
+      // Batch-push any offline games (and migrate legacy inline games if any) into /users/{uid}/games subcollection
+      const seenBatch = new Set<string>();
+      const toMigrate: SavedGame[] = [];
+      for (const g of [...gamesToPushUp, ...(cloudData.legacySavedGames ?? []).slice(0, 50)]) {
+        if (!g?.id || !g?.pgn) continue;
         const safeId = toSafeGameDocId(g.id);
+        if (seenBatch.has(safeId)) continue;
         if (!syncedGameIdsRef.current.has(safeId) || gamesToPushUp.includes(g)) {
-          syncedGameIdsRef.current.add(safeId);
-          void saveGameToCloud(cloudUserId, g);
+          seenBatch.add(safeId);
+          toMigrate.push(g);
         }
+      }
+      if (toMigrate.length > 0) {
+        void saveGamesBatchToCloud(cloudUserId, toMigrate.slice(0, 200)).then(({syncedIds}) => {
+          for (const id of syncedIds) syncedGameIdsRef.current.add(id);
+        });
       }
 
       // Prefer whichever Glicko-2 rating has more games played (never lose progress on either device)
@@ -1356,14 +1550,36 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         });
       }
 
-      // Merge followed players by id
+      // Merge followed players using modification timestamps so unfollows aren't resurrected across devices
       if (cloudData.followedPlayers && Array.isArray(cloudData.followedPlayers)) {
-        const fMap = new Map<string, FollowedPlayer>();
-        for (const p of cloudData.followedPlayers) if (p?.id) fMap.set(p.id, p);
-        for (const p of local.followedPlayers) if (p?.id) fMap.set(p.id, p);
-        const mergedFollows = Array.from(fMap.values());
-        setFollowedPlayers(mergedFollows);
-        saveFollowedPlayers(mergedFollows);
+        const cloudTs = cloudData.updatedAt ? Date.parse(cloudData.updatedAt) : 0;
+        let localFollowTs = 0;
+        try {
+          localFollowTs = Number(localStorage.getItem('shatranj_followed_updated_at') || '0') || 0;
+        } catch {
+          localFollowTs = 0;
+        }
+        let nextFollows: FollowedPlayer[];
+        if (localFollowTs > 0 && cloudTs > 0) {
+          if (cloudTs > localFollowTs) {
+            nextFollows = cloudData.followedPlayers.filter((p: FollowedPlayer) => Boolean(p?.id));
+            try {
+              localStorage.setItem('shatranj_followed_updated_at', String(cloudTs));
+            } catch {
+              // ignore
+            }
+          } else {
+            nextFollows = local.followedPlayers;
+          }
+        } else {
+          // One-time fallback union when neither side has a timestamp yet
+          const fMap = new Map<string, FollowedPlayer>();
+          for (const p of cloudData.followedPlayers) if (p?.id) fMap.set(p.id, p);
+          for (const p of local.followedPlayers) if (p?.id) fMap.set(p.id, p);
+          nextFollows = Array.from(fMap.values());
+        }
+        setFollowedPlayers(nextFollows);
+        saveFollowedPlayers(nextFollows);
       }
 
       // Apply synced settings (preserving local boardTheme if cloud doesn't have one)
@@ -1431,19 +1647,27 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     blindfoldSyncTick,
   ]);
 
-  // Push all unsynced completed/imported local games to /users/{uid}/games subcollection
+  // Batch-push unsynced completed/imported local games to /users/{uid}/games subcollection
+  const batchSyncInFlightRef = useRef(false);
   useEffect(() => {
-    if (!cloudUserId || !isOnline) return;
+    if (!cloudUserId || !isOnline || batchSyncInFlightRef.current) return;
     const unsynced = savedGames.filter((g) => {
       if (!g?.id || !g?.pgn || g.result === '*') return false;
       return !syncedGameIdsRef.current.has(toSafeGameDocId(g.id));
     });
     if (unsynced.length === 0) return;
-    for (const g of unsynced.slice(0, 100)) {
-      const safeId = toSafeGameDocId(g.id);
-      syncedGameIdsRef.current.add(safeId);
-      void saveGameToCloud(cloudUserId, g);
-    }
+    const toPush = unsynced.slice(0, 200);
+    const timer = window.setTimeout(() => {
+      batchSyncInFlightRef.current = true;
+      void saveGamesBatchToCloud(cloudUserId, toPush)
+        .then(({syncedIds}) => {
+          for (const id of syncedIds) syncedGameIdsRef.current.add(id);
+        })
+        .finally(() => {
+          batchSyncInFlightRef.current = false;
+        });
+    }, 600);
+    return () => window.clearTimeout(timer);
   }, [cloudUserId, isOnline, savedGames]);
 
   // Reset puzzle board whenever puzzle changes (applying setupMoveUci when present, e.g. Lichess Daily)
@@ -1484,6 +1708,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       return new Chess();
     }
   }, [currentFen]);
+  const currentChessRef = useRef(currentChess);
+  useEffect(() => {
+    currentChessRef.current = currentChess;
+  }, [currentChess]);
 
   const lastMove = useMemo(() => {
     if (variation && variation.ply > 0) {
@@ -1494,6 +1722,46 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     const m = moves[currentPly - 1];
     return m ? {from: m.from, to: m.to} : undefined;
   }, [currentPly, moves, variation]);
+
+  // Screen-reader aria-live announcement for latest move / game outcome
+  const moveAnnouncement = useMemo(() => {
+    if (gameOverText) return gameOverText;
+    const activeEntry =
+      variation && variation.ply > 0
+        ? variation.moves[variation.ply - 1]
+        : currentPly > 0
+        ? moves[currentPly - 1]
+        : undefined;
+    if (!activeEntry) return '';
+    const actor = activeEntry.color === 'w' ? 'White' : 'Black';
+    const extras: string[] = [];
+    if (activeEntry.san.includes('x')) extras.push('capture');
+    if (activeEntry.san.includes('#')) extras.push('checkmate');
+    else if (activeEntry.san.includes('+')) extras.push('check');
+    return `${actor} played ${activeEntry.san}${extras.length > 0 ? `, ${extras.join(', ')}` : ''}.`;
+  }, [currentPly, gameOverText, moves, variation]);
+
+  // Daily 3-Minute Plan steps & spoiler-free quiz moments (only computes when reviewed games exist)
+  const hasAnyReviewedGame = useMemo(
+    () => savedGames.some((g) => Boolean(g.analyzedMoves?.some((m) => Boolean(m.classification)))),
+    [savedGames]
+  );
+
+  const dailyQuizMoments = useMemo(() => {
+    if (!hasAnyReviewedGame) return [];
+    if (activeTab !== 'insights' && !mistakeQuizOpen) return [];
+    const rep = buildCombinedMistakeReport(savedGames, DEFAULT_MISTAKE_FILTERS, playerRating.rating);
+    return rep.topMoments.filter((m) => Boolean(m.fenBefore && m.bestMoveUci)).slice(0, 10);
+  }, [activeTab, hasAnyReviewedGame, mistakeQuizOpen, playerRating.rating, savedGames]);
+
+  const dailyPlanSteps = useMemo(
+    () =>
+      buildDailyPlanSteps(dailyPlan, {
+        mistakeCount: dailyQuizMoments.length,
+        puzzleStreak: puzzleStats.streak,
+      }),
+    [dailyPlan, dailyQuizMoments.length, puzzleStats.streak]
+  );
 
   const currentOpening = useMemo(() => {
     if (initialFen !== START_FEN) return null;
@@ -2090,43 +2358,63 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     activeTab === 'insights' ||
     (activeTab === 'more' && (moreTool === 'clock' || moreTool === 'editor' || moreTool === 'blindfold'));
 
-  // ---- Save partial game automatically while playing CPU ----
+  // ---- Save partial game automatically while playing CPU or local Pass & Play (debounced) ----
+  const partialPgnCacheRef = useRef<{movesLen: number; initialFen: string; lastSan: string; pgn: string}>({
+    movesLen: -1,
+    initialFen: '',
+    lastSan: '',
+    pgn: '',
+  });
   useEffect(() => {
-    if (!isPlayingVsCpu || gameOverText || moves.length === 0) return;
-    const g = new Chess(initialFen === START_FEN ? undefined : initialFen);
-    for (const m of moves) {
-      try {
-        g.move(m.san);
-      } catch {
-        break;
+    if ((!isPlayingVsCpu && !isPassAndPlayGame) || gameOverText || moves.length === 0) return;
+    const timer = window.setTimeout(() => {
+      const lastSan = moves[moves.length - 1]?.san ?? '';
+      const cached = partialPgnCacheRef.current;
+      let pgn = cached.pgn;
+      if (cached.movesLen !== moves.length || cached.initialFen !== initialFen || cached.lastSan !== lastSan) {
+        const g = new Chess(initialFen === START_FEN ? undefined : initialFen);
+        for (const m of moves) {
+          try {
+            g.move(m.san);
+          } catch {
+            break;
+          }
+        }
+        pgn = g.pgn();
+        partialPgnCacheRef.current = {movesLen: moves.length, initialFen, lastSan, pgn};
       }
-    }
-    const next = {
-      pgn: g.pgn(),
-      fen: currentFen,
-      startFen: initialFen === START_FEN ? undefined : initialFen,
-      orientation,
-      playerColor: playerSide,
-      mode: 'play' as const,
-      currentPly,
-      white: whiteLabel,
-      black: blackLabel,
-      result: '*',
-      updatedAt: new Date().toISOString(),
-      isComplete: false,
-      analyzedMoves: moves,
-    };
-    setPartialGame(next);
-    savePartialGame(next);
+      const next: PartialGameState = {
+        pgn,
+        fen: currentFen,
+        startFen: initialFen === START_FEN ? undefined : initialFen,
+        orientation,
+        playerColor: playerSide,
+        mode: 'play' as const,
+        currentPly,
+        white: whiteLabel,
+        black: blackLabel,
+        result: '*',
+        updatedAt: new Date().toISOString(),
+        isComplete: false,
+        opponentType: isPassAndPlayGame ? 'pass_and_play' : 'engine',
+        passAndPlayViewMode: isPassAndPlayGame ? passAndPlayViewMode : undefined,
+        analyzedMoves: moves,
+      };
+      setPartialGame(next);
+      savePartialGame(next);
+    }, 450);
+    return () => window.clearTimeout(timer);
   }, [
     blackLabel,
     currentFen,
     currentPly,
     gameOverText,
     initialFen,
+    isPassAndPlayGame,
     isPlayingVsCpu,
     moves,
     orientation,
+    passAndPlayViewMode,
     playerSide,
     whiteLabel,
   ]);
@@ -2139,6 +2427,11 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   useEffect(() => {
     soundEnabledRef.current = settings.soundEnabled;
   }, [settings.soundEnabled]);
+  const lowTimeSoundRef = useRef(settings.lowTimeSound ?? true);
+  useEffect(() => {
+    lowTimeSoundRef.current = settings.lowTimeSound ?? true;
+  }, [settings.lowTimeSound]);
+  const lastLowTimeKeyRef = useRef<string | null>(null);
 
   const finalizedRoomIdRef = useRef<string | null>(null);
   const timeoutSentRef = useRef<string | null>(null);
@@ -2256,19 +2549,45 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     const timer = window.setInterval(() => {
       const now = performance.now();
       const dt = Math.max(0, now - lastClockTickRef.current);
-      const turn = currentChess.turn();
+      const turn = currentChessRef.current.turn();
       const isLow =
         turn === 'w' ? whiteClockMsRef.current < 12_000 : blackClockMsRef.current < 12_000;
       // Display shows tenths only below 10s; tick at ~1s otherwise to cut full-app re-renders.
       if (!isLow && dt < 950) return;
       lastClockTickRef.current = now;
       if (turn === 'w') {
+        const nextMs = Math.max(0, whiteClockMsRef.current - dt);
+        const wholeSec = Math.ceil(nextMs / 1000);
+        if (wholeSec > 0 && wholeSec < 10) {
+          const key = `w-${wholeSec}`;
+          if (lastLowTimeKeyRef.current !== key) {
+            lastLowTimeKeyRef.current = key;
+            if (soundEnabledRef.current && lowTimeSoundRef.current) {
+              playChessSound('low-time');
+            }
+          }
+        } else if (lastLowTimeKeyRef.current?.startsWith('w-')) {
+          lastLowTimeKeyRef.current = null;
+        }
         setWhiteClockMs((prev) => {
           const next = Math.max(0, prev - dt);
           whiteClockMsRef.current = next;
           return next;
         });
       } else {
+        const nextMs = Math.max(0, blackClockMsRef.current - dt);
+        const wholeSec = Math.ceil(nextMs / 1000);
+        if (wholeSec > 0 && wholeSec < 10) {
+          const key = `b-${wholeSec}`;
+          if (lastLowTimeKeyRef.current !== key) {
+            lastLowTimeKeyRef.current = key;
+            if (soundEnabledRef.current && lowTimeSoundRef.current) {
+              playChessSound('low-time');
+            }
+          }
+        } else if (lastLowTimeKeyRef.current?.startsWith('b-')) {
+          lastLowTimeKeyRef.current = null;
+        }
         setBlackClockMs((prev) => {
           const next = Math.max(0, prev - dt);
           blackClockMsRef.current = next;
@@ -2276,8 +2595,61 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         });
       }
     }, 100);
-    return () => window.clearInterval(timer);
-  }, [activeTc.baseSeconds, coachChecking, coachNudge, currentChess, currentPly, gameOverText, isActiveMatch, isMultiplayerGame, multiplayerRoom?.status]);
+    return () => {
+      window.clearInterval(timer);
+      lastLowTimeKeyRef.current = null;
+    };
+  }, [activeTc.baseSeconds, coachChecking, coachNudge?.blocking, currentPly, gameOverText, isActiveMatch, isMultiplayerGame, multiplayerRoom?.status]);
+
+  // ---- Screen Wake Lock during active matches and standalone Chess Clock ----
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
+    const shouldStayAwake =
+      (settings.keepScreenAwake ?? true) &&
+      ((isActiveMatch && !gameOverText && moves.length > 0) ||
+        (activeTab === 'more' && moreTool === 'clock'));
+    if (!shouldStayAwake) return;
+
+    type SentinelLike = {
+      release: () => Promise<void>;
+      addEventListener: (type: string, listener: () => void) => void;
+    };
+    let cancelled = false;
+    let sentinel: SentinelLike | null = null;
+
+    const acquire = async () => {
+      try {
+        if (document.hidden || cancelled) return;
+        const wl = (navigator as Navigator & {
+          wakeLock?: {request: (type: 'screen') => Promise<SentinelLike>};
+        }).wakeLock;
+        if (!wl) return;
+        sentinel = await wl.request('screen');
+        sentinel.addEventListener('release', () => {
+          sentinel = null;
+        });
+      } catch {
+        // Silently ignore unsupported or denied wake lock requests
+      }
+    };
+
+    const onVisibility = () => {
+      if (!document.hidden && !sentinel) {
+        void acquire();
+      }
+    };
+
+    void acquire();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (sentinel) {
+        void sentinel.release().catch(() => {});
+        sentinel = null;
+      }
+    };
+  }, [activeTab, gameOverText, isActiveMatch, moreTool, moves.length, settings.keepScreenAwake]);
 
   // ---- visibilitychange clock re-sync + tab title turn indicator ----
   useEffect(() => {
@@ -3612,7 +3984,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     ]
   );
 
-  const handleQuickStartGame = useCallback(
+  const executeQuickStartGame = useCallback(
     (params: {
       opponentMode: 'slider' | 'bot' | 'pass_and_play';
       elo: number;
@@ -3628,6 +4000,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       setSelectedOpening(null);
       setSelectedEndgame(null);
       setCustomPlayFen('');
+      completeDailyPlanStep('play');
 
       if (params.opponentMode === 'pass_and_play') {
         const nextView = params.passAndPlayView ?? passAndPlayViewMode;
@@ -3669,6 +4042,27 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     [passAndPlayViewMode, startNewGame]
   );
 
+  const handleQuickStartGame = useCallback(
+    (params: {
+      opponentMode: 'slider' | 'bot' | 'pass_and_play';
+      elo: number;
+      botId?: string;
+      timeControl: TimeControlConfig;
+      side: Color | 'random';
+      passAndPlayView?: PassAndPlayViewMode;
+    }) => {
+      // Warn before silently abandoning an active in-progress match
+      if (isActiveMatch && !gameOverText && moves.length > 0) {
+        pendingQuickStartRef.current = params;
+        setQuickStartOpen(false);
+        setAbandonConfirmOpen(true);
+        return;
+      }
+      executeQuickStartGame(params);
+    },
+    [executeQuickStartGame, gameOverText, isActiveMatch, moves.length]
+  );
+
   const openFreeAnalysis = (fen = START_FEN, title = 'Analysis board') => {
     setIsPlayingVsCpu(false);
     setAnalysisWaitForAi(false);
@@ -3691,7 +4085,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const loadSavedGame = (
     game: SavedGame,
     targetPly?: number,
-    fromProfileTab?: 'stats' | 'games' | 'online' | 'following',
+    fromProfileTab?: 'games' | 'online' | 'following',
     options?: {
       pushReturnStack?: boolean;
       preserveMistakeSession?: boolean;
@@ -4054,13 +4448,24 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     }
   }, [watchedLiveActive, watchedLiveSource, watchedLiveRoundId, watchedLiveGameId, settings.soundEnabled]);
 
-  // Lightweight 1s ticker for live watched game clocks
+  // Lightweight 1s ticker for live watched game clocks (only when viewing latest ply and tab visible)
   useEffect(() => {
-    if (activeTab !== 'analyze' || !watchedLiveMeta?.isLive || !watchedLiveMeta.clocksMs) return;
-    setLiveNowTick(Date.now());
-    const id = window.setInterval(() => setLiveNowTick(Date.now()), 1000);
+    if (
+      activeTab !== 'analyze' ||
+      !watchedLiveMeta?.isLive ||
+      !watchedLiveMeta.clocksMs ||
+      currentPly < moves.length
+    ) {
+      return;
+    }
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      setLiveNowTick(Date.now());
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [activeTab, watchedLiveMeta?.isLive, watchedLiveMeta?.clocksMs]);
+  }, [activeTab, currentPly, moves.length, watchedLiveMeta?.isLive, watchedLiveMeta?.clocksMs]);
 
   const watchedLiveClocks = useMemo((): {w: number; b: number} | null => {
     if (activeTab !== 'analyze' || !watchedLiveMeta) return null;
@@ -4474,6 +4879,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     );
     if (isSolvedNow) {
       if (settings.soundEnabled) playChessSound('puzzle-ok');
+      completeDailyPlanStep('puzzle');
       applyPuzzleRatingUpdate(activePuzzle, 1);
       setPuzzleStats((s) => ({
         ...s,
@@ -4674,8 +5080,13 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     }
   };
 
-  // ---- Follow toggle ----
+  // ---- Follow toggle (stamped so cloud sync respects unfollows) ----
   const handleToggleFollow = (player: FollowedPlayer) => {
+    try {
+      localStorage.setItem('shatranj_followed_updated_at', String(Date.now()));
+    } catch {
+      // ignore
+    }
     setFollowedPlayers((prev) => {
       const key = player.displayName.toLowerCase();
       const exists = prev.some((p) => p.id === player.id || p.displayName.toLowerCase() === key);
@@ -4724,7 +5135,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     return g.pgn();
   };
 
-  const handleExportCurrentPgn = () => {
+  const handleDownloadCurrentPgn = () => {
     const blob = new Blob([buildCurrentPgn()], {type: 'text/plain;charset=utf-8'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -4732,6 +5143,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     a.download = `shatranj-${new Date().toISOString().slice(0, 10)}.pgn`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportCurrentPgn = () => {
+    setExportPgnOpen(true);
   };
 
   const handleCopyCurrentPgn = () => {
@@ -4776,14 +5191,17 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         if (!g?.id || !g?.pgn || g.result === '*') return false;
         return !syncedGameIdsRef.current.has(toSafeGameDocId(g.id));
       });
-      for (const g of unsynced.slice(0, 100)) {
-        syncedGameIdsRef.current.add(toSafeGameDocId(g.id));
-        await saveGameToCloud(cloudUserId, g);
-      }
+      const {syncedIds, failed} = await saveGamesBatchToCloud(cloudUserId, unsynced.slice(0, 200));
+      for (const id of syncedIds) syncedGameIdsRef.current.add(id);
       hasFetchedCloudForUidRef.current = null;
       const nowStr = new Date().toISOString();
       setLastSyncAt(nowStr);
       saveLastSyncTime(nowStr);
+      if (failed > 0) {
+        showAppToast(`Sync finished with ${failed} game${failed === 1 ? '' : 's'} pending retry.`, 'error');
+      } else {
+        showAppToast('Cloud sync complete.', 'success');
+      }
     } finally {
       setSyncingCloud(false);
     }
@@ -5024,37 +5442,8 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
           {topContextLabel}
         </div>
 
-        {/* Zone 3: Online/Offline Switch + Theme Studio + Profile */}
+        {/* Zone 3: Play Friend + Theme Studio + Profile (with cloud-sync status dot) */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() =>
-              setUserProfile((prev) => ({
-                ...prev,
-                preferredMode: (prev.preferredMode ?? 'online') === 'online' ? 'offline' : 'online',
-                updatedAt: new Date().toISOString(),
-              }))
-            }
-            aria-label={isOnline ? 'Online mode (click to switch to Offline)' : 'Offline mode (click to switch to Online)'}
-            title={
-              !navigatorOnline && preferredOnline
-                ? 'No internet connection detected · Click to switch to Offline mode'
-                : preferredOnline
-                ? 'Online mode active · Click to switch to Offline mode'
-                : 'Offline mode active · Click to switch to Online mode'
-            }
-            className="min-h-[34px] px-2.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold app-surface-subtle hover:opacity-90 transition-opacity"
-          >
-            {isOnline ? (
-              <Wifi className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
-            ) : (
-              <WifiOff className="w-3.5 h-3.5 text-amber-500" />
-            )}
-            <span className="hidden sm:inline">
-              {isOnline ? 'Online' : preferredOnline && !navigatorOnline ? 'No net' : 'Offline'}
-            </span>
-          </button>
-
           <button
             type="button"
             onClick={() => setLobbyModalOpen(true)}
@@ -5070,7 +5459,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
             type="button"
             onClick={() => setThemeStudioOpen((v) => !v)}
             aria-label="Open Theme Studio"
-            title="Theme Studio (Saga Sage, Colors & Glass)"
+            title="Theme Studio (Colors, Glass & Dock)"
             className="min-h-[34px] px-2.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold app-surface-subtle hover:opacity-90 transition-opacity"
           >
             <Palette className="w-4 h-4" style={{color: 'var(--app-primary)'}} />
@@ -5079,31 +5468,35 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
           <button
             type="button"
-            onClick={() => setLoginModalOpen(true)}
-            aria-label="Google Cloud Account Sync"
-            title={firebaseUser ? `Connected as ${firebaseUser.displayName || firebaseUser.email}` : 'Sign in with Google to sync stats'}
-            className="min-h-[34px] px-2.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold app-surface-subtle hover:opacity-90 transition-opacity"
-          >
-            <Cloud className="w-4 h-4" style={{color: firebaseUser ? 'var(--app-primary)' : '#94a3b8'}} />
-            <span className="hidden sm:inline">{firebaseUser ? 'Synced' : 'Google Sign In'}</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setMyProfileOpen(true)}
             aria-label="My Profile"
-            title="My Profile"
-            className="w-8 h-8 rounded-xl inline-flex items-center justify-center overflow-hidden transition-opacity hover:opacity-90"
+            title={
+              firebaseUser
+                ? `My Profile · Synced as ${firebaseUser.displayName || firebaseUser.email}`
+                : 'My Profile'
+            }
+            className="relative w-8 h-8 rounded-xl inline-flex items-center justify-center transition-opacity hover:opacity-90"
             style={{
               backgroundColor: 'var(--app-primary-soft)',
               color: 'var(--app-primary)',
             }}
           >
             {userProfile.avatarDataUrl ? (
-              <img src={userProfile.avatarDataUrl} alt="" className="w-full h-full object-cover" />
+              <img src={userProfile.avatarDataUrl} alt="" className="w-full h-full object-cover rounded-xl" />
             ) : (
               <User className="w-4 h-4" />
             )}
+            <span
+              aria-hidden="true"
+              className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-[var(--app-surface)]"
+              style={{
+                backgroundColor: firebaseUser
+                  ? 'var(--app-primary)'
+                  : !isOnline
+                  ? '#f59e0b'
+                  : '#94a3b8',
+              }}
+            />
           </button>
         </div>
       </header>
@@ -5219,6 +5612,28 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                   onToggleFilters={() => setMistakeShowFilters((s) => !s)}
                   activeMomentId={lastOpenedMomentId}
                   onOpenMoment={handleOpenMistakeMoment}
+                  onStartRetryQuiz={(moments) => {
+                    setMistakeQuizMoments(moments);
+                    setMistakeQuizOpen(true);
+                  }}
+                  dailyPlanSteps={dailyPlanSteps}
+                  dailyPlanStreak={dailyPlan.streak}
+                  onSelectDailyPlanStep={(stepId) => {
+                    if (stepId === 'puzzle') {
+                      handleSelectDockTab('puzzles');
+                    } else if (stepId === 'mistake') {
+                      if (dailyQuizMoments.length > 0) {
+                        setMistakeQuizMoments(dailyQuizMoments);
+                        setMistakeQuizOpen(true);
+                      } else {
+                        completeDailyPlanStep('mistake');
+                        handleSelectDockTab('training');
+                      }
+                    } else if (stepId === 'play') {
+                      handleSelectDockTab('play');
+                      setQuickStartOpen(true);
+                    }
+                  }}
                   onOpenGamesHub={() => {
                     if (mainScrollRef.current) {
                       tabScrollPositionsRef.current['insights'] = mainScrollRef.current.scrollTop;
@@ -5448,90 +5863,387 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                 </button>
               </div>
 
-              <div className="space-y-1.5">
+              {/* My Profile Card */}
+              <button
+                type="button"
+                onClick={() => setMyProfileOpen(true)}
+                className="w-full p-3.5 rounded-2xl app-surface-subtle flex items-center gap-3 text-left hover:opacity-90 transition-opacity"
+              >
+                <span
+                  className="relative w-11 h-11 rounded-2xl inline-flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: 'var(--app-primary-soft)',
+                    color: 'var(--app-primary)',
+                  }}
+                >
+                  {userProfile.avatarDataUrl ? (
+                    <img
+                      src={userProfile.avatarDataUrl}
+                      alt=""
+                      className="w-full h-full object-cover rounded-2xl"
+                    />
+                  ) : (
+                    <User className="w-5 h-5" />
+                  )}
+                  <span
+                    aria-hidden="true"
+                    className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-[var(--app-surface)]"
+                    style={{
+                      backgroundColor: firebaseUser
+                        ? 'var(--app-primary)'
+                        : !isOnline
+                        ? '#f59e0b'
+                        : '#94a3b8',
+                    }}
+                  />
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-bold truncate">
+                    {userProfile.username || settings.playerName || 'Player'}
+                  </div>
+                  <div className="text-xs truncate tabular-nums" style={{color: 'var(--app-muted)'}}>
+                    {`Rating ${formatLichessRating(playerRating)} · ${
+                      firebaseUser ? 'Synced' : !isOnline ? 'Offline' : 'Local profile'
+                    }`}
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 opacity-45 shrink-0" />
+              </button>
+
+              <div className="space-y-4">
                 {[
                   {
-                    label: 'Blindfold Trainer',
-                    desc: 'Play & calculate without seeing pieces',
-                    icon: <EyeOff className="w-4 h-4" />,
-                    onClick: () => setMoreTool('blindfold'),
+                    title: 'Explore & learn',
+                    items: [
+                      {
+                        label: 'Training',
+                        desc: 'Traps, quizzes, calculation & studies',
+                        icon: <GraduationCap className="w-4 h-4" />,
+                        onClick: () => handleSelectDockTab('training'),
+                        mobileOnly: true,
+                      },
+                      {
+                        label: 'Feed & Games',
+                        desc: `Top 25, Live FIDE & ${followedPlayers.length} followed`,
+                        icon: <Newspaper className="w-4 h-4" />,
+                        onClick: () => handleSelectDockTab('feed'),
+                        mobileOnly: true,
+                      },
+                      {
+                        label: 'Blindfold Trainer',
+                        desc: 'Play & calculate without seeing pieces',
+                        icon: <EyeOff className="w-4 h-4" />,
+                        onClick: () => setMoreTool('blindfold'),
+                      },
+                      {
+                        label: 'Find Players',
+                        desc: 'Search FIDE, Chess.com, Lichess & Masters',
+                        icon: <Users className="w-4 h-4" />,
+                        onClick: () => setMoreTool('players'),
+                      },
+                    ],
                   },
                   {
-                    label: 'Find Players',
-                    desc: 'Search FIDE, Chess.com, Lichess & Masters',
-                    icon: <Users className="w-4 h-4" />,
-                    onClick: () => setMoreTool('players'),
+                    title: 'Board & game tools',
+                    items: [
+                      {
+                        label: 'Chess Clock',
+                        desc: 'Standalone over-the-board clock',
+                        icon: <Clock className="w-4 h-4" />,
+                        onClick: () => setMoreTool('clock'),
+                      },
+                      {
+                        label: 'Board Editor',
+                        desc: 'Build custom FEN positions',
+                        icon: <Grid3X3 className="w-4 h-4" />,
+                        onClick: () => setMoreTool('editor'),
+                      },
+                      {
+                        label: 'Import PGN / FEN',
+                        desc: 'Load any game to analyze',
+                        icon: <Upload className="w-4 h-4" />,
+                        onClick: () => setImportOpen(true),
+                      },
+                      {
+                        label: 'Export Current PGN',
+                        desc: 'Copy text or download .pgn file',
+                        icon: <Download className="w-4 h-4" />,
+                        onClick: handleExportCurrentPgn,
+                      },
+                    ],
                   },
-                  {
-                    label: 'Feed & Games',
-                    desc: `Top 25, Live FIDE & ${followedPlayers.length} followed`,
-                    icon: <Newspaper className="w-4 h-4" />,
-                    onClick: () => handleSelectDockTab('feed'),
-                  },
-                  {
-                    label: 'Puzzles',
-                    desc: `Streak ${puzzleStats.streak} · Solved ${puzzleStats.solvedCount}`,
-                    icon: <Puzzle className="w-4 h-4" />,
-                    onClick: () => handleSelectDockTab('puzzles'),
-                  },
-                  {
-                    label: 'Theme Studio & Dock',
-                    desc: `${theme.surfaceMode === 'glass' ? 'Glass' : 'Solid'} · Dock ${theme.dockPosition} · ${theme.primary.toUpperCase()}`,
-                    icon: <Palette className="w-4 h-4" />,
-                    onClick: () => setThemeStudioOpen(true),
-                  },
-                  {
-                    label: 'Chess Clock',
-                    desc: 'Standalone over-the-board clock',
-                    icon: <Clock className="w-4 h-4" />,
-                    onClick: () => setMoreTool('clock'),
-                  },
-                  {
-                    label: 'Board Editor',
-                    desc: 'Build custom FEN positions',
-                    icon: <Grid3X3 className="w-4 h-4" />,
-                    onClick: () => setMoreTool('editor'),
-                  },
-                  {
-                    label: 'Import PGN / FEN',
-                    desc: 'Load any game to analyze',
-                    icon: <Upload className="w-4 h-4" />,
-                    onClick: () => setImportOpen(true),
-                  },
-                  {
-                    label: 'Export Current PGN',
-                    desc: 'Download current moves',
-                    icon: <Download className="w-4 h-4" />,
-                    onClick: handleExportCurrentPgn,
-                  },
-                  {
-                    label: 'Settings',
-                    desc: 'Engine depth, sound & backup',
-                    icon: <Settings className="w-4 h-4" />,
-                    onClick: () => setSettingsOpen(true),
-                  },
-                ].map((item) => (
+                ].map((group) => (
+                  <div key={group.title} className="space-y-1.5">
+                    <h2
+                      className="text-[11px] font-semibold px-1"
+                      style={{color: 'var(--app-muted)'}}
+                    >
+                      {group.title}
+                    </h2>
+                    {group.items.map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={item.onClick}
+                        className={`w-full min-h-[56px] px-3 rounded-2xl app-surface-subtle ${
+                          item.mobileOnly ? 'flex md:hidden' : 'flex'
+                        } items-center gap-3 text-left hover:opacity-90 transition-opacity`}
+                      >
+                        <span
+                          className="w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0"
+                          style={{backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}}
+                        >
+                          {item.icon}
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-semibold truncate">{item.label}</div>
+                          <div className="text-xs truncate" style={{color: 'var(--app-muted)'}}>
+                            {item.desc}
+                          </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 opacity-45 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                ))}
+
+                {/* Preferences: Board & play + Analysis & coach quick toggles, Cloud Account & Settings */}
+                <div className="space-y-1.5">
+                  <h2
+                    className="text-[11px] font-semibold px-1"
+                    style={{color: 'var(--app-muted)'}}
+                  >
+                    Preferences
+                  </h2>
+
+                  {(() => {
+                    const boardSummary = [
+                      (settings.showCoordinates ?? true) ? 'Coords' : null,
+                      (settings.showLegalMoves ?? true) ? 'Dots' : null,
+                      settings.soundEnabled ? 'Sound' : 'Muted',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+                    const analysisSummary = [
+                      settings.showArrows ? 'Arrows' : null,
+                      settings.showBadges ? 'Badges' : null,
+                      settings.coachEnabled ? 'Coach' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || 'Minimal board';
+
+                    const renderSwitch = (
+                      label: string,
+                      checked: boolean,
+                      onToggle: (v: boolean) => void,
+                      desc?: string,
+                      disabled = false
+                    ) => (
+                      <button
+                        key={label}
+                        type="button"
+                        role="switch"
+                        aria-checked={checked}
+                        aria-disabled={disabled}
+                        disabled={disabled}
+                        onClick={() => onToggle(!checked)}
+                        className={`w-full flex items-center justify-between gap-4 py-2 text-left ${
+                          disabled ? 'opacity-45 cursor-not-allowed' : ''
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium">{label}</div>
+                          {desc && (
+                            <div className="text-[11px]" style={{color: 'var(--app-muted)'}}>
+                              {desc}
+                            </div>
+                          )}
+                        </div>
+                        <span
+                          className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors"
+                          style={{
+                            backgroundColor:
+                              checked && !disabled ? 'var(--app-primary)' : 'rgba(128,136,132,0.35)',
+                          }}
+                        >
+                          <span
+                            className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                              checked ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                            }`}
+                          />
+                        </span>
+                      </button>
+                    );
+
+                    const boardExpanded = moreQuickGroup === 'board';
+                    const analysisExpanded = moreQuickGroup === 'analysis';
+
+                    return (
+                      <>
+                        <div className="rounded-2xl app-surface-subtle overflow-hidden">
+                          <button
+                            type="button"
+                            aria-expanded={boardExpanded}
+                            onClick={() => setMoreQuickGroup(boardExpanded ? null : 'board')}
+                            className="w-full min-h-[56px] px-3 flex items-center gap-3 text-left hover:opacity-90 transition-opacity"
+                          >
+                            <span
+                              className="w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0"
+                              style={{backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}}
+                            >
+                              <Sliders className="w-4 h-4" />
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              <div className="text-sm font-semibold truncate">Board &amp; play</div>
+                              <div className="text-xs truncate" style={{color: 'var(--app-muted)'}}>
+                                {boardSummary}
+                              </div>
+                            </div>
+                            <ChevronDown
+                              className={`w-4 h-4 opacity-50 shrink-0 transition-transform ${
+                                boardExpanded ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </button>
+                          {boardExpanded && (
+                            <div className="px-3.5 pb-3 pt-1 border-t app-border-subtle space-y-0.5">
+                              {renderSwitch(
+                                'Auto-promote to Queen',
+                                Boolean(settings.autoQueen),
+                                (v) => setSettings((p) => ({...p, autoQueen: v})),
+                                'Skip promotion picker'
+                              )}
+                              {renderSwitch(
+                                'Board coordinates',
+                                settings.showCoordinates ?? true,
+                                (v) => setSettings((p) => ({...p, showCoordinates: v}))
+                              )}
+                              {renderSwitch(
+                                'Legal move dots',
+                                settings.showLegalMoves ?? true,
+                                (v) => setSettings((p) => ({...p, showLegalMoves: v}))
+                              )}
+                              {renderSwitch(
+                                'Keep screen awake',
+                                settings.keepScreenAwake ?? true,
+                                (v) => setSettings((p) => ({...p, keepScreenAwake: v})),
+                                'During active games & Chess Clock'
+                              )}
+                              {renderSwitch(
+                                'Sound effects',
+                                settings.soundEnabled,
+                                (v) => setSettings((p) => ({...p, soundEnabled: v}))
+                              )}
+                              {renderSwitch(
+                                'Low-time tick',
+                                settings.lowTimeSound ?? true,
+                                (v) => setSettings((p) => ({...p, lowTimeSound: v})),
+                                settings.soundEnabled
+                                  ? 'Soft tick under 10 seconds'
+                                  : 'Muted while sound effects are off',
+                                !settings.soundEnabled
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="rounded-2xl app-surface-subtle overflow-hidden">
+                          <button
+                            type="button"
+                            aria-expanded={analysisExpanded}
+                            onClick={() => setMoreQuickGroup(analysisExpanded ? null : 'analysis')}
+                            className="w-full min-h-[56px] px-3 flex items-center gap-3 text-left hover:opacity-90 transition-opacity"
+                          >
+                            <span
+                              className="w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0"
+                              style={{backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}}
+                            >
+                              <Sparkles className="w-4 h-4" />
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              <div className="text-sm font-semibold truncate">Analysis &amp; coach</div>
+                              <div className="text-xs truncate" style={{color: 'var(--app-muted)'}}>
+                                {analysisSummary}
+                              </div>
+                            </div>
+                            <ChevronDown
+                              className={`w-4 h-4 opacity-50 shrink-0 transition-transform ${
+                                analysisExpanded ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </button>
+                          {analysisExpanded && (
+                            <div className="px-3.5 pb-3 pt-1 border-t app-border-subtle space-y-0.5">
+                              {renderSwitch(
+                                'Best-move arrows',
+                                settings.showArrows,
+                                (v) => setSettings((p) => ({...p, showArrows: v}))
+                              )}
+                              {renderSwitch(
+                                'Move badges on board',
+                                settings.showBadges,
+                                (v) => setSettings((p) => ({...p, showBadges: v}))
+                              )}
+                              {renderSwitch(
+                                'Auto-analyze in Analyze mode',
+                                settings.autoAnalyze,
+                                (v) => setSettings((p) => ({...p, autoAnalyze: v}))
+                              )}
+                              {renderSwitch(
+                                'Coach on board',
+                                Boolean(settings.coachEnabled),
+                                (v) => setSettings((p) => ({...p, coachEnabled: v})),
+                                'Local Stockfish feedback offline'
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    );
+                  })()}
+
                   <button
-                    key={item.label}
                     type="button"
-                    onClick={item.onClick}
+                    onClick={() => setLoginModalOpen(true)}
                     className="w-full min-h-[56px] px-3 rounded-2xl app-surface-subtle flex items-center gap-3 text-left hover:opacity-90 transition-opacity"
                   >
                     <span
                       className="w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0"
                       style={{backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}}
                     >
-                      {item.icon}
+                      <Cloud className="w-4 h-4" />
                     </span>
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-semibold truncate">{item.label}</div>
+                      <div className="text-sm font-semibold truncate">Cloud Account</div>
                       <div className="text-xs truncate" style={{color: 'var(--app-muted)'}}>
-                        {item.desc}
+                        {firebaseUser
+                          ? `Synced as ${firebaseUser.displayName || firebaseUser.email}`
+                          : 'Sign in with Google to sync games & rating'}
                       </div>
                     </div>
                     <ChevronRight className="w-4 h-4 opacity-45 shrink-0" />
                   </button>
-                ))}
+
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="w-full min-h-[56px] px-3 rounded-2xl app-surface-subtle flex items-center gap-3 text-left hover:opacity-90 transition-opacity"
+                  >
+                    <span
+                      className="w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0"
+                      style={{backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}}
+                    >
+                      <Settings className="w-4 h-4" />
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-semibold truncate">Settings</div>
+                      <div className="text-xs truncate" style={{color: 'var(--app-muted)'}}>
+                        Engine, offline sync, rating &amp; backup
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 opacity-45 shrink-0" />
+                  </button>
+                </div>
               </div>
             </div>
           </MobileTabSwipeWrapper>
@@ -5720,10 +6432,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                               </div>
                               <input
                                 type="range"
-                                min={400}
-                                max={3000}
-                                step={50}
-                                value={setupElo}
+                                min={700}
+                                max={2800}
+                                step={25}
+                                value={Math.max(700, Math.min(2800, setupElo))}
                                 onChange={(e) => setSetupElo(Number(e.target.value))}
                                 className="w-full"
                                 style={{accentColor: 'var(--app-primary)'}}
@@ -6763,7 +7475,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                               );
                             })}
                           </div>
-                          {blunderPuzzles.length > 0 && (
+                          {allMistakePuzzles.length > 0 && (
                             <button
                               type="button"
                               onClick={() => {
@@ -6774,7 +7486,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                               className="w-full min-h-[38px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 transition-colors"
                             >
                               <Puzzle className="w-3.5 h-3.5" />
-                              <span>Practice {blunderPuzzles.length} mistake{blunderPuzzles.length === 1 ? '' : 's'}</span>
+                              <span>Practice {allMistakePuzzles.length} mistake{allMistakePuzzles.length === 1 ? '' : 's'}</span>
                             </button>
                           )}
                         </div>
@@ -6813,7 +7525,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                     setPuzzleMode(mode);
                     setPuzzleIndex(0);
                   }}
-                  mistakeCount={blunderPuzzles.length}
+                  mistakeCount={allMistakePuzzles.length}
                   themeFilter={puzzleThemeFilter}
                   onThemeFilterChange={(t) => {
                     setPuzzleThemeFilter(t);
@@ -7242,6 +7954,9 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                         orientation={initialPuzzleState.turnColor}
                         themeId={settings.boardTheme}
                         isDark={darkMode}
+                        showCoordinates={settings.showCoordinates ?? true}
+                        showLegalMoves={settings.showLegalMoves ?? true}
+                        autoQueen={Boolean(settings.autoQueen)}
                         interactive={puzzleStatus !== 'solved'}
                         lastMove={puzzleLastMove}
                         hintMoveUci={
@@ -7275,6 +7990,9 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                         }
                         themeId={settings.boardTheme}
                         isDark={darkMode}
+                        showCoordinates={settings.showCoordinates ?? true}
+                        showLegalMoves={settings.showLegalMoves ?? true}
+                        autoQueen={Boolean(settings.autoQueen)}
                         interactive={
                           trainingSubTab === 'calc' || trainingSubTab === 'study'
                             ? false
@@ -7332,6 +8050,9 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                         orientation={orientation}
                         themeId={settings.boardTheme}
                         isDark={darkMode}
+                        showCoordinates={settings.showCoordinates ?? true}
+                        showLegalMoves={settings.showLegalMoves ?? true}
+                        autoQueen={Boolean(settings.autoQueen)}
                         interactive={
                           activeTab === 'analyze' ||
                           (!gameOverText && (!isMultiplayerGame || multiplayerRoom?.status === 'active'))
@@ -7692,6 +8413,25 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
+                        {curMoment.fenBefore && curMoment.bestMoveUci && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMistakeQuizMoments(
+                                activeMistakeSession.queue
+                                  .slice(curIdx)
+                                  .filter((m) => Boolean(m.fenBefore && m.bestMoveUci))
+                              );
+                              setMistakeQuizOpen(true);
+                            }}
+                            title="Retry without spoilers"
+                            className="min-h-[34px] px-2.5 rounded-xl app-surface-subtle text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap hover:opacity-85"
+                            style={{color: 'var(--app-primary)'}}
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Quiz</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => jumpToMistakeIndex(curIdx - 1)}
@@ -8474,16 +9214,40 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         onClose={() => setThemeStudioOpen(false)}
         boardTheme={settings.boardTheme}
         onChangeBoardTheme={(id) => setSettings((prev) => ({...prev, boardTheme: id}))}
+        themeMode={settings.themeMode ?? (settings.darkMode ? 'dark' : 'light')}
+        onChangeThemeMode={(mode) => {
+          const nextDark =
+            mode === 'system'
+              ? typeof window !== 'undefined' &&
+                window.matchMedia('(prefers-color-scheme: dark)').matches
+              : mode === 'dark';
+          setSettings((prev) => ({...prev, themeMode: mode, darkMode: nextDark}));
+        }}
       />
 
       {/* Import PGN / FEN Modal */}
       {importOpen && (
-        <div className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
-          <div className="w-full max-w-md rounded-3xl p-5 app-surface space-y-3" style={{boxShadow: 'var(--app-dock-shadow)'}}>
+        <div
+          className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
+          onClick={() => setImportOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Import PGN or FEN"
+        >
+          <div
+            className="w-full max-w-md rounded-3xl p-5 app-surface space-y-3"
+            style={{boxShadow: 'var(--app-dock-shadow)'}}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-base font-bold">Import PGN or FEN</h2>
-              <button type="button" onClick={() => setImportOpen(false)} aria-label="Close">
-                <X className="w-4 h-4 opacity-60" />
+              <button
+                type="button"
+                onClick={() => setImportOpen(false)}
+                aria-label="Close"
+                className="p-1.5 rounded-lg app-muted app-hover"
+              >
+                <X className="w-4 h-4" />
               </button>
             </div>
             <textarea
@@ -8506,6 +9270,70 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         </div>
       )}
 
+      {/* Export PGN Modal (Copy or Download) */}
+      {exportPgnOpen && (() => {
+        const currentPgnText = buildCurrentPgn();
+        return (
+          <div
+            className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
+            onClick={() => setExportPgnOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Export PGN"
+          >
+            <div
+              className="w-full max-w-md rounded-3xl p-5 app-surface space-y-3"
+              style={{boxShadow: 'var(--app-dock-shadow)'}}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-base font-bold">Export PGN</h2>
+                <button
+                  type="button"
+                  onClick={() => setExportPgnOpen(false)}
+                  aria-label="Close"
+                  className="p-1.5 rounded-lg app-muted app-hover"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs" style={{color: 'var(--app-muted)'}}>
+                Choose whether to copy the current game PGN to your clipboard or download it as a file.
+              </p>
+              <div className="rounded-2xl p-3 text-[11px] font-mono app-surface-subtle max-h-36 overflow-y-auto thin-scroll whitespace-pre-wrap break-words">
+                {currentPgnText || 'No moves yet — empty game PGN.'}
+              </div>
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={!currentPgnText}
+                  onClick={handleCopyCurrentPgn}
+                  className="min-h-[42px] rounded-2xl text-xs font-semibold app-surface-subtle inline-flex items-center justify-center gap-1.5 disabled:opacity-45 hover:opacity-90 transition-opacity"
+                >
+                  {copiedPgn ? (
+                    <Check className="w-4 h-4 text-emerald-500" />
+                  ) : (
+                    <Copy className="w-4 h-4" />
+                  )}
+                  <span>{copiedPgn ? 'Copied!' : 'Copy PGN'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleDownloadCurrentPgn();
+                    setExportPgnOpen(false);
+                  }}
+                  className="min-h-[42px] rounded-2xl text-xs font-semibold app-primary-btn inline-flex items-center justify-center gap-1.5"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download .pgn</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Settings Modal */}
       {settingsOpen && (
         <Suspense fallback={null}>
@@ -8517,6 +9345,22 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
             syncingData={syncingData}
             lastSyncAt={lastSyncAt}
             cachedPuzzlesCount={cachedPuzzles.length}
+            signedInEmail={firebaseUser?.email ?? null}
+            onDeleteAccount={async () => {
+              if (!firebaseUser) return {ok: false, message: 'Not signed in.'};
+              const res = await deleteAccountAndCloudData(firebaseUser.uid);
+              if (res.ok) {
+                setFirebaseUser(null);
+                setIsLoggedIn(false);
+                hasFetchedCloudForUidRef.current = null;
+                syncedGameIdsRef.current.clear();
+                localStorage.removeItem('shatranj_auth_logged_in');
+                localStorage.removeItem('shatranj_active_room_id');
+                setRejoinRoomId(null);
+                showAppToast('Account and cloud data deleted.', 'success');
+              }
+              return res;
+            }}
             onSyncLatestData={handleSyncData}
             onChange={(next) => {
               setSettings(next);
@@ -8531,7 +9375,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                 }));
               }
             }}
-            onResetRating={() => setPlayerRating(DEFAULT_PLAYER_RATING)}
+            onResetRating={() => {
+              setPlayerRating(DEFAULT_PLAYER_RATING);
+              showAppToast('Rating reset to provisional default.', 'info');
+            }}
             onExportProfile={() => {
               const data = exportProfileBackup();
               const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});
@@ -8541,19 +9388,37 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
               a.download = `shatranj-backup-${new Date().toISOString().slice(0, 10)}.json`;
               a.click();
               URL.revokeObjectURL(url);
+              showAppToast('Profile backup exported.', 'success');
             }}
             onImportProfile={(file) => {
-              file.text().then((txt) => {
-                const res = importProfileBackup(txt);
-                if (res.ok) {
-                  setSettings(loadSettings());
-                  setSavedGames(loadSavedGames());
-                  setPlayerRating(loadPlayerRating());
-                  setPuzzleStats(loadPuzzleStats());
-                  setUserProfile(loadUserProfile());
-                  setFollowedPlayers(loadFollowedPlayers());
-                }
-              });
+              file
+                .text()
+                .then((txt) => {
+                  const res = importProfileBackup(txt);
+                  if (res.ok) {
+                    const loadedProfile = loadUserProfile();
+                    const loadedSettings = loadSettings();
+                    setSettings({
+                      ...loadedSettings,
+                      playerName: loadedProfile.username || loadedSettings.playerName,
+                    });
+                    setSavedGames(loadSavedGames());
+                    setPlayerRating(loadPlayerRating());
+                    setPuzzleStats(loadPuzzleStats());
+                    setUserProfile(loadedProfile);
+                    setFollowedPlayers(loadFollowedPlayers());
+                    showAppToast('Backup restored successfully.', 'success');
+                  } else {
+                    showAppToast(
+                      res.error || 'Could not import backup. Make sure it is a valid Shatranj JSON file.',
+                      'error',
+                      {durationMs: 4500}
+                    );
+                  }
+                })
+                .catch(() => {
+                  showAppToast('Could not read the selected backup file.', 'error');
+                });
             }}
             onClose={() => setSettingsOpen(false)}
           />
@@ -8578,24 +9443,61 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
           initialTab={myProfileInitialTab}
           onClose={() => {
             setMyProfileOpen(false);
-            setMyProfileInitialTab('stats');
+            setMyProfileInitialTab('games');
+          }}
+          onOpenFullStats={() => {
+            setMyProfileOpen(false);
+            setMyProfileInitialTab('games');
+            setInsightsSubTab('stats');
+            handleSelectDockTab('insights');
           }}
           onEditProfile={() => setProfileEditorOpen(true)}
           onLoadGame={loadSavedGame}
           onDeleteGame={(id) => {
-            const target = savedGames.find((g) => g.id === id);
-            if (target?.pgn) {
-              try {
-                const parsed = new Chess();
-                parsed.loadPgn(target.pgn);
-                const startFen = (parsed.header().FEN as string) || START_FEN;
-                void deleteCachedReview(buildReviewCacheKey(target.pgn, startFen));
-              } catch {
-                // ignore
-              }
-            }
+            const idx = savedGames.findIndex((g) => g.id === id);
+            const target = idx >= 0 ? savedGames[idx] : undefined;
+            if (!target) return;
+
             setSavedGames((prev) => prev.filter((g) => g.id !== id));
-            if (cloudUserId && isOnline) void deleteGameFromCloud(cloudUserId, id);
+
+            const finalizeDelete = () => {
+              pendingDeleteTimersRef.current.delete(id);
+              if (target.pgn) {
+                try {
+                  const parsed = new Chess();
+                  parsed.loadPgn(target.pgn);
+                  const startFen = (parsed.header().FEN as string) || START_FEN;
+                  void deleteCachedReview(buildReviewCacheKey(target.pgn, startFen));
+                } catch {
+                  // ignore
+                }
+              }
+              if (cloudUserId && isOnline) void deleteGameFromCloud(cloudUserId, id);
+            };
+
+            const existingTimer = pendingDeleteTimersRef.current.get(id);
+            if (existingTimer) window.clearTimeout(existingTimer);
+            const timerId = window.setTimeout(finalizeDelete, 5200);
+            pendingDeleteTimersRef.current.set(id, timerId);
+
+            showAppToast('Game deleted', 'info', {
+              durationMs: 5000,
+              actionLabel: 'Undo',
+              onAction: () => {
+                const pending = pendingDeleteTimersRef.current.get(id);
+                if (pending) {
+                  window.clearTimeout(pending);
+                  pendingDeleteTimersRef.current.delete(id);
+                }
+                setSavedGames((prev) => {
+                  if (prev.some((g) => g.id === id)) return prev;
+                  const next = [...prev];
+                  next.splice(Math.min(idx, next.length), 0, target);
+                  return next;
+                });
+                dismissAppToast();
+              },
+            });
           }}
           onClearAllGames={() => {
             setSavedGames([]);
@@ -8607,6 +9509,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
           }}
           onResumePartial={() => {
             if (!partialGame) return;
+            const resumePass = partialGame.opponentType === 'pass_and_play';
             setInitialFen(partialGame.startFen ?? START_FEN);
             setMoves(partialGame.analyzedMoves ?? []);
             setCurrentPly(partialGame.currentPly);
@@ -8615,7 +9518,18 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
             setOrientation(partialGame.orientation);
             setWhiteLabel(partialGame.white);
             setBlackLabel(partialGame.black);
-            setIsPlayingVsCpu(true);
+            if (resumePass) {
+              setOpponentType('pass_and_play');
+              setIsPassAndPlayGame(true);
+              setIsPlayingVsCpu(false);
+              if (partialGame.passAndPlayViewMode) {
+                setPassAndPlayViewMode(partialGame.passAndPlayViewMode);
+              }
+            } else {
+              setOpponentType('engine');
+              setIsPassAndPlayGame(false);
+              setIsPlayingVsCpu(true);
+            }
             setGameOverText(null);
             setMyProfileOpen(false);
             setActiveTab('play');
@@ -8654,13 +9568,44 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         </Suspense>
       )}
 
-      {/* Profile Editor & Startup Onboarding Modal */}
+      {/* Profile Editor & 2-Step Startup Onboarding Modal */}
       {(profileEditorOpen || !userProfile.setupCompleted) && (
         <Suspense fallback={null}>
         <ProfileEditorModal
           open={true}
           isOnboarding={!userProfile.setupCompleted}
+          currentUser={firebaseUser}
           profile={userProfile}
+          onGoogleAuthComplete={(u, hasExistingCloudProfile) => {
+            setFirebaseUser(u);
+            setIsLoggedIn(true);
+            localStorage.setItem('shatranj_auth_logged_in', 'true');
+            if (hasExistingCloudProfile) {
+              setUserProfile((prev) => ({
+                ...prev,
+                username: prev.username && prev.username !== 'Player' ? prev.username : u.displayName || 'Player',
+                avatarDataUrl: prev.avatarDataUrl || u.photoURL || undefined,
+                preferredMode: 'online',
+                setupCompleted: true,
+                updatedAt: new Date().toISOString(),
+              }));
+              setProfileEditorOpen(false);
+              showAppToast('Welcome back — restoring your cloud data…', 'success');
+            } else {
+              setUserProfile((prev) => ({
+                ...prev,
+                username: prev.username && prev.username !== 'Player' ? prev.username : u.displayName || '',
+                avatarDataUrl: prev.avatarDataUrl || u.photoURL || undefined,
+                preferredMode: 'online',
+                updatedAt: new Date().toISOString(),
+              }));
+            }
+            void recordUserPresence(u, 'online', {
+              displayName: u.displayName || userProfile.username || 'Player',
+              rating: playerRating.rating,
+              rd: playerRating.rd,
+            });
+          }}
           onSave={(next) => {
             setUserProfile(next);
             if (next.username.trim()) {
@@ -8733,6 +9678,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         initialPassAndPlayView={passAndPlayViewMode}
         onSelectBot={(bot) => handleSelectBot(bot, 'custom')}
         onOpenBotCatalog={() => setBotSelectModalOpen(true)}
+        onPlayFriend={() => {
+          setQuickStartOpen(false);
+          setLobbyModalOpen(true);
+        }}
         onStartGame={handleQuickStartGame}
       />
 
@@ -8754,6 +9703,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
           open={loginModalOpen}
           currentUser={firebaseUser}
           syncing={syncingCloud}
+          isActiveOnlineGame={isMultiplayerGame && !gameOverText}
           lastSyncAt={lastSyncAt}
           onSyncNow={() => void handleManualSyncNow()}
           onLoginSuccess={(u) => {
@@ -8767,6 +9717,9 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
               setupCompleted: Boolean(userProfile.setupCompleted && userProfile.username?.trim() && userProfile.username !== 'Player'),
             };
             setUserProfile(nextProfile);
+            if (nextProfile.username.trim()) {
+              setSettings((prev) => ({...prev, playerName: nextProfile.username.trim()}));
+            }
             if (!nextProfile.setupCompleted || !nextProfile.username.trim()) {
               setProfileEditorOpen(true);
             }
@@ -8781,12 +9734,97 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
             setIsLoggedIn(false);
             hasFetchedCloudForUidRef.current = null;
             localStorage.removeItem('shatranj_auth_logged_in');
+            localStorage.removeItem('shatranj_active_room_id');
+            setRejoinRoomId(null);
+            if (isMultiplayerGame) {
+              setIsMultiplayerGame(false);
+              setMultiplayerRoomId(null);
+              setMultiplayerRoom(null);
+            }
+            showAppToast('Signed out · Local games remain on this device.', 'info');
           }}
           onClose={() => setLoginModalOpen(false)}
         />
         </Suspense>
       )}
-      {backExitHintVisible && (
+
+      {/* Abandon Active Game Confirmation Modal */}
+      {abandonConfirmOpen && (
+        <div
+          className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => {
+            setAbandonConfirmOpen(false);
+            pendingQuickStartRef.current = null;
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Abandon current game"
+        >
+          <div
+            className="w-full max-w-xs rounded-3xl app-modal p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h2 className="font-display text-base font-bold">Start a new game?</h2>
+              <p className="text-xs app-muted leading-relaxed">
+                Your current game is still in progress. Starting a new one will leave it behind.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAbandonConfirmOpen(false);
+                  pendingQuickStartRef.current = null;
+                }}
+                className="min-h-[40px] rounded-xl app-card text-xs font-semibold hover:opacity-90"
+              >
+                Keep playing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const params = pendingQuickStartRef.current;
+                  pendingQuickStartRef.current = null;
+                  setAbandonConfirmOpen(false);
+                  if (params) executeQuickStartGame(params);
+                }}
+                className="min-h-[40px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors"
+              >
+                New game
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Global Lightweight Toast (supports Undo actions & feedback) */}
+      {appToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed left-1/2 -translate-x-1/2 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-[125] px-4 py-2.5 rounded-2xl text-xs font-medium shadow-lg flex items-center gap-3 max-w-[calc(100vw-2rem)] ${
+            appToast.kind === 'error'
+              ? 'bg-rose-600 text-white'
+              : appToast.kind === 'success'
+              ? 'bg-emerald-600 text-white'
+              : 'bg-neutral-900/95 text-white'
+          }`}
+        >
+          <span className="leading-snug">{appToast.message}</span>
+          {appToast.actionLabel && appToast.onAction && (
+            <button
+              type="button"
+              onClick={appToast.onAction}
+              className="shrink-0 font-bold underline underline-offset-2 text-white hover:opacity-85"
+            >
+              {appToast.actionLabel}
+            </button>
+          )}
+        </div>
+      )}
+
+      {backExitHintVisible && !appToast && (
         <div
           role="status"
           aria-live="polite"
@@ -8794,6 +9832,31 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         >
           Press back again to exit
         </div>
+      )}
+      {/* Screen-reader live move announcements */}
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {moveAnnouncement}
+      </div>
+
+      {/* Spoiler-free Retry Your Mistake Quiz Modal */}
+      {mistakeQuizOpen && (
+        <Suspense fallback={null}>
+          <MistakeQuizModal
+            open={mistakeQuizOpen}
+            moments={mistakeQuizMoments}
+            boardTheme={settings.boardTheme}
+            isDark={darkMode}
+            soundEnabled={settings.soundEnabled}
+            showCoordinates={settings.showCoordinates ?? true}
+            showLegalMoves={settings.showLegalMoves ?? true}
+            autoQueen={Boolean(settings.autoQueen)}
+            onClose={() => setMistakeQuizOpen(false)}
+            onComplete={() => completeDailyPlanStep('mistake')}
+            onOpenInAnalyze={(moment) => {
+              handleOpenMistakeMoment(moment.game, moment.ply);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

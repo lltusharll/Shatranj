@@ -319,6 +319,12 @@ export interface EngineSettings {
   soundEnabled: boolean;
   boardTheme: BoardThemeId;
   darkMode: boolean;
+  themeMode?: 'light' | 'dark' | 'system';
+  autoQueen?: boolean;
+  showCoordinates?: boolean;
+  showLegalMoves?: boolean;
+  keepScreenAwake?: boolean;
+  lowTimeSound?: boolean;
   showLiveTournaments: boolean;
   timeControl?: TimeControlConfig;
 }
@@ -342,6 +348,12 @@ export const DEFAULT_SETTINGS: EngineSettings = {
   soundEnabled: true,
   boardTheme: 'match',
   darkMode: true,
+  themeMode: 'dark',
+  autoQueen: false,
+  showCoordinates: true,
+  showLegalMoves: true,
+  keepScreenAwake: true,
+  lowTimeSound: true,
   showLiveTournaments: true,
   timeControl: TIME_CONTROL_PRESETS[0],
 };
@@ -401,6 +413,8 @@ export interface PartialGameState {
   resultReason?: string;
   updatedAt: string;
   isComplete: boolean;
+  opponentType?: 'engine' | 'pass_and_play';
+  passAndPlayViewMode?: 'tabletop' | 'auto_flip' | 'fixed';
   analyzedMoves?: AnalyzedMove[];
   summary?: GameSummaryStats;
 }

@@ -1,7 +1,8 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AlertTriangle, BarChart3, History, User} from 'lucide-react';
 import {hydrateGamesFromReviewCache} from '../chess/batchGameReview';
-import {MistakeFilters} from '../chess/mistakeAnalyzer';
+import {DailyPlanStep, DailyPlanStepId} from '../chess/dailyPlan';
+import {AnalyzedMistakeMoment, MistakeFilters} from '../chess/mistakeAnalyzer';
 import {computeComprehensiveAnalytics} from '../chess/playerAnalytics';
 import {
   buildBaseProfileFromSeed,
@@ -14,6 +15,7 @@ import {
 import {PlayerRating} from '../chess/rating';
 import {PuzzleStats, UserProfile} from '../chess/storage';
 import {AnalyzedMove, GameSummaryStats, SavedGame} from '../chess/types';
+import {DailyPlanCard} from './DailyPlanCard';
 import {GameMistakeReport, MistakeOpenContext} from './GameMistakeReport';
 import {OpeningPerformanceSection} from './MyProfileView';
 import {ProfileStatsSection} from './ProfileStatsSection';
@@ -39,6 +41,10 @@ interface InsightsViewProps {
   onToggleFilters: () => void;
   activeMomentId: string | null;
   onOpenMoment: (game: SavedGame, ply: number, context?: MistakeOpenContext) => void;
+  onStartRetryQuiz?: (moments: AnalyzedMistakeMoment[]) => void;
+  dailyPlanSteps?: DailyPlanStep[];
+  dailyPlanStreak?: number;
+  onSelectDailyPlanStep?: (stepId: DailyPlanStepId) => void;
   onOpenGamesHub: (scope?: 'app' | 'online') => void;
   onOpenProfileEditor: () => void;
   onMergeSavedGames?: (games: SavedGame[]) => void;
@@ -66,6 +72,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   onToggleFilters,
   activeMomentId,
   onOpenMoment,
+  onStartRetryQuiz,
+  dailyPlanSteps,
+  dailyPlanStreak = 0,
+  onSelectDailyPlanStep,
   onOpenGamesHub,
   onOpenProfileEditor,
   onMergeSavedGames,
@@ -270,6 +280,14 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         </div>
       </div>
 
+      {dailyPlanSteps && onSelectDailyPlanStep && (
+        <DailyPlanCard
+          steps={dailyPlanSteps}
+          streak={dailyPlanStreak}
+          onSelectStep={onSelectDailyPlanStep}
+        />
+      )}
+
       {/* Primary Segmented Switch: Mistakes | Stats */}
       <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl app-surface-subtle max-w-sm">
         <button
@@ -315,6 +333,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
           onToggleFilters={onToggleFilters}
           activeMomentId={activeMomentId}
           onOpenMoment={onOpenMoment}
+          onStartRetryQuiz={onStartRetryQuiz}
           onGoToReviewOnline={() => onOpenGamesHub(onlineSeed ? 'online' : 'app')}
         />
       ) : (

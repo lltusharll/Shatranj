@@ -1,4 +1,5 @@
 // Lightweight synthesized Web Audio API chess sound effects — zero external files, offline-ready.
+import {triggerHaptic} from './haptics';
 
 let audioCtx: AudioContext | null = null;
 
@@ -20,10 +21,11 @@ function getCtx(): AudioContext | null {
   return audioCtx;
 }
 
-export type SoundKind = 'move' | 'capture' | 'castle' | 'check' | 'promote' | 'end' | 'brilliant' | 'blunder' | 'puzzle-ok' | 'puzzle-fail';
+export type SoundKind = 'move' | 'capture' | 'castle' | 'check' | 'promote' | 'end' | 'brilliant' | 'blunder' | 'puzzle-ok' | 'puzzle-fail' | 'low-time';
 
 export function playChessSound(kind: SoundKind, enabled = true): void {
   if (!enabled) return;
+  triggerHaptic(kind, true);
   const ctx = getCtx();
   if (!ctx) return;
 
@@ -93,6 +95,9 @@ export function playChessSound(kind: SoundKind, enabled = true): void {
       break;
     case 'puzzle-fail':
       tone(330, 250, 0.12, 0.09, 'triangle', 0);
+      break;
+    case 'low-time':
+      tone(880, 620, 0.025, 0.055, 'sine', 0);
       break;
   }
 }

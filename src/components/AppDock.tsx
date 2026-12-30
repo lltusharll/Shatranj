@@ -26,15 +26,18 @@ export const AppDock: React.FC<AppDockProps> = React.memo(({
     id: AppTab;
     label: string;
     icon: React.ReactNode;
+    mobileHidden?: boolean;
   }> = [
     {id: 'play', label: 'Play', icon: <Swords className="w-[18px] h-[18px]" />},
     {id: 'analyze', label: 'Analyze', icon: <Sparkles className="w-[18px] h-[18px]" />},
     {id: 'insights', label: 'Insights', icon: <BarChart3 className="w-[18px] h-[18px]" />},
-    {id: 'training', label: 'Training', icon: <GraduationCap className="w-[18px] h-[18px]" />},
+    {id: 'training', label: 'Training', icon: <GraduationCap className="w-[18px] h-[18px]" />, mobileHidden: true},
     {id: 'puzzles', label: 'Puzzles', icon: <Puzzle className="w-[18px] h-[18px]" />},
-    {id: 'feed', label: 'Feed', icon: <Newspaper className="w-[18px] h-[18px]" />},
+    {id: 'feed', label: 'Feed', icon: <Newspaper className="w-[18px] h-[18px]" />, mobileHidden: true},
     {id: 'more', label: 'More', icon: <List className="w-[18px] h-[18px]" />},
   ];
+
+  const isMobileMoreTab = activeTab === 'training' || activeTab === 'feed';
 
   const isSideDesktop = dockPosition === 'left' || dockPosition === 'right';
 
@@ -60,24 +63,34 @@ export const AppDock: React.FC<AppDockProps> = React.memo(({
     <nav aria-label="Primary navigation dock" className={navPositionClass}>
       <div className={containerClass}>
         {items.map((item) => {
-          const isActive =
+          const isDesktopActive =
             item.id === 'more'
               ? activeTab === 'more' || hasActiveMoreTool
               : activeTab === item.id && !hasActiveMoreTool;
+          const isMobileActive =
+            item.id === 'more'
+              ? activeTab === 'more' || hasActiveMoreTool || isMobileMoreTab
+              : isDesktopActive;
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => onSelectTab(item.id)}
-              aria-current={isActive ? 'page' : undefined}
+              aria-current={isDesktopActive ? 'page' : undefined}
               title={item.label}
-              className={`app-dock-item relative min-w-[46px] sm:min-w-[60px] min-h-[46px] sm:min-h-[48px] ${
-                isSideDesktop ? 'md:min-w-[62px] md:min-h-[52px] md:px-2' : 'px-1.5 sm:px-2.5'
-              } px-1.5 sm:px-2.5 py-1.5 rounded-[16px] flex flex-col items-center justify-center gap-0.5 whitespace-nowrap shrink-0`}
+              className={`app-dock-item relative min-w-[58px] sm:min-w-[62px] min-h-[48px] ${
+                isSideDesktop ? 'md:min-w-[62px] md:min-h-[52px] md:px-2' : 'px-2 sm:px-2.5'
+              } px-2 sm:px-2.5 py-1.5 rounded-[16px] ${
+                item.mobileHidden ? 'hidden md:flex' : 'flex'
+              } flex-col items-center justify-center gap-0.5 whitespace-nowrap shrink-0`}
               style={
-                isActive
+                isDesktopActive
                   ? {
                       backgroundColor: 'var(--app-primary-soft)',
+                      color: 'var(--app-primary)',
+                    }
+                  : item.id === 'more' && isMobileActive
+                  ? {
                       color: 'var(--app-primary)',
                     }
                   : {
@@ -88,17 +101,19 @@ export const AppDock: React.FC<AppDockProps> = React.memo(({
               {item.icon}
               <span
                 className={`text-[10px] leading-none tracking-tight ${
-                  isActive ? 'font-bold' : 'font-medium'
+                  isDesktopActive || (item.id === 'more' && isMobileActive) ? 'font-bold' : 'font-medium'
                 }`}
               >
                 {item.label}
               </span>
               <span
                 aria-hidden="true"
-                className={dotPositionClass}
+                className={`${dotPositionClass} ${
+                  item.id === 'more' && isMobileActive && !isDesktopActive ? 'md:hidden' : ''
+                }`}
                 style={{
                   backgroundColor: 'var(--app-primary)',
-                  opacity: isActive ? 1 : 0,
+                  opacity: isDesktopActive || (item.id === 'more' && isMobileActive) ? 1 : 0,
                 }}
               />
             </button>

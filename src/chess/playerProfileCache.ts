@@ -340,9 +340,29 @@ function readCacheMap(): Record<string, FullPlayerProfile> {
   }
 }
 
+const cacheListeners = new Set<() => void>();
+
+export function subscribeCachedProfiles(listener: () => void): () => void {
+  cacheListeners.add(listener);
+  return () => {
+    cacheListeners.delete(listener);
+  };
+}
+
+function notifyCacheListeners(): void {
+  cacheListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // ignore subscriber error
+    }
+  });
+}
+
 function writeCacheMap(map: Record<string, FullPlayerProfile>): void {
   try {
     localStorage.setItem(PLAYER_PROFILES_CACHE_KEY, JSON.stringify(map));
+    notifyCacheListeners();
   } catch {
     // If localStorage is tight, trim oldest non-top25 recent games arrays and retry
     try {
@@ -356,6 +376,7 @@ function writeCacheMap(map: Record<string, FullPlayerProfile>): void {
         };
       }
       localStorage.setItem(PLAYER_PROFILES_CACHE_KEY, JSON.stringify(compact));
+      notifyCacheListeners();
     } catch {
       // give up silently
     }

@@ -8,6 +8,7 @@ import {
   signInWithPopup,
   getRedirectResult,
   signOut,
+  deleteUser,
   onAuthStateChanged,
   User as FirebaseUser,
 } from 'firebase/auth';
@@ -27,6 +28,7 @@ import {
   onSnapshot,
   orderBy,
   runTransaction,
+  writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type {SavedGame} from './types';
@@ -73,8 +75,22 @@ export function handleFirestoreError(
   return errInfo;
 }
 
-// Verify Firestore connection once at boot
+// Verify Firestore connection once at boot (skip if user explicitly chose Offline mode)
+function isExplicitOfflineMode(): boolean {
+  try {
+    if (typeof window === 'undefined') return false;
+    if (!navigator.onLine) return true;
+    const raw = window.localStorage.getItem('shatranj_user_profile_v1');
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as {preferredMode?: string};
+    return parsed?.preferredMode === 'offline';
+  } catch {
+    return false;
+  }
+}
+
 async function testConnection() {
+  if (isExplicitOfflineMode()) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -173,7 +189,16 @@ export interface CloudUserBundle {
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function generateRoomCode(len = 6): string {
+  const cryptoApi = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
   let out = '';
+  if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
+    const buf = new Uint8Array(len);
+    cryptoApi.getRandomValues(buf);
+    for (let i = 0; i < len; i++) {
+      out += ROOM_ALPHABET[buf[i] % ROOM_ALPHABET.length];
+    }
+    return out;
+  }
   for (let i = 0; i < len; i++) {
     out += ROOM_ALPHABET[Math.floor(Math.random() * ROOM_ALPHABET.length)];
   }
@@ -181,7 +206,22 @@ function generateRoomCode(len = 6): string {
 }
 
 function stripUndefined<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value));
+  const clean = (v: unknown): unknown => {
+    if (v === null || typeof v !== 'object') {
+      if (typeof v === 'number' && !Number.isFinite(v)) return null;
+      return v;
+    }
+    if (v instanceof Date) return v.toISOString();
+    if (Array.isArray(v)) {
+      return v.map((item) => (item === undefined ? null : clean(item)));
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      if (val !== undefined) out[k] = clean(val);
+    }
+    return out;
+  };
+  return clean(value) as T;
 }
 
 function clampStr(v: unknown, maxLen: number): string {
@@ -519,17 +559,55 @@ export async function saveUserDataToCloud(
   }
 }
 
-export async function saveGameToCloud(uid: string, game: SavedGame): Promise<void> {
+export async function saveGameToCloud(uid: string, game: SavedGame): Promise<boolean> {
   const cleanUid = uid.trim();
-  if (!cleanUid || !auth.currentUser || auth.currentUser.uid !== cleanUid || !game?.id || !game?.pgn) return;
+  if (!cleanUid || !auth.currentUser || auth.currentUser.uid !== cleanUid || !game?.id || !game?.pgn) return false;
   const docObj = sanitizeSavedGameForCloud(game);
   const gameDocId = String(docObj.id);
   const path = `users/${cleanUid}/games/${gameDocId}`;
   try {
     await setDoc(doc(db, 'users', cleanUid, 'games', gameDocId), docObj);
+    return true;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+    return false;
   }
+}
+
+export async function saveGamesBatchToCloud(
+  uid: string,
+  games: SavedGame[]
+): Promise<{syncedIds: string[]; failed: number}> {
+  const cleanUid = uid.trim();
+  if (!cleanUid || !auth.currentUser || auth.currentUser.uid !== cleanUid) {
+    return {syncedIds: [], failed: games.length};
+  }
+  const valid = games.filter((g) => g?.id && g?.pgn);
+  if (valid.length === 0) return {syncedIds: [], failed: 0};
+
+  const syncedIds: string[] = [];
+  let failed = 0;
+  const CHUNK_SIZE = 200;
+
+  for (let i = 0; i < valid.length; i += CHUNK_SIZE) {
+    const chunk = valid.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    const chunkIds: string[] = [];
+    for (const game of chunk) {
+      const docObj = sanitizeSavedGameForCloud(game);
+      const gameDocId = String(docObj.id);
+      batch.set(doc(db, 'users', cleanUid, 'games', gameDocId), docObj);
+      chunkIds.push(gameDocId);
+    }
+    try {
+      await batch.commit();
+      syncedIds.push(...chunkIds);
+    } catch (err) {
+      failed += chunk.length;
+      handleFirestoreError(err, OperationType.WRITE, `users/${cleanUid}/games (batch ${chunk.length})`);
+    }
+  }
+  return {syncedIds, failed};
 }
 
 export async function deleteGameFromCloud(uid: string, gameId: string): Promise<void> {
@@ -549,8 +627,13 @@ export async function deleteAllGamesFromCloud(uid: string): Promise<void> {
   if (!cleanUid || !auth.currentUser || auth.currentUser.uid !== cleanUid) return;
   const colPath = `users/${cleanUid}/games`;
   try {
-    const snap = await getDocs(query(collection(db, 'users', cleanUid, 'games'), limit(200)));
-    await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+    // Loop in pages of 200 so accounts with >200 games are fully cleared
+    for (let page = 0; page < 25; page++) {
+      const snap = await getDocs(query(collection(db, 'users', cleanUid, 'games'), limit(200)));
+      if (snap.empty) break;
+      await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+      if (snap.size < 200) break;
+    }
     // Also clear any legacy inline savedGames array on /users/{uid}
     await setDoc(
       doc(db, 'users', cleanUid),
@@ -559,6 +642,54 @@ export async function deleteAllGamesFromCloud(uid: string): Promise<void> {
     );
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, colPath);
+  }
+}
+
+export async function deleteAccountAndCloudData(uid: string): Promise<{
+  ok: boolean;
+  requiresRecentLogin?: boolean;
+  message?: string;
+}> {
+  const cleanUid = uid.trim();
+  const user = auth.currentUser;
+  if (!cleanUid || !user || user.uid !== cleanUid) {
+    return {ok: false, message: 'No matching signed-in account found.'};
+  }
+  try {
+    // 1. Delete all saved game docs in subcollection
+    for (let page = 0; page < 25; page++) {
+      const snap = await getDocs(query(collection(db, 'users', cleanUid, 'games'), limit(200)));
+      if (snap.empty) break;
+      await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+      if (snap.size < 200) break;
+    }
+    // 2. Delete private user profile doc and public presence doc
+    await deleteDoc(doc(db, 'users', cleanUid)).catch((err) => {
+      handleFirestoreError(err, OperationType.DELETE, `users/${cleanUid}`);
+    });
+    await deleteDoc(doc(db, 'presence', cleanUid)).catch((err) => {
+      handleFirestoreError(err, OperationType.DELETE, `presence/${cleanUid}`);
+    });
+    // 3. Delete the Firebase Auth account (and native auth session if applicable)
+    await deleteUser(user);
+    if (Capacitor.isNativePlatform()) {
+      await FirebaseAuthentication.signOut().catch(() => undefined);
+    }
+    return {ok: true};
+  } catch (err: any) {
+    const code = String(err?.code || '');
+    if (code === 'auth/requires-recent-login') {
+      return {
+        ok: false,
+        requiresRecentLogin: true,
+        message: 'Your cloud data was deleted. For security, please sign out and sign in again to remove the Google login link.',
+      };
+    }
+    handleFirestoreError(err, OperationType.DELETE, `users/${cleanUid}`);
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Could not delete account right now.',
+    };
   }
 }
 

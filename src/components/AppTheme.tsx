@@ -1,5 +1,5 @@
 import React, {createContext, useContext, useEffect, useMemo, useRef, useState} from 'react';
-import {Check, Grid, Layers, Moon, Palette, PanelBottom, PanelLeft, PanelRight, RotateCcw, Sun, X} from 'lucide-react';
+import {Check, Grid, Layers, Monitor, Moon, Palette, PanelBottom, PanelLeft, PanelRight, RotateCcw, Sun, X} from 'lucide-react';
 import {BOARD_THEMES, BoardThemeId, resolveBoardTheme} from '../chess/types';
 
 export type SurfaceMode = 'solid' | 'glass';
@@ -399,6 +399,8 @@ interface ThemeStudioPopoverProps {
   onClose: () => void;
   boardTheme?: BoardThemeId;
   onChangeBoardTheme?: (id: BoardThemeId) => void;
+  themeMode?: 'light' | 'dark' | 'system';
+  onChangeThemeMode?: (mode: 'light' | 'dark' | 'system') => void;
 }
 
 const QUICK_PRIMARY_SWATCHES = ['#4f7a65', '#3f7c78', '#5a7355', '#4d648d', '#8a6240', '#7a5c7e'];
@@ -413,8 +415,11 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
   onClose,
   boardTheme = 'slate',
   onChangeBoardTheme,
+  themeMode,
+  onChangeThemeMode,
 }) => {
   const {theme, darkMode, setTheme, applyPreset, resetTheme, onToggleDark, cssVars} = useAppTheme();
+  const activeMode: 'light' | 'dark' | 'system' = themeMode ?? (darkMode ? 'dark' : 'light');
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -473,50 +478,56 @@ export const ThemeStudioPopover: React.FC<ThemeStudioPopoverProps> = ({
         </div>
       </div>
 
-      {/* Mode & Surface style: Light/Dark + Solid/Glass */}
-      <div className="grid grid-cols-2 gap-2">
-        <div className="p-1 rounded-xl flex items-center gap-1 app-surface-subtle" role="group" aria-label="Color appearance">
-          <button
-            type="button"
-            onClick={() => {
-              if (darkMode) onToggleDark();
-            }}
-            className="flex-1 min-h-[32px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 transition-all"
-            style={
-              !darkMode
-                ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
-                : {color: 'var(--app-muted)'}
-            }
-          >
-            <Sun className="w-3.5 h-3.5" />
-            <span>Light</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (!darkMode) onToggleDark();
-            }}
-            className="flex-1 min-h-[32px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 transition-all"
-            style={
-              darkMode
-                ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
-                : {color: 'var(--app-muted)'}
-            }
-          >
-            <Moon className="w-3.5 h-3.5" />
-            <span>Dark</span>
-          </button>
+      {/* Appearance: Light / Dark / System */}
+      <div className="space-y-2">
+        <div className="p-1 rounded-xl grid grid-cols-3 gap-1 app-surface-subtle" role="group" aria-label="Color appearance">
+          {(
+            [
+              {id: 'light', label: 'Light', icon: <Sun className="w-3.5 h-3.5" />},
+              {id: 'dark', label: 'Dark', icon: <Moon className="w-3.5 h-3.5" />},
+              {id: 'system', label: 'System', icon: <Monitor className="w-3.5 h-3.5" />},
+            ] as const
+          ).map((opt) => {
+            const active = activeMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  if (onChangeThemeMode) {
+                    onChangeThemeMode(opt.id);
+                  } else if (opt.id === 'light' && darkMode) {
+                    onToggleDark();
+                  } else if (opt.id === 'dark' && !darkMode) {
+                    onToggleDark();
+                  }
+                }}
+                className="min-h-[34px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all"
+                style={
+                  active
+                    ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                    : {color: 'var(--app-muted)'}
+                }
+              >
+                {opt.icon}
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="p-1 rounded-xl flex items-center gap-1 app-surface-subtle" role="group" aria-label="Surface style">
+        {/* Surface style: Solid / Glass */}
+        <div className="p-1 rounded-xl grid grid-cols-2 gap-1 app-surface-subtle" role="group" aria-label="Surface style">
           {(['solid', 'glass'] as const).map((mode) => {
             const active = theme.surfaceMode === mode;
             return (
               <button
                 key={mode}
                 type="button"
+                aria-pressed={active}
                 onClick={() => setTheme({surfaceMode: mode})}
-                className="flex-1 min-h-[32px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 transition-all"
+                className="min-h-[32px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 transition-all"
                 style={
                   active
                     ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}

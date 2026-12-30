@@ -1,13 +1,17 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   Camera,
+  CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Cloud,
   CloudOff,
   Download,
   Edit3,
   ExternalLink,
+  HardDrive,
   Loader2,
   Play,
   RefreshCw,
@@ -19,6 +23,8 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import type {User as FirebaseUser} from 'firebase/auth';
+import {fetchUserDataFromCloud, signInWithGoogle} from '../chess/firebaseSync';
 import {COUNTRY_OPTIONS, getFederationInfo} from '../chess/countries';
 import {
   reviewSavedGameWithEngine,
@@ -126,17 +132,56 @@ interface ProfileEditorModalProps {
   open: boolean;
   profile: UserProfile;
   isOnboarding?: boolean;
+  currentUser?: FirebaseUser | null;
+  onGoogleAuthComplete?: (user: FirebaseUser, hasExistingCloudProfile: boolean) => void;
   onSave: (next: UserProfile) => void;
   onClose: () => void;
+}
+
+function formatOnboardingAuthError(err: unknown): string {
+  const obj = err as {code?: string; message?: string} | null;
+  const code = String(obj?.code || '');
+  const msg = String(obj?.message || '');
+  if (code === 'auth/unauthorized-domain') {
+    return `This domain (${window.location.hostname}) isn't authorized in Firebase Auth yet.`;
+  }
+  if (
+    code === 'CREDENTIAL_NOT_AVAILABLE' ||
+    msg.includes('Account reauth failed') ||
+    msg.includes('[16]') ||
+    msg.includes('No credentials available')
+  ) {
+    return 'Google Sign-In could not find an authorized credential on this Android device.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'No internet connection right now. You can continue locally and sign in anytime later.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'The sign-in popup was blocked by your browser. Allow popups or continue locally.';
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'Sign-in was cancelled. Try again or continue locally.';
+  }
+  return msg || 'Could not sign in with Google right now. You can continue locally instead.';
 }
 
 export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
   open,
   profile,
   isOnboarding = false,
+  currentUser = null,
+  onGoogleAuthComplete,
   onSave,
   onClose,
 }) => {
+  const [step, setStep] = useState<'choice' | 'profile'>(() =>
+    isOnboarding && !currentUser ? 'choice' : 'profile'
+  );
+  const [showOptional, setShowOptional] = useState<boolean>(!isOnboarding);
+  const [googleBusy, setGoogleBusy] = useState<boolean>(false);
+  const [googleError, setGoogleError] = useState<string | null>(null);
+  const [signedInUser, setSignedInUser] = useState<FirebaseUser | null>(currentUser);
+
   const [username, setUsername] = useState(profile.username);
   const [chessCom, setChessCom] = useState(profile.chessComUsername ?? '');
   const [lichess, setLichess] = useState(profile.lichessUsername ?? '');
@@ -152,17 +197,97 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setUsername(profile.username);
+    setSignedInUser(currentUser);
+    setStep(isOnboarding && !currentUser ? 'choice' : 'profile');
+    setShowOptional(!isOnboarding);
+    setGoogleBusy(false);
+    setGoogleError(null);
+    setUsername(
+      profile.username && profile.username !== 'Player'
+        ? profile.username
+        : currentUser?.displayName || profile.username || ''
+    );
     setChessCom(profile.chessComUsername ?? '');
     setLichess(profile.lichessUsername ?? '');
     setCountry(profile.country ?? '');
     setBio(profile.bio ?? '');
     setPreferredMode(profile.preferredMode ?? 'online');
-    setAvatarDataUrl(profile.avatarDataUrl);
+    setAvatarDataUrl(profile.avatarDataUrl || currentUser?.photoURL || undefined);
     setError('');
-  }, [open, profile]);
+  }, [open, profile, isOnboarding, currentUser]);
+
+  const handleSkipOnboarding = useCallback(() => {
+    if (googleBusy) return;
+    if (isOnboarding) {
+      onSave({
+        ...profile,
+        username: username.trim() || signedInUser?.displayName || profile.username || 'Player',
+        avatarDataUrl: avatarDataUrl || signedInUser?.photoURL || undefined,
+        preferredMode,
+        setupCompleted: true,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    onClose();
+  }, [avatarDataUrl, googleBusy, isOnboarding, onClose, onSave, preferredMode, profile, signedInUser, username]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        handleSkipOnboarding();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, handleSkipOnboarding]);
 
   if (!open) return null;
+
+  const handleGoogleContinue = async () => {
+    if (googleBusy) return;
+    setGoogleBusy(true);
+    setGoogleError(null);
+    try {
+      const user = await signInWithGoogle();
+      if (!user) {
+        setGoogleError('Sign-in was cancelled. Try again or continue locally.');
+        return;
+      }
+      setSignedInUser(user);
+      // Check if an existing cloud profile can be restored directly
+      let hasExistingCloudProfile = false;
+      try {
+        const cloud = await fetchUserDataFromCloud(user.uid);
+        const cloudName = String(cloud?.profile?.username || '').trim();
+        if (cloud && cloudName && cloudName !== 'Player') {
+          hasExistingCloudProfile = true;
+        }
+      } catch {
+        // Proceed to Step 2 with Google details pre-filled if cloud check fails
+      }
+      if (hasExistingCloudProfile) {
+        onGoogleAuthComplete?.(user, true);
+        onClose();
+        return;
+      }
+      onGoogleAuthComplete?.(user, false);
+      setUsername((prev) => (prev.trim() && prev !== 'Player' ? prev : user.displayName || ''));
+      setAvatarDataUrl((prev) => prev || user.photoURL || undefined);
+      setPreferredMode('online');
+      setStep('profile');
+    } catch (err) {
+      setGoogleError(formatOnboardingAuthError(err));
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleLocalContinue = () => {
+    setGoogleError(null);
+    setStep('profile');
+  };
 
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -199,225 +324,390 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
     onClose();
   };
 
-  const handleSkipOnboarding = () => {
-    if (isOnboarding) {
-      onSave({
-        ...profile,
-        username: username.trim() || profile.username || 'Player',
-        preferredMode,
-        setupCompleted: true,
-        updatedAt: new Date().toISOString(),
-      });
-    }
-    onClose();
-  };
+  const isLocalFallbackNote = !signedInUser && isOnboarding;
 
   return (
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] bg-black/50 backdrop-blur-[2px]"
       onClick={handleSkipOnboarding}
+      role="dialog"
+      aria-modal="true"
+      aria-label={isOnboarding ? 'Welcome to Shatranj' : 'Edit profile'}
     >
-      <form
-        onSubmit={handleSubmit}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-3xl app-modal p-5 space-y-4 max-h-[92dvh] overflow-y-auto thin-scroll"
-      >
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h2 className="font-display text-base font-bold">
-              {isOnboarding ? 'Welcome to Shatranj' : 'Edit profile'}
-            </h2>
-            <p className="text-xs app-muted mt-0.5">
-              {isOnboarding
-                ? 'Choose Online or Offline mode and set up your player profile.'
-                : 'Track your app games and optionally link Chess.com or Lichess.'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleSkipOnboarding}
-            aria-label="Close"
-            className="p-1.5 rounded-lg app-muted app-hover"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="flex items-center gap-3.5">
-          {avatarDataUrl ? (
-            <img
-              src={avatarDataUrl}
-              alt="Profile"
-              className="w-16 h-16 rounded-2xl object-cover shrink-0 border app-border"
-            />
-          ) : (
-            <div
-              className="w-16 h-16 rounded-2xl shrink-0 app-accent-soft font-display text-xl font-bold flex items-center justify-center"
-              style={{color: 'var(--app-primary)'}}
+      {step === 'choice' ? (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-sm rounded-3xl app-modal p-6 space-y-5 max-h-[92dvh] overflow-y-auto thin-scroll"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="font-display text-lg font-bold tracking-tight">
+                Welcome to Shatranj
+              </h2>
+              <p className="text-xs app-muted mt-1 leading-relaxed">
+                Choose how you’d like to get started. You can always switch or connect later in Profile.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleSkipOnboarding}
+              aria-label="Skip setup"
+              className="p-1.5 rounded-lg app-muted app-hover shrink-0"
             >
-              {getInitials(username || 'You')}
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => void handleGoogleContinue()}
+              disabled={googleBusy}
+              className="w-full p-3.5 rounded-2xl app-card border text-left transition-all hover:opacity-90 disabled:opacity-60 flex items-center gap-3.5"
+              style={{borderColor: 'var(--app-primary-border)'}}
+            >
+              <span className="w-10 h-10 rounded-xl bg-white shadow-sm flex items-center justify-center shrink-0">
+                {googleBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-slate-700" />
+                ) : (
+                  <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                    />
+                  </svg>
+                )}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold">
+                  {googleBusy ? 'Signing in with Google…' : 'Continue with Google'}
+                </div>
+                <div className="text-[11px] app-muted leading-snug mt-0.5">
+                  Sync games, rating &amp; puzzles across devices and play friends online.
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 app-muted shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleLocalContinue}
+              disabled={googleBusy}
+              className="w-full p-3.5 rounded-2xl app-card border app-border-subtle text-left transition-all hover:opacity-90 disabled:opacity-60 flex items-center gap-3.5"
+            >
+              <span
+                className="w-10 h-10 rounded-xl app-accent-soft flex items-center justify-center shrink-0"
+                style={{color: 'var(--app-primary)'}}
+              >
+                <HardDrive className="w-5 h-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold">Set up locally</div>
+                <div className="text-[11px] app-muted leading-snug mt-0.5">
+                  No account needed. Everything stays safely on this device.
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 app-muted shrink-0" />
+            </button>
+          </div>
+
+          {googleError && (
+            <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 p-3 space-y-2">
+              <div className="flex items-start gap-2 text-xs text-rose-600 dark:text-rose-400">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="leading-snug">{googleError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleLocalContinue}
+                className="text-xs font-semibold underline app-accent-text"
+              >
+                Continue locally instead →
+              </button>
             </div>
           )}
-          <div className="space-y-1.5">
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*"
-              onChange={(e) => void handlePhotoChange(e)}
-              className="hidden"
-            />
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                disabled={uploading}
-                className="min-h-[34px] px-3 rounded-lg app-card text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-85 transition-opacity"
-              >
-                <Camera className="w-3.5 h-3.5" />
-                <span>{uploading ? 'Processing…' : avatarDataUrl ? 'Change photo' : 'Add photo'}</span>
-              </button>
-              {avatarDataUrl && (
+
+          <div className="pt-1 flex justify-center">
+            <button
+              type="button"
+              onClick={handleSkipOnboarding}
+              disabled={googleBusy}
+              className="min-h-[36px] px-4 rounded-xl text-xs font-semibold app-muted app-hover transition-colors disabled:opacity-50"
+            >
+              Skip &amp; play now
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form
+          onSubmit={handleSubmit}
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-md rounded-3xl app-modal flex flex-col max-h-[92dvh] overflow-hidden"
+        >
+          {/* Sticky Header */}
+          <div className="shrink-0 flex items-start justify-between gap-2 px-5 pt-5 pb-3 border-b app-border-subtle">
+            <div className="flex items-start gap-2 min-w-0">
+              {isOnboarding && !signedInUser && (
                 <button
                   type="button"
-                  onClick={() => setAvatarDataUrl(undefined)}
-                  aria-label="Remove photo"
-                  className="min-h-[34px] min-w-[34px] rounded-lg inline-flex items-center justify-center app-muted hover:text-rose-500 hover:bg-rose-500/10"
+                  onClick={() => setStep('choice')}
+                  aria-label="Back to sign-in options"
+                  className="mt-0.5 p-1.5 -ml-1.5 rounded-lg app-muted app-hover shrink-0"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <ArrowLeft className="w-4 h-4" />
                 </button>
               )}
+              <div className="min-w-0">
+                <h2 className="font-display text-base font-bold">
+                  {isOnboarding ? 'Set up your profile' : 'Edit profile'}
+                </h2>
+                <p className="text-xs app-muted mt-0.5">
+                  {isOnboarding
+                    ? 'Pick a display name and your preferred mode.'
+                    : 'Track your app games and optionally link Chess.com or Lichess.'}
+                </p>
+              </div>
             </div>
-            <p className="text-[11px] app-muted">Stored locally on your device (auto-resized).</p>
-          </div>
-        </div>
-
-        <div className="space-y-3">
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold app-muted">Username *</span>
-            <input
-              type="text"
-              value={username}
-              onChange={(e) => {
-                setUsername(e.target.value);
-                if (error) setError('');
-              }}
-              placeholder="e.g. Tushar"
-              className="w-full min-h-[40px] px-3 rounded-xl app-input text-sm"
-            />
-          </label>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold app-muted">Chess.com username</span>
-              <input
-                type="text"
-                value={chessCom}
-                onChange={(e) => setChessCom(e.target.value)}
-                placeholder="Optional"
-                autoCapitalize="none"
-                className="w-full min-h-[40px] px-3 rounded-xl app-input text-sm font-mono"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold app-muted">Lichess username</span>
-              <input
-                type="text"
-                value={lichess}
-                onChange={(e) => setLichess(e.target.value)}
-                placeholder="Optional"
-                autoCapitalize="none"
-                className="w-full min-h-[40px] px-3 rounded-xl app-input text-sm font-mono"
-              />
-            </label>
-          </div>
-
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold app-muted">Country</span>
-            <select
-              value={country}
-              onChange={(e) => setCountry(e.target.value)}
-              className="w-full min-h-[40px] px-3 rounded-xl app-input text-sm"
+            <button
+              type="button"
+              onClick={handleSkipOnboarding}
+              aria-label="Close"
+              className="p-1.5 rounded-lg app-muted app-hover shrink-0"
             >
-              <option value="">Select country (optional)</option>
-              {COUNTRY_OPTIONS.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold app-muted">Short note / goal</span>
-            <input
-              type="text"
-              value={bio}
-              onChange={(e) => setBio(e.target.value)}
-              placeholder="e.g. Working on blindfold calculation"
-              maxLength={90}
-              className="w-full min-h-[40px] px-3 rounded-xl app-input text-sm"
-            />
-          </label>
-          {/* Mode Selection: Online vs Offline */}
-          <div className="space-y-1.5 pt-1">
-            <span className="text-xs font-semibold app-muted block">
-              App connection mode
-            </span>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setPreferredMode('online')}
-                className={`p-2.5 rounded-xl border text-left transition-colors ${
-                  preferredMode === 'online' ? 'app-accent-soft' : 'app-card hover:opacity-85'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Wifi className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
-                  <span>Online mode</span>
-                </div>
-                <div className="text-[10.5px] app-muted mt-0.5 leading-snug">
-                  Live FIDE boards, Top 25 sync &amp; online feeds
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreferredMode('offline')}
-                className={`p-2.5 rounded-xl border text-left transition-colors ${
-                  preferredMode === 'offline'
-                    ? 'border-amber-500 bg-amber-500/10'
-                    : 'app-card hover:opacity-85'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <WifiOff className="w-3.5 h-3.5 text-amber-500" />
-                  <span>Offline mode</span>
-                </div>
-                <div className="text-[10.5px] app-muted mt-0.5 leading-snug">
-                  100% local Stockfish, practice &amp; puzzles
-                </div>
-              </button>
-            </div>
+              <X className="w-4 h-4" />
+            </button>
           </div>
-        </div>
 
-        {error && <p className="text-xs text-rose-500">{error}</p>}
+          {/* Scrollable Form Body */}
+          <div className="flex-1 overflow-y-auto thin-scroll px-5 py-4 space-y-4">
+            {isOnboarding && signedInUser && (
+              <div className="flex items-center gap-2 px-3 py-2 rounded-xl app-accent-soft text-xs">
+                <CheckCircle2 className="w-4 h-4 shrink-0" style={{color: 'var(--app-primary)'}} />
+                <span className="truncate">
+                  Signed in as <strong>{signedInUser.email || signedInUser.displayName}</strong>
+                </span>
+              </div>
+            )}
 
-        <div className="flex items-center justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={handleSkipOnboarding}
-            className="min-h-[40px] px-3.5 rounded-xl text-xs font-semibold app-muted app-hover"
-          >
-            {isOnboarding ? 'Skip for now' : 'Cancel'}
-          </button>
-          <button
-            type="submit"
-            className="min-h-[40px] px-4 rounded-xl app-primary-btn text-xs font-semibold transition-colors"
-          >
-            {isOnboarding ? 'Save & Start' : 'Save profile'}
-          </button>
-        </div>
-      </form>
+            <div className="flex items-center gap-3.5">
+              {avatarDataUrl ? (
+                <img
+                  src={avatarDataUrl}
+                  alt="Profile"
+                  className="w-16 h-16 rounded-2xl object-cover shrink-0 border app-border"
+                />
+              ) : (
+                <div
+                  className="w-16 h-16 rounded-2xl shrink-0 app-accent-soft font-display text-xl font-bold flex items-center justify-center"
+                  style={{color: 'var(--app-primary)'}}
+                >
+                  {getInitials(username || 'You')}
+                </div>
+              )}
+              <div className="space-y-1.5">
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => void handlePhotoChange(e)}
+                  className="hidden"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    disabled={uploading}
+                    className="min-h-[34px] px-3 rounded-lg app-card text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-85 transition-opacity"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{uploading ? 'Processing…' : avatarDataUrl ? 'Change photo' : 'Add photo'}</span>
+                  </button>
+                  {avatarDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setAvatarDataUrl(undefined)}
+                      aria-label="Remove photo"
+                      className="min-h-[34px] min-w-[34px] rounded-lg inline-flex items-center justify-center app-muted hover:text-rose-500 hover:bg-rose-500/10"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] app-muted">
+                  Custom uploaded photos stay on this device (auto-resized).
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold app-muted">Display name *</span>
+                <input
+                  type="text"
+                  value={username}
+                  maxLength={32}
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    if (error) setError('');
+                  }}
+                  placeholder="e.g. Tushar"
+                  autoFocus={step === 'profile' && !isOnboarding}
+                  className="w-full min-h-[42px] px-3 rounded-xl app-input text-sm"
+                />
+              </label>
+
+              {/* Mode Selection: Online vs Offline */}
+              <div className="space-y-1.5">
+                <span className="text-xs font-semibold app-muted block">
+                  App connection mode
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPreferredMode('online')}
+                    className={`p-2.5 rounded-xl border text-left transition-colors ${
+                      preferredMode === 'online' ? 'app-accent-soft' : 'app-card hover:opacity-85'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                      <Wifi className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
+                      <span>Online mode</span>
+                    </div>
+                    <div className="text-[10.5px] app-muted mt-0.5 leading-snug">
+                      Live FIDE boards, Top 25 &amp; online puzzles
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreferredMode('offline')}
+                    className={`p-2.5 rounded-xl border text-left transition-colors ${
+                      preferredMode === 'offline'
+                        ? 'border-amber-500 bg-amber-500/10'
+                        : 'app-card hover:opacity-85'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                      <WifiOff className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Offline mode</span>
+                    </div>
+                    <div className="text-[10.5px] app-muted mt-0.5 leading-snug">
+                      100% local Stockfish, practice &amp; puzzles
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Collapsible Optional Details */}
+              <div className="pt-1 border-t app-border-subtle">
+                <button
+                  type="button"
+                  onClick={() => setShowOptional((v) => !v)}
+                  className="w-full py-2 flex items-center justify-between text-xs font-semibold app-muted hover:opacity-85 transition-opacity"
+                >
+                  <span>Optional details (Chess.com, Lichess, country, goal)</span>
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform ${showOptional ? 'rotate-180' : ''}`}
+                  />
+                </button>
+
+                {showOptional && (
+                  <div className="space-y-3 pt-1.5 pb-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold app-muted">Chess.com username</span>
+                        <input
+                          type="text"
+                          value={chessCom}
+                          onChange={(e) => setChessCom(e.target.value)}
+                          placeholder="Optional"
+                          autoCapitalize="none"
+                          className="w-full min-h-[40px] px-3 rounded-xl app-input text-sm font-mono"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold app-muted">Lichess username</span>
+                        <input
+                          type="text"
+                          value={lichess}
+                          onChange={(e) => setLichess(e.target.value)}
+                          placeholder="Optional"
+                          autoCapitalize="none"
+                          className="w-full min-h-[40px] px-3 rounded-xl app-input text-sm font-mono"
+                        />
+                      </label>
+                    </div>
+
+                    <label className="block space-y-1">
+                      <span className="text-xs font-semibold app-muted">Country</span>
+                      <select
+                        value={country}
+                        onChange={(e) => setCountry(e.target.value)}
+                        className="w-full min-h-[40px] px-3 rounded-xl app-input text-sm"
+                      >
+                        <option value="">Select country (optional)</option>
+                        {COUNTRY_OPTIONS.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="text-xs font-semibold app-muted">Short note / goal</span>
+                      <input
+                        type="text"
+                        value={bio}
+                        onChange={(e) => setBio(e.target.value)}
+                        placeholder="e.g. Working on blindfold calculation"
+                        maxLength={90}
+                        className="w-full min-h-[40px] px-3 rounded-xl app-input text-sm"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {isLocalFallbackNote && (
+                <p className="text-[11px] app-muted leading-snug">
+                  Setting up locally. You can sign in with Google anytime later from your Profile to back up games.
+                </p>
+              )}
+            </div>
+
+            {error && <p className="text-xs text-rose-500">{error}</p>}
+          </div>
+
+          {/* Sticky Footer (always visible above mobile keyboard) */}
+          <div className="shrink-0 flex items-center justify-end gap-2 px-5 py-3.5 border-t app-border-subtle">
+            <button
+              type="button"
+              onClick={handleSkipOnboarding}
+              className="min-h-[40px] px-3.5 rounded-xl text-xs font-semibold app-muted app-hover"
+            >
+              {isOnboarding ? 'Skip for now' : 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              className="min-h-[40px] px-4 rounded-xl app-primary-btn text-xs font-semibold transition-colors"
+            >
+              {isOnboarding ? 'Save & Start' : 'Save profile'}
+            </button>
+          </div>
+        </form>
+      )}
     </div>
   );
 };
@@ -432,13 +722,14 @@ interface MyProfileViewProps {
   partialLabel?: string;
   isOnline: boolean;
   cloudSynced?: boolean;
-  initialTab?: 'stats' | 'games' | 'online' | 'following';
+  initialTab?: 'games' | 'online' | 'following';
   onClose: () => void;
   onEditProfile: () => void;
+  onOpenFullStats?: () => void;
   onLoadGame: (
     game: SavedGame,
     initialPly?: number,
-    fromProfileTab?: 'stats' | 'games' | 'online' | 'following'
+    fromProfileTab?: 'games' | 'online' | 'following'
   ) => void;
   onDeleteGame?: (id: string) => void;
   onClearAllGames?: () => void;
@@ -468,9 +759,10 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
   partialLabel = '',
   isOnline,
   cloudSynced = false,
-  initialTab = 'stats',
+  initialTab = 'games',
   onClose,
   onEditProfile,
+  onOpenFullStats,
   onLoadGame,
   onDeleteGame,
   onClearAllGames,
@@ -484,7 +776,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
   onToggleFollow,
   onOpenFindPlayer,
 }) => {
-  type ProfileTabId = 'stats' | 'games' | 'online' | 'following';
+  type ProfileTabId = 'games' | 'online' | 'following';
   const [tab, setTab] = useState<ProfileTabId>(initialTab);
   const tabHistoryRef = useRef<ProfileTabId[]>([]);
   const switchTab = useCallback((next: ProfileTabId) => {
@@ -510,7 +802,6 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
     onClose();
     return true;
   });
-  const [statsScope, setStatsScope] = useState<'app' | 'online' | 'all'>('app');
   const [gamesScope, setGamesScope] = useState<'app' | 'online'>('app');
   const [gameQuery, setGameQuery] = useState('');
   const [loadingOnline, setLoadingOnline] = useState(false);
@@ -578,10 +869,10 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
     }
     const cached = getCachedPlayerProfile(onlineSeed.key);
     setOnlineData(cached ? buildBaseProfileFromSeed(onlineSeed, cached) : null);
-    if (isOnline && (tab === 'online' || (tab === 'games' && gamesScope === 'online') || statsScope !== 'app')) {
+    if (isOnline && (tab === 'online' || (tab === 'games' && gamesScope === 'online'))) {
       void refreshOnline(false);
     }
-  }, [onlineSeed, isOnline, tab, gamesScope, statsScope, refreshOnline]);
+  }, [onlineSeed, isOnline, tab, gamesScope, refreshOnline]);
 
   const appGames = useMemo(
     () => savedGames.filter((g) => !g.source || g.source === 'local' || g.source === 'pgn'),
@@ -718,38 +1009,6 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
     savedGames,
   ]);
 
-  const analyticsGames = useMemo(() => {
-    if (statsScope === 'online') return onlineGames;
-    if (statsScope === 'all') {
-      return [...appGames, ...onlineGames].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-    }
-    return appGames;
-  }, [statsScope, appGames, onlineGames]);
-
-  const onlineRatingFallback = useMemo(() => {
-    const cc = onlineData?.chessCom?.ratings ?? [];
-    const li = onlineData?.lichess?.perfs ?? [];
-    const pickCc =
-      cc.find((r) => r.label === 'Rapid' && r.rating) ??
-      cc.find((r) => r.label === 'Blitz' && r.rating) ??
-      cc.find((r) => r.rating);
-    if (pickCc?.rating) return pickCc.rating;
-    const pickLi =
-      li.find((p) => p.label === 'Rapid' && p.rating) ??
-      li.find((p) => p.label === 'Blitz' && p.rating) ??
-      li.find((p) => p.rating);
-    return pickLi?.rating ?? null;
-  }, [onlineData]);
-
-  const analytics = useMemo(
-    () =>
-      computeComprehensiveAnalytics(analyticsGames, playerRating, {
-        scope: statsScope,
-        onlineRatingFallback,
-      }),
-    [analyticsGames, playerRating, statsScope, onlineRatingFallback]
-  );
-
   const filteredAppGames = useMemo(() => {
     const q = gameQuery.trim().toLowerCase();
     if (!q) return appGames;
@@ -772,6 +1031,14 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
         (g.openingName ?? '').toLowerCase().includes(q)
     );
   }, [onlineGames, gameQuery]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const fed = getFederationInfo(profile.country);
 
@@ -799,9 +1066,7 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
           </button>
           <div className="flex items-center gap-1.5">
             {onlineSeed &&
-              (tab === 'online' ||
-                (tab === 'games' && gamesScope === 'online') ||
-                (tab === 'stats' && statsScope !== 'app')) && (
+              (tab === 'online' || (tab === 'games' && gamesScope === 'online')) && (
                 <button
                   type="button"
                   onClick={() => void refreshOnline(true)}
@@ -812,6 +1077,17 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                   {loadingOnline ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
                 </button>
               )}
+            {onOpenFullStats && (
+              <button
+                type="button"
+                onClick={onOpenFullStats}
+                className="min-h-[34px] px-2.5 rounded-lg app-card text-xs font-semibold inline-flex items-center gap-1 hover:opacity-85"
+                style={{color: 'var(--app-primary)'}}
+                title="Open full stats in Insights"
+              >
+                <span>Full stats →</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onEditProfile}
@@ -869,11 +1145,10 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
             </div>
           </div>
 
-          {/* 4-tab bar: Stats · Games · Online · Following */}
+          {/* 3-tab bar: Games · Online · Following */}
           <div className="flex items-center gap-4 border-b app-border-subtle overflow-x-auto thin-scroll">
             {(
               [
-                {id: 'stats', label: 'Stats'},
                 {id: 'games', label: `Games (${savedGames.length})`},
                 {id: 'online', label: 'Online'},
                 {id: 'following', label: `Following (${followedPlayers.length})`},
@@ -894,25 +1169,6 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
               </button>
             ))}
           </div>
-
-          {/* TAB 1: DEEP PERSONAL STATS */}
-          {tab === 'stats' && analytics && (
-            <div className="space-y-4">
-              <ProfileStatsSection
-                analytics={analytics}
-                puzzleStats={puzzleStats}
-                scope={statsScope}
-                onScopeChange={setStatsScope}
-                hasOnlineAccounts={Boolean(onlineSeed)}
-                isOnline={isOnline}
-                loadingOnline={loadingOnline}
-                onlineProfile={onlineData}
-                onRefreshOnline={() => void refreshOnline(true)}
-                onEditProfile={onEditProfile}
-              />
-              <OpeningPerformanceSection games={appGames} />
-            </div>
-          )}
 
           {/* TAB 2: MY GAMES (This App vs Online Apps) */}
           {tab === 'games' && (

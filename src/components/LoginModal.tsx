@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useCallback, useEffect, useState} from 'react';
 import {Cloud, LogOut, X, CheckCircle2, AlertCircle, Sparkles, RefreshCw} from 'lucide-react';
 import {signInWithGoogle, signOutFromGoogle} from '../chess/firebaseSync';
 import {User as FirebaseUser} from 'firebase/auth';
@@ -7,6 +7,7 @@ interface LoginModalProps {
   open: boolean;
   currentUser: FirebaseUser | null;
   syncing?: boolean;
+  isActiveOnlineGame?: boolean;
   lastSyncAt?: string | null;
   onSyncNow?: () => void;
   onLoginSuccess: (user: FirebaseUser) => void;
@@ -18,6 +19,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   open,
   currentUser,
   syncing = false,
+  isActiveOnlineGame = false,
   lastSyncAt,
   onSyncNow,
   onLoginSuccess,
@@ -26,6 +28,25 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+
+  const handleSafeClose = useCallback(() => {
+    if (loading) return;
+    setError(null);
+    setConfirmSignOut(false);
+    onClose();
+  }, [loading, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    setConfirmSignOut(false);
+    setError(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleSafeClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, handleSafeClose]);
 
   if (!open) return null;
 
@@ -86,10 +107,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   const handleSignOut = async () => {
     if (loading) return;
+    if (isActiveOnlineGame && !confirmSignOut) {
+      setConfirmSignOut(true);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
       await signOutFromGoogle();
+      setConfirmSignOut(false);
       onLogout();
       onClose();
     } catch (err: any) {
@@ -97,12 +123,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleSafeClose = () => {
-    if (loading) return;
-    setError(null);
-    onClose();
   };
 
   return (
@@ -169,6 +189,19 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               </div>
             </div>
 
+            <p className="text-[11px] app-muted leading-snug px-1">
+              Signing out keeps your saved games and ratings on this device. You can sign back in anytime.
+            </p>
+
+            {confirmSignOut && (
+              <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-left text-xs text-amber-700 dark:text-amber-300 space-y-1">
+                <div className="font-semibold">Leave active online game?</div>
+                <p className="text-[11px] opacity-90 leading-snug">
+                  You’re currently in an online match. Tap <strong>Confirm sign out</strong> again to disconnect.
+                </p>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-2">
               {onSyncNow && (
                 <button
@@ -183,14 +216,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               )}
               <button
                 type="button"
-                onClick={handleSignOut}
+                onClick={() => void handleSignOut()}
                 disabled={loading}
-                className={`min-h-[42px] rounded-xl border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 ${
-                  onSyncNow ? '' : 'col-span-2'
-                }`}
+                className={`min-h-[42px] rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 ${
+                  confirmSignOut
+                    ? 'bg-rose-600 border-rose-600 text-white hover:bg-rose-500'
+                    : 'border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10'
+                } ${onSyncNow ? '' : 'col-span-2'}`}
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span>Sign out</span>
+                <span>{confirmSignOut ? 'Confirm sign out' : 'Sign out'}</span>
               </button>
             </div>
           </div>

@@ -13,6 +13,7 @@ import {
   FullPlayerProfile,
   isSeedFollowed,
   loadAllCachedProfiles,
+  subscribeCachedProfiles,
   topPlayerToFollowedPlayer,
 } from '../chess/playerProfileCache';
 import {getFederationInfo} from '../chess/countries';
@@ -81,10 +82,9 @@ export const TopPlayersPanel: React.FC<TopPlayersPanelProps> = ({
 
   const list = category === 'open' ? FIDE_TOP_25_OPEN : FIDE_TOP_25_WOMEN;
 
-  // Refresh cached profiles periodically so background preloads reflect immediately without redundant re-renders
+  // Subscribe to profile cache updates instead of polling localStorage every 4s
   useEffect(() => {
     const syncCache = () => {
-      if (typeof document !== 'undefined' && document.hidden) return;
       const next = loadAllCachedProfiles();
       setCacheSnapshot((prev) => {
         const nextKeys = Object.keys(next);
@@ -99,8 +99,7 @@ export const TopPlayersPanel: React.FC<TopPlayersPanelProps> = ({
       });
     };
     syncCache();
-    const id = window.setInterval(syncCache, 4000);
-    return () => window.clearInterval(id);
+    return subscribeCachedProfiles(syncCache);
   }, []);
 
   // Gently fetch live FIDE Standard / Rapid / Blitz for the visible category (cached in module)

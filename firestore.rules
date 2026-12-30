@@ -230,7 +230,7 @@ service cloud.firestore {
       allow create, update: if isValidId(userId)
         && isOwner(userId)
         && isValidUserPrivateData(incoming(), userId);
-      allow delete: if false;
+      allow delete: if isValidId(userId) && isOwner(userId);
 
       match /games/{gameId} {
         allow get: if isValidId(userId) && isValidId(gameId) && isOwner(userId);
@@ -307,6 +307,10 @@ service cloud.firestore {
             && incoming().whiteUid == existing().whiteUid
             && incoming().blackUid == existing().blackUid
             && incoming().moves.size() == existing().moves.size() + 1
+            && (existing().moves.size() == 0 || (
+              incoming().moves[0] == existing().moves[0]
+              && incoming().moves[existing().moves.size() - 1] == existing().moves[existing().moves.size() - 1]
+            ))
             && incoming().turn != existing().turn
             && incoming().status in ['active', 'completed']
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -333,15 +337,40 @@ service cloud.firestore {
                   'status', 'winner', 'reason', 'drawOfferBy', 'updatedAt'
                 ]))
             )) ||
-          // Action 4: Resign / timeout / abort (only while waiting or active)
+          // Action 4: Abort / resign own side / claim timeout on active turn
           (existing().status in ['waiting', 'active']
             && isRoomParticipant(existing())
             && incoming().whiteUid == existing().whiteUid
             && incoming().blackUid == existing().blackUid
-            && incoming().status in ['completed', 'aborted']
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'winner', 'reason', 'whiteTimeMs', 'blackTimeMs', 'updatedAt'
-            ])) ||
+            && (
+              // Abort only while waiting or before any moves are played
+              (incoming().status == 'aborted'
+                && incoming().winner == '*'
+                && (existing().status == 'waiting' || existing().moves.size() == 0)
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'winner', 'reason', 'updatedAt'
+                ])) ||
+              // Resign (a participant can only resign their own side)
+              (existing().status == 'active'
+                && incoming().status == 'completed'
+                && (
+                  (existing().whiteUid == request.auth.uid && incoming().winner == '0-1' && incoming().reason == 'White resigned') ||
+                  (existing().blackUid == request.auth.uid && incoming().winner == '1-0' && incoming().reason == 'Black resigned')
+                )
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'winner', 'reason', 'updatedAt'
+                ])) ||
+              // Timeout (only the side currently on the clock may flag, setting its time to 0)
+              (existing().status == 'active'
+                && incoming().status == 'completed'
+                && (
+                  (existing().turn == 'w' && incoming().winner == '0-1' && incoming().whiteTimeMs == 0 && incoming().blackTimeMs == existing().blackTimeMs) ||
+                  (existing().turn == 'b' && incoming().winner == '1-0' && incoming().blackTimeMs == 0 && incoming().whiteTimeMs == existing().whiteTimeMs)
+                )
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'winner', 'reason', 'whiteTimeMs', 'blackTimeMs', 'updatedAt'
+                ]))
+            )) ||
           // Action 5: Attach rematch room link after completion
           (existing().status in ['completed', 'aborted']
             && isRoomParticipant(existing())

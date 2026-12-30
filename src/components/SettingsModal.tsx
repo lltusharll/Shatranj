@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Check, CloudDownload, Download, Loader2, Moon, Radio, RotateCcw, Sun, Trash2, Upload, User, WifiOff, X} from 'lucide-react';
+import {Check, CloudDownload, Download, Loader2, Radio, RotateCcw, Trash2, Upload, WifiOff, X} from 'lucide-react';
 import {formatLichessRating, getAdaptiveEngineElo, PlayerRating} from '../chess/rating';
 import {
   deleteFullStockfishCache,
@@ -9,7 +9,7 @@ import {
   FullStockfishProgress,
   getFullStockfishCacheInfo,
 } from '../chess/stockfishCache';
-import {BOARD_THEMES, BoardThemeId, EngineBackend, EngineSettings, resolveBoardTheme} from '../chess/types';
+import {EngineBackend, EngineSettings} from '../chess/types';
 
 interface SettingsModalProps {
   open: boolean;
@@ -19,6 +19,8 @@ interface SettingsModalProps {
   syncingData: boolean;
   lastSyncAt: string | null;
   cachedPuzzlesCount: number;
+  signedInEmail?: string | null;
+  onDeleteAccount?: () => Promise<{ok: boolean; message?: string}>;
   onSyncLatestData: () => void;
   onChange: (next: EngineSettings) => void;
   onResetRating: () => void;
@@ -39,16 +41,21 @@ interface ToggleRowProps {
   label: string;
   desc?: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (v: boolean) => void;
 }
 
-const ToggleRow: React.FC<ToggleRowProps> = ({label, desc, checked, onChange}) => (
+const ToggleRow: React.FC<ToggleRowProps> = ({label, desc, checked, disabled = false, onChange}) => (
   <button
     type="button"
     role="switch"
     aria-checked={checked}
+    aria-disabled={disabled}
+    disabled={disabled}
     onClick={() => onChange(!checked)}
-    className="w-full flex items-center justify-between gap-4 py-2 text-left group"
+    className={`w-full flex items-center justify-between gap-4 py-2 text-left group ${
+      disabled ? 'opacity-45 cursor-not-allowed' : ''
+    }`}
   >
     <div className="min-w-0">
       <div className="text-xs font-medium">{label}</div>
@@ -56,7 +63,7 @@ const ToggleRow: React.FC<ToggleRowProps> = ({label, desc, checked, onChange}) =
     </div>
     <span
       className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors"
-      style={{backgroundColor: checked ? 'var(--app-primary)' : 'rgba(128,136,132,0.35)'}}
+      style={{backgroundColor: checked && !disabled ? 'var(--app-primary)' : 'rgba(128,136,132,0.35)'}}
     >
       <span
         className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
@@ -75,6 +82,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   syncingData,
   lastSyncAt,
   cachedPuzzlesCount,
+  signedInEmail = null,
+  onDeleteAccount,
   onSyncLatestData,
   onChange,
   onResetRating,
@@ -92,11 +101,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<FullStockfishProgress | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [confirmResetRating, setConfirmResetRating] = useState(false);
+  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    setConfirmResetRating(false);
+    setConfirmDeleteAccount(false);
+    setDeleteAccountError(null);
     getFullStockfishCacheInfo().then(setCacheInfo);
-  }, [open]);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -161,168 +182,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto thin-scroll px-5 py-5 space-y-6">
-          {/* Player Profile & Lichess Glicko-2 Rating */}
-          <section className="space-y-3">
-            <h3 className="text-xs font-semibold app-muted">Profile &amp; Lichess rating</h3>
-            <div className="space-y-3">
-              <div className="relative">
-                <User className="w-3.5 h-3.5 app-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  maxLength={24}
-                  value={settings.playerName}
-                  onChange={(e) => update('playerName', e.target.value)}
-                  placeholder="Your name"
-                  aria-label="Your player name"
-                  className="w-full pl-9 pr-3 py-2 text-sm rounded-lg app-input"
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-3 p-3.5 rounded-xl app-card">
-                <div>
-                  <div className="text-[11px] app-muted">Rating</div>
-                  <div className="font-display text-lg font-bold tabular-nums">
-                    {formatLichessRating(playerRating)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] app-muted">Peak</div>
-                  <div className="font-display text-lg font-bold tabular-nums">{playerRating.peakRating}</div>
-                </div>
-                <div>
-                  <div className="text-[11px] app-muted">W / D / L</div>
-                  <div className="font-mono text-xs font-semibold tabular-nums pt-1">
-                    {playerRating.wins} / {playerRating.draws} / {playerRating.losses}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between text-[11px] app-muted">
-                <span className="tabular-nums">
-                  Glicko-2 deviation: ±{Math.round(playerRating.rd)}
-                  {playerRating.rd > 110 ? ' (provisional)' : ''}
-                </span>
-                <button
-                  type="button"
-                  onClick={onResetRating}
-                  className="inline-flex items-center gap-1 app-muted hover:text-rose-500 transition-colors"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  Reset rating
-                </button>
-              </div>
-
-              {/* Complete Profile Backup / Restore */}
-              <div className="pt-2 border-t app-border-subtle space-y-2">
-                <div className="space-y-0.5 text-[11px] app-muted">
-                  <div>Backup &amp; restore (saved on this device)</div>
-                  <div className="text-[10.5px] opacity-80">
-                    Includes settings, rating, games, puzzle/training/repertoire progress, blindfold stats, and followed players.
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={onExportProfile}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg app-card text-xs font-medium hover:opacity-85 transition-opacity"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Export profile
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg app-card text-xs font-medium hover:opacity-85 transition-opacity"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    Import profile
-                  </button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".json,application/json"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) onImportProfile(f);
-                      e.target.value = '';
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <hr className="app-border-subtle" />
-
-          {/* Appearance — Light / Dark & Board Theme */}
-          <section className="space-y-2.5">
-            <h3 className="text-xs font-semibold app-muted">Theme</h3>
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl app-card">
-              <button
-                type="button"
-                onClick={() => update('darkMode', false)}
-                className="inline-flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold transition-all"
-                style={
-                  !settings.darkMode
-                    ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
-                    : {color: 'var(--app-muted)'}
-                }
-              >
-                <Sun className="w-3.5 h-3.5" />
-                Light
-              </button>
-              <button
-                type="button"
-                onClick={() => update('darkMode', true)}
-                className="inline-flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold transition-all"
-                style={
-                  settings.darkMode
-                    ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
-                    : {color: 'var(--app-muted)'}
-                }
-              >
-                <Moon className="w-3.5 h-3.5" />
-                Dark
-              </button>
-            </div>
-
-            <div className="pt-2 space-y-2">
-              <div className="text-[11px] font-semibold app-muted">Board theme</div>
-              <div className="grid grid-cols-3 gap-2">
-                {(Object.keys(BOARD_THEMES) as BoardThemeId[]).map((id) => {
-                  const t = resolveBoardTheme(id, settings.darkMode);
-                  const active = settings.boardTheme === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => update('boardTheme', id)}
-                      className="flex flex-col items-center gap-1.5 p-2 rounded-xl border text-center transition-all"
-                      style={
-                        active
-                          ? {backgroundColor: 'var(--app-primary-soft)', borderColor: 'var(--app-primary-border)'}
-                          : {backgroundColor: 'var(--app-surface-subtle)', borderColor: 'var(--app-border-subtle)'}
-                      }
-                    >
-                      <span className="grid grid-cols-2 grid-rows-2 w-8 h-8 rounded-md overflow-hidden shrink-0 ring-1 ring-black/15">
-                        <span style={{backgroundColor: t.light}} />
-                        <span style={{backgroundColor: t.dark}} />
-                        <span style={{backgroundColor: t.dark}} />
-                        <span style={{backgroundColor: t.light}} />
-                      </span>
-                      <span className="w-full text-[11px] font-semibold truncate">
-                        {id === 'match' ? 'Match App' : t.name}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </section>
-
-          <hr className="app-border-subtle" />
-
           {/* Engine & Strength */}
           <section className="space-y-4">
             <h3 className="text-xs font-semibold app-muted">Engine &amp; strength</h3>
@@ -346,7 +205,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="range"
                   min={700}
                   max={2800}
-                  step={50}
+                  step={25}
                   value={settings.engineElo}
                   onChange={(e) => {
                     const elo = Number(e.target.value);
@@ -546,67 +405,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <hr className="app-border-subtle" />
 
-          {/* Preferences Toggles */}
-          <section className="space-y-1">
-            <h3 className="text-xs font-semibold app-muted mb-1.5">Play &amp; analysis</h3>
-            <p className="text-[11px] app-muted pb-1">
-              The evaluation bar automatically appears only in Analyze and Review mode so your board stays unobstructed while playing.
-            </p>
-            <ToggleRow
-              label="Best-move arrows in analysis"
-              checked={settings.showArrows}
-              onChange={(v) => update('showArrows', v)}
-            />
-            <ToggleRow
-              label="Move badges on board"
-              checked={settings.showBadges}
-              onChange={(v) => update('showBadges', v)}
-            />
-            <ToggleRow
-              label="Auto-analyze in Analyze mode"
-              checked={settings.autoAnalyze}
-              onChange={(v) => update('autoAnalyze', v)}
-            />
-            <ToggleRow
-              label="Coach on board"
-              desc="Runs locally with Stockfish (works offline) and compares your move against the best line from the same position"
-              checked={Boolean(settings.coachEnabled)}
-              onChange={(v) => update('coachEnabled', v)}
-            />
-            <ToggleRow
-              label="Sound effects"
-              checked={settings.soundEnabled}
-              onChange={(v) => update('soundEnabled', v)}
-            />
-          </section>
-
-          <hr className="app-border-subtle" />
-
-          {/* Desktop Keyboard Shortcuts */}
-          <section className="space-y-2">
-            <h3 className="text-xs font-semibold app-muted">Keyboard shortcuts</h3>
-            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-              {[
-                ['← / →', 'Step back / forward'],
-                ['Home / End', 'Jump to start / latest'],
-                ['F', 'Flip board'],
-                ['Esc', 'Close open panel'],
-              ].map(([keys, desc]) => (
-                <div
-                  key={keys}
-                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg app-card"
-                >
-                  <span className="app-muted truncate">{desc}</span>
-                  <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded app-surface-subtle shrink-0">
-                    {keys}
-                  </kbd>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <hr className="app-border-subtle" />
-
           {/* Offline Cache & Optional Online Features */}
           <section className="space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -658,6 +456,218 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               checked={settings.showLiveTournaments}
               onChange={(v) => update('showLiveTournaments', v)}
             />
+          </section>
+
+          <hr className="app-border-subtle" />
+
+          {/* Rating & Backup */}
+          <section className="space-y-3">
+            <h3 className="text-xs font-semibold app-muted">Rating &amp; backup</h3>
+            <div className="space-y-3">
+
+              <div className="grid grid-cols-3 gap-3 p-3.5 rounded-xl app-card">
+                <div>
+                  <div className="text-[11px] app-muted">Rating</div>
+                  <div className="font-display text-lg font-bold tabular-nums">
+                    {formatLichessRating(playerRating)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] app-muted">Peak</div>
+                  <div className="font-display text-lg font-bold tabular-nums">{playerRating.peakRating}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] app-muted">W / D / L</div>
+                  <div className="font-mono text-xs font-semibold tabular-nums pt-1">
+                    {playerRating.wins} / {playerRating.draws} / {playerRating.losses}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] app-muted">
+                <span className="tabular-nums">
+                  Glicko-2 deviation: ±{Math.round(playerRating.rd)}
+                  {playerRating.rd > 110 ? ' (provisional)' : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetRating(true)}
+                  className="inline-flex items-center gap-1 app-muted hover:text-rose-500 transition-colors"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Reset rating
+                </button>
+              </div>
+
+              {confirmResetRating && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 space-y-2">
+                  <p className="text-[11px] text-rose-700 dark:text-rose-300 leading-snug">
+                    Reset your Glicko-2 rating and W/D/L record back to provisional defaults? This cannot be undone.
+                  </p>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmResetRating(false)}
+                      className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold app-card"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onResetRating();
+                        setConfirmResetRating(false);
+                      }}
+                      className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold bg-rose-600 hover:bg-rose-500 text-white"
+                    >
+                      Reset rating
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Complete Profile Backup / Restore */}
+              <div className="pt-2 border-t app-border-subtle space-y-2">
+                <div className="space-y-0.5 text-[11px] app-muted">
+                  <div>Backup &amp; restore (saved on this device)</div>
+                  <div className="text-[10.5px] opacity-80">
+                    Includes settings, rating, games, puzzle/training/repertoire progress, blindfold stats, and followed players.
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={onExportProfile}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg app-card text-xs font-medium hover:opacity-85 transition-opacity"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export profile
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg app-card text-xs font-medium hover:opacity-85 transition-opacity"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Import profile
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) onImportProfile(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Desktop Keyboard Shortcuts */}
+          <section className="hidden sm:block space-y-2 pt-2 border-t app-border-subtle">
+            <h3 className="text-xs font-semibold app-muted pt-3">Keyboard shortcuts</h3>
+            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+              {[
+                ['← / →', 'Step back / forward'],
+                ['Home / End', 'Jump to start / latest'],
+                ['F', 'Flip board'],
+                ['Esc', 'Close open panel'],
+              ].map(([keys, desc]) => (
+                <div
+                  key={keys}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg app-card"
+                >
+                  <span className="app-muted truncate">{desc}</span>
+                  <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded app-surface-subtle shrink-0">
+                    {keys}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <hr className="app-border-subtle" />
+
+          {/* About, Privacy & Account Deletion */}
+          <section className="space-y-3 pb-1">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold app-muted">About &amp; privacy</h3>
+              <span className="font-mono text-[11px] app-muted">Shatranj v1.0.0</span>
+            </div>
+            <p className="text-[11px] app-muted leading-relaxed">
+              Your games, puzzles, and preferences stay local on this device by default. Cloud sync is optional and only active when signed in with Google.
+            </p>
+
+            {signedInEmail && onDeleteAccount && (
+              <div className="p-3 rounded-xl border border-rose-500/25 bg-rose-500/5 space-y-2.5">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                    Delete account &amp; cloud data
+                  </div>
+                  <div className="text-[11px] app-muted leading-snug">
+                    Connected as <span className="font-mono">{signedInEmail}</span>. Permanently deletes your cloud games, profile, and presence data.
+                  </div>
+                </div>
+
+                {deleteAccountError && (
+                  <p className="text-[11px] text-rose-600 dark:text-rose-400 leading-snug">
+                    {deleteAccountError}
+                  </p>
+                )}
+
+                {confirmDeleteAccount ? (
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={deletingAccount}
+                      onClick={() => {
+                        setConfirmDeleteAccount(false);
+                        setDeleteAccountError(null);
+                      }}
+                      className="min-h-[32px] px-3 rounded-lg text-[11px] font-semibold app-card disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingAccount}
+                      onClick={async () => {
+                        setDeletingAccount(true);
+                        setDeleteAccountError(null);
+                        try {
+                          const res = await onDeleteAccount();
+                          if (res.ok) {
+                            setConfirmDeleteAccount(false);
+                            onClose();
+                          } else {
+                            setDeleteAccountError(res.message || 'Could not delete account.');
+                          }
+                        } finally {
+                          setDeletingAccount(false);
+                        }
+                      }}
+                      className="min-h-[32px] px-3 rounded-lg text-[11px] font-semibold bg-rose-600 hover:bg-rose-500 text-white inline-flex items-center gap-1.5 disabled:opacity-60"
+                    >
+                      {deletingAccount && <Loader2 className="w-3 h-3 animate-spin" />}
+                      <span>{deletingAccount ? 'Deleting…' : 'Permanently delete'}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteAccount(true)}
+                    className="min-h-[34px] px-3 rounded-lg border border-rose-500/35 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete account</span>
+                  </button>
+                )}
+              </div>
+            )}
           </section>
         </div>
       </div>

@@ -338,7 +338,7 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
           <Target className="w-8 h-8 mx-auto opacity-35" />
           <div className="text-xs font-semibold">No personal mistakes saved yet</div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-xs mx-auto leading-relaxed">
-            Run a Stockfish <b>Game Review</b> on any saved game in the Analyze tab — your blunders and mistakes will automatically appear here as interactive retry puzzles.
+            Run a Stockfish review on any saved or online (Chess.com / Lichess) game — your toughest missed moves will automatically appear here, sorted toughest first.
           </p>
         </div>
       ) : (
@@ -347,8 +347,10 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display text-sm font-semibold truncate">{friendlyTitle}</h3>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap font-mono">
-                {puzzleMode === 'mistakes' ? 'Blunder' : `Elo ${puzzle.rating}`}
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap font-mono tabular-nums">
+                {puzzleMode === 'mistakes'
+                  ? `Toughest · ${puzzle.rating}`
+                  : `Elo ${puzzle.rating}`}
               </span>
             </div>
 
@@ -372,7 +374,7 @@ export const PuzzlesTab: React.FC<PuzzlesTabProps> = ({
 
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               {puzzleMode === 'mistakes'
-                ? `${turnColor === 'w' ? 'White' : 'Black'} to play. Find the stronger move you missed in your game.`
+                ? `${turnColor === 'w' ? 'White' : 'Black'} to play. Sorted toughest first — find the stronger move you missed.`
                 : `${turnColor === 'w' ? 'White' : 'Black'} to play. Look for checks, captures, forks, or undefended pieces.`}
             </p>
 

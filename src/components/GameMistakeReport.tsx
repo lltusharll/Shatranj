@@ -42,6 +42,7 @@ interface GameMistakeReportProps {
   onToggleFilters?: () => void;
   activeMomentId?: string | null;
   onOpenMoment: (game: SavedGame, ply: number, context?: MistakeOpenContext) => void;
+  onStartRetryQuiz?: (moments: AnalyzedMistakeMoment[]) => void;
   onGoToReviewOnline: () => void;
 }
 
@@ -88,6 +89,7 @@ export const GameMistakeReport: React.FC<GameMistakeReportProps> = ({
   onToggleFilters,
   activeMomentId = null,
   onOpenMoment,
+  onStartRetryQuiz,
   onGoToReviewOnline,
 }) => {
   const [internalFilters, setInternalFilters] = useState<MistakeFilters>(DEFAULT_MISTAKE_FILTERS);
@@ -701,11 +703,29 @@ export const GameMistakeReport: React.FC<GameMistakeReportProps> = ({
 
           {/* Top Costly Moments — clickable to inspect exact ply on the board */}
           <section className="space-y-2">
-            <div className="flex items-baseline justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <h3 className="text-xs font-bold tracking-tight">
                 Key Moments to Fix ({report.topMoments.length})
               </h3>
-              <span className="text-[10.5px] app-muted">Tap to open position</span>
+              <div className="flex items-center gap-2">
+                {onStartRetryQuiz &&
+                  report.topMoments.some((m) => Boolean(m.fenBefore && m.bestMoveUci)) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onStartRetryQuiz(
+                          report.topMoments.filter((m) => Boolean(m.fenBefore && m.bestMoveUci))
+                        )
+                      }
+                      className="min-h-[28px] px-2.5 rounded-lg app-primary-btn text-[11px] font-semibold inline-flex items-center gap-1 hover:opacity-90"
+                      title="Practice these positions without spoilers"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Retry quiz</span>
+                    </button>
+                  )}
+                <span className="text-[10.5px] app-muted">Tap to open</span>
+              </div>
             </div>
 
             {report.topMoments.length === 0 ? (

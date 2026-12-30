@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Chess, Color, PieceSymbol, Square} from 'chess.js';
 import {BoardThemeId, EngineLine, MoveClassification, resolveBoardTheme} from '../chess/types';
@@ -51,6 +51,9 @@ interface ChessBoardProps {
   lastMoveClassification?: MoveClassification;
   showBadges?: boolean;
   showEngineArrows?: boolean;
+  showCoordinates?: boolean;
+  showLegalMoves?: boolean;
+  autoQueen?: boolean;
   engineLines?: EngineLine[];
   hintMoveUci?: string | null;
   /** Enable single-tap/drag board drawing with penColor */
@@ -153,6 +156,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
   lastMoveClassification,
   showBadges = true,
   showEngineArrows = true,
+  showCoordinates = true,
+  showLegalMoves = true,
+  autoQueen = false,
   engineLines = [],
   hintMoveUci,
   penMode = false,
@@ -286,6 +292,51 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
   const orderedFiles = useMemo(() => (orientation === 'w' ? FILES : [...FILES].reverse()), [orientation]);
   const orderedRanks = useMemo(() => (orientation === 'w' ? RANKS : [...RANKS].reverse()), [orientation]);
 
+  // Smooth compositor-only piece-slide animation on non-drag moves (honors prefers-reduced-motion)
+  const prevSlideKeyRef = useRef<string | null>(null);
+  const lastDragToRef = useRef<{to: string; at: number} | null>(null);
+  useLayoutEffect(() => {
+    const key = lastMove ? `${fen}|${lastMove.from}-${lastMove.to}` : `${fen}|none`;
+    const prevKey = prevSlideKeyRef.current;
+    prevSlideKeyRef.current = key;
+    if (!prevKey || prevKey === key || !lastMove || !boardRef.current) return;
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    }
+    const recentDrag = lastDragToRef.current;
+    if (recentDrag && recentDrag.to === lastMove.to && performance.now() - recentDrag.at < 350) {
+      lastDragToRef.current = null;
+      return;
+    }
+    const fromFile = orderedFiles.indexOf(lastMove.from[0]);
+    const fromRank = orderedRanks.indexOf(lastMove.from[1]);
+    const toFile = orderedFiles.indexOf(lastMove.to[0]);
+    const toRank = orderedRanks.indexOf(lastMove.to[1]);
+    if (fromFile < 0 || fromRank < 0 || toFile < 0 || toRank < 0) return;
+
+    const el = boardRef.current.querySelector(
+      `[data-slide-sq="${lastMove.to}"]`
+    ) as HTMLElement | null;
+    if (!el || typeof el.animate !== 'function') return;
+    const dx = (fromFile - toFile) * 100;
+    const dy = (fromRank - toRank) * 100;
+    if (dx === 0 && dy === 0) return;
+    try {
+      el.animate(
+        [
+          {transform: `translate(${dx}%, ${dy}%)`},
+          {transform: 'translate(0%, 0%)'},
+        ],
+        {
+          duration: 165,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        }
+      );
+    } catch {
+      // Ignore animation errors in restricted WebViews
+    }
+  }, [fen, lastMove, orderedFiles, orderedRanks]);
+
   // King square in check
   const checkKingSq = useMemo<Square | null>(() => {
     if (!chess.inCheck()) return null;
@@ -384,6 +435,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
           piece.type === 'p' &&
           ((piece.color === 'w' && to[1] === '8') || (piece.color === 'b' && to[1] === '1'));
         if (isPromo) {
+          if (autoQueen) {
+            onPremovesChange?.([...premoves, {from, to, promotion: 'q'}]);
+            setSelectedSq(null);
+            setUserArrows([]);
+            setUserHighlights(new Map());
+            return true;
+          }
           setPendingPromo({from, to, color: piece.color, isPremove: true, openedAt: performance.now()});
           setSelectedSq(null);
           return true;
@@ -401,6 +459,15 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
       if (matching.some((m) => m.promotion)) {
         const piece = chess.get(from);
         if (piece) {
+          if (autoQueen) {
+            const ok = onMove(from, to, 'q');
+            if (ok) {
+              setSelectedSq(null);
+              setUserArrows([]);
+              setUserHighlights(new Map());
+            }
+            return ok;
+          }
           setPendingPromo({from, to, color: piece.color, isPremove: false, openedAt: performance.now()});
           setSelectedSq(null);
           return true;
@@ -414,7 +481,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
       }
       return ok;
     },
-    [chess, isPremoveTurn, movableColor, onMove, onPremovesChange, premoves, projectedPieces]
+    [autoQueen, chess, isPremoveTurn, movableColor, onMove, onPremovesChange, premoves, projectedPieces]
   );
 
   const canMovePiece = useCallback(
@@ -609,7 +676,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
 
     if (wasDragging && dropSq && dropSq !== fromSq) {
       const moved = attemptMove(fromSq, dropSq);
-      if (!moved) {
+      if (moved) {
+        lastDragToRef.current = {to: dropSq, at: performance.now()};
+      } else {
         setSelectedSq(null);
       }
     }
@@ -765,7 +834,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
                 )}
 
                 {/* Rank coordinate (left edge) */}
-                {fIdx === 0 && (
+                {showCoordinates && fIdx === 0 && (
                   <span
                     className="absolute top-[2px] left-[3px] text-[9px] sm:text-[10px] font-semibold leading-none pointer-events-none"
                     style={{color: isLight ? theme.coordLight : theme.coordDark}}
@@ -775,7 +844,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
                 )}
 
                 {/* File coordinate (bottom edge) */}
-                {rIdx === 7 && (
+                {showCoordinates && rIdx === 7 && (
                   <span
                     className="absolute bottom-[2px] right-[3px] text-[9px] sm:text-[10px] font-semibold leading-none pointer-events-none"
                     style={{color: isLight ? theme.coordLight : theme.coordDark}}
@@ -784,21 +853,26 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
                   </span>
                 )}
 
-                {/* Piece SVG */}
+                {/* Piece SVG (outer wrapper handles smooth slide animation without interfering with tabletop rotation) */}
                 {piece && (
                   <div
-                    className={`w-[88%] h-[88%] flex items-center justify-center z-10 transition-transform duration-150 ${
-                      canMovePiece(sq) ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
-                    } ${isBeingDragged ? 'opacity-25' : 'opacity-100'} ${
-                      rotateOpponentPieces && piece.color !== orientation ? 'rotate-180' : ''
-                    }`}
+                    data-slide-sq={sq}
+                    className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none"
                   >
-                    <ChessPiece type={piece.type} color={piece.color} />
+                    <div
+                      className={`w-[88%] h-[88%] flex items-center justify-center transition-transform duration-150 ${
+                        isBeingDragged ? 'opacity-25' : 'opacity-100'
+                      } ${
+                        rotateOpponentPieces && piece.color !== orientation ? 'rotate-180' : ''
+                      }`}
+                    >
+                      <ChessPiece type={piece.type} color={piece.color} />
+                    </div>
                   </div>
                 )}
 
                 {/* Legal move / premove indicator dot / capture ring */}
-                {legal && (
+                {showLegalMoves && legal && (
                   <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
                     {legal.capture ? (
                       <div
