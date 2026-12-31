@@ -44,7 +44,7 @@ export const Board3DControlsBar: React.FC<Board3DControlsBarProps> = ({
             className="min-h-[30px] px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors"
             style={
               cameraMode === 'orbit'
-                ? {backgroundColor: 'var(--app-primary)', color: '#fff'}
+                ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
                 : {backgroundColor: 'var(--app-surface-subtle)', color: 'var(--app-text)'}
             }
           >

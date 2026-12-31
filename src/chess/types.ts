@@ -373,7 +373,7 @@ export const DEFAULT_SETTINGS: EngineSettings = {
   board3dEnabled: false,
   board3dPolarDeg: 44,
   board3dAzimuthDeg: 0,
-  board3dDistance: 12.6,
+  board3dDistance: 16.8,
 };
 
 export interface GameSummaryStats {

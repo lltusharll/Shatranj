@@ -18,7 +18,7 @@ export interface Board3dPreset {
 export const DEFAULT_BOARD_3D_VIEW: Board3dViewState = {
   polarDeg: 44,
   azimuthDeg: 0,
-  distance: 12.6,
+  distance: 16.8,
 };
 
 export const BOARD_3D_PRESETS: Board3dPreset[] = [
@@ -26,25 +26,25 @@ export const BOARD_3D_PRESETS: Board3dPreset[] = [
     id: 'otb',
     label: 'OTB 45°',
     title: 'Classic seated Over-The-Board eye perspective',
-    view: {polarDeg: 44, azimuthDeg: 0, distance: 12.6},
+    view: {polarDeg: 44, azimuthDeg: 0, distance: 16.8},
   },
   {
     id: 'low',
     label: 'Low 22°',
     title: 'Low table-level view — trains depth perception across ranks',
-    view: {polarDeg: 66, azimuthDeg: 0, distance: 12.2},
+    view: {polarDeg: 66, azimuthDeg: 0, distance: 17.6},
   },
   {
     id: 'angled',
     label: 'Diagonal',
     title: 'Side-angled OTB perspective for knights and diagonals',
-    view: {polarDeg: 48, azimuthDeg: -26, distance: 12.9},
+    view: {polarDeg: 48, azimuthDeg: -26, distance: 17.2},
   },
   {
     id: 'overhead',
     label: 'High 75°',
     title: 'Steep tactical overview with subtle 3D piece height',
-    view: {polarDeg: 16, azimuthDeg: 0, distance: 13.0},
+    view: {polarDeg: 16, azimuthDeg: 0, distance: 16.2},
   },
 ];
 
@@ -62,7 +62,7 @@ export function clampBoard3dAzimuthDeg(deg: number): number {
 
 export function clampBoard3dDistance(dist: number): number {
   if (!Number.isFinite(dist)) return DEFAULT_BOARD_3D_VIEW.distance;
-  return Math.max(8.5, Math.min(18.0, Math.round(dist * 100) / 100));
+  return Math.max(11.0, Math.min(24.0, Math.round(dist * 100) / 100));
 }
 
 /** Convert polar-from-vertical angle (10..76) into intuitive elevation-above-table (14..80 deg) */

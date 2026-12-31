@@ -320,6 +320,15 @@ function buildKingGeometry(): THREE.BufferGeometry {
   return mergeNormalizedParts(parts);
 }
 
+export const STAUNTON_BASE_RADIUS: Record<PieceSymbol, number> = {
+  p: 0.30,
+  r: 0.35,
+  b: 0.34,
+  n: 0.355,
+  q: 0.38,
+  k: 0.40,
+};
+
 export function buildStauntonGeometries(): Record<PieceSymbol, THREE.BufferGeometry> {
   return {
     p: buildPawnGeometry(),
@@ -330,3 +339,70 @@ export function buildStauntonGeometries(): Record<PieceSymbol, THREE.BufferGeome
     k: buildKingGeometry(),
   };
 }
+
+export function buildFeltBaseGeometries(): Record<PieceSymbol, THREE.BufferGeometry> {
+  const result = {} as Record<PieceSymbol, THREE.BufferGeometry>;
+  (Object.keys(STAUNTON_BASE_RADIUS) as PieceSymbol[]).forEach((sym) => {
+    const r = STAUNTON_BASE_RADIUS[sym] * 0.995;
+    const geo = new THREE.CylinderGeometry(r * 0.97, r, 0.022, 24);
+    geo.translate(0, 0.011, 0);
+    geo.computeVertexNormals();
+    result[sym] = geo;
+  });
+  return result;
+}
+
+/**
+ * Builds a single beveled 3D wooden chess square tile whose flat top face
+ * sits flush at y = 0 and bottom sits at y = -0.028, leaving crisp bevel seams
+ * between adjacent squares on the 1.0 x 1.0 grid.
+ */
+export function buildBeveledTileGeometry(
+  innerSpan = 0.946,
+  bevelSize = 0.014,
+  bevelThickness = 0.012
+): THREE.BufferGeometry {
+  const half = innerSpan / 2;
+  const rCorner = 0.018;
+  const shape = new THREE.Shape();
+  shape.moveTo(-half + rCorner, -half);
+  shape.lineTo(half - rCorner, -half);
+  shape.quadraticCurveTo(half, -half, half, -half + rCorner);
+  shape.lineTo(half, half - rCorner);
+  shape.quadraticCurveTo(half, half, half - rCorner, half);
+  shape.lineTo(-half + rCorner, half);
+  shape.quadraticCurveTo(-half, half, -half, half - rCorner);
+  shape.lineTo(-half, -half + rCorner);
+  shape.quadraticCurveTo(-half, -half, -half + rCorner, -half);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.016,
+    bevelEnabled: true,
+    bevelThickness,
+    bevelSize,
+    bevelSegments: 2,
+    curveSegments: 4,
+  });
+  geo.rotateX(-Math.PI / 2);
+  geo.computeBoundingBox();
+  if (geo.boundingBox) {
+    const cx = (geo.boundingBox.min.x + geo.boundingBox.max.x) * 0.5;
+    const cz = (geo.boundingBox.min.z + geo.boundingBox.max.z) * 0.5;
+    // Align top face cleanly at y = 0
+    geo.translate(-cx, -geo.boundingBox.max.y, -cz);
+  }
+  // Normalize UVs across [0..1] in XZ so wood grain maps cleanly on every tile
+  const pos = geo.getAttribute('position');
+  const uv = geo.getAttribute('uv');
+  if (pos && uv) {
+    for (let i = 0; i < pos.count; i++) {
+      uv.setXY(i, pos.getX(i) + 0.5, pos.getZ(i) + 0.5);
+    }
+    uv.needsUpdate = true;
+  }
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+

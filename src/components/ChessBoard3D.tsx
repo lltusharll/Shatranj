@@ -14,6 +14,9 @@ import {ChessPiece} from './ChessPieces';
 import {ClassificationBadge} from './ClassificationBadge';
 import {
   Board3dViewState,
+  buildBeveledTileGeometry,
+  buildFeltBaseGeometries,
+  buildStauntonGeometries,
   clampBoard3dAzimuthDeg,
   clampBoard3dDistance,
   clampBoard3dPolarDeg,
@@ -22,12 +25,14 @@ import {
   extractOrientationAzimuthDeg,
   squareToWorldPos,
   worldPosToSquare,
-  buildStauntonGeometries,
 } from './chess3d/stauntonPieces';
 import {
   createBoardFrameTexture,
-  createBoardSurfaceTexture,
   createContactShadowTexture,
+  createTabletopTexture,
+  createWoodBumpTexture,
+  createWoodTileTexture,
+  resolveBoardPalette,
 } from './chess3d/boardTextures';
 import {
   ANNOTATION_COLOR_HEX,
@@ -92,6 +97,7 @@ interface PieceRenderEntry {
   type: PieceSymbol;
   color: Color;
   group: THREE.Group;
+  feltMesh: THREE.Mesh;
   bodyMesh: THREE.Mesh;
   shadowMesh: THREE.Mesh;
   animFrom?: {x: number; z: number};
@@ -107,7 +113,8 @@ const _boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.32);
 const _projVec = new THREE.Vector3();
 const _spherical = new THREE.Spherical();
-const _targetOrigin = new THREE.Vector3(0, 0, 0);
+const _targetOrigin = new THREE.Vector3(0, 0.18, 0);
+const _tileDummyMat = new THREE.Matrix4();
 
 function shortestAngleDiff(current: number, target: number): number {
   return Math.atan2(Math.sin(target - current), Math.cos(target - current));
@@ -151,15 +158,15 @@ function buildArrowMesh(
   const len = Math.hypot(dx, dz);
   if (len < 0.25) return null;
 
-  const shortenStart = 0.22;
-  const shortenEnd = 0.16;
+  const shortenStart = 0.24;
+  const shortenEnd = 0.18;
   const effectiveLen = Math.max(0.25, len - shortenStart - shortenEnd);
-  const headLen = Math.min(0.36, effectiveLen * 0.45);
+  const headLen = Math.min(0.38, effectiveLen * 0.45);
   const shaftLen = Math.max(0.05, effectiveLen - headLen);
-  const halfShaftW = 0.065;
-  const halfHeadW = 0.175;
+  const halfShaftW = 0.068;
+  const halfHeadW = 0.185;
 
-  // Build flat 2D arrow shape along +X axis then orient on XZ plane
+  // Build beveled extruded 3D arrow ribbon along +X axis, then rotate flat onto XZ plane
   const shape = new THREE.Shape();
   shape.moveTo(0, -halfShaftW);
   shape.lineTo(shaftLen, -halfShaftW);
@@ -170,15 +177,22 @@ function buildArrowMesh(
   shape.lineTo(0, halfShaftW);
   shape.closePath();
 
-  const geo = new THREE.ShapeGeometry(shape);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.022,
+    bevelEnabled: true,
+    bevelThickness: 0.006,
+    bevelSize: 0.007,
+    bevelSegments: 1,
+  });
   geo.rotateX(-Math.PI / 2);
 
-  const mat = new THREE.MeshBasicMaterial({
+  const mat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(colorHex),
+    roughness: 0.34,
+    metalness: 0.08,
     transparent: true,
     opacity,
     depthWrite: false,
-    side: THREE.DoubleSide,
   });
 
   const mesh = new THREE.Mesh(geo, mat);
@@ -188,7 +202,6 @@ function buildArrowMesh(
   const ux = dx / len;
   const uz = dz / len;
   mesh.position.set(start.x + ux * shortenStart, yHeight, start.z + uz * shortenStart);
-  // Rotate from +X towards (ux, uz): rotation.y = atan2(-uz, ux)
   mesh.rotation.y = Math.atan2(-uz, ux);
   return mesh;
 }
@@ -252,6 +265,7 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
   const [userArrows, setUserArrows] = useState<UserArrow[]>([]);
   const [userHighlights, setUserHighlights] = useState<Map<Square, AnnotationColor>>(() => new Map());
   const [drawPreview, setDrawPreview] = useState<{from: Square; to: Square; color: AnnotationColor} | null>(null);
+  const [themeRev, setThemeRev] = useState(0);
 
   const [projectedOverlays, setProjectedOverlays] = useState<{
     badge: {x: number; y: number} | null;
@@ -271,6 +285,20 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
   const detectedDark = useIsDarkMode();
   const isDark = isDarkProp ?? detectedDark;
   const theme = resolveBoardTheme(themeId, isDark);
+
+  useEffect(() => {
+    const container = hostRef.current;
+    if (!container || typeof MutationObserver === 'undefined') return;
+    const themeWrapper =
+      container.closest('[style*="--board-light"], [style*="--app-bg"]') ??
+      document.documentElement;
+    if (!themeWrapper) return;
+    const observer = new MutationObserver(() => {
+      setThemeRev((r) => r + 1);
+    });
+    observer.observe(themeWrapper, {attributes: true, attributeFilter: ['style', 'class']});
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (clearAnnotationsSignal > 0) {
@@ -544,13 +572,19 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     envRT: THREE.WebGLRenderTarget;
     isSoftwareGl: boolean;
     stauntonGeos: Record<PieceSymbol, THREE.BufferGeometry>;
+    feltGeos: Record<PieceSymbol, THREE.BufferGeometry>;
     whiteMat: THREE.MeshPhysicalMaterial;
     blackMat: THREE.MeshPhysicalMaterial;
+    feltMat: THREE.MeshStandardMaterial;
     contactShadowMat: THREE.MeshBasicMaterial;
     contactShadowGeo: THREE.PlaneGeometry;
     contactShadowTex: THREE.CanvasTexture;
-    boardSurfaceMesh: THREE.Mesh;
+    lightTileMat: THREE.MeshStandardMaterial;
+    darkTileMat: THREE.MeshStandardMaterial;
+    plinthMat: THREE.MeshStandardMaterial;
+    gridBedMat: THREE.MeshStandardMaterial;
     boardFrameMesh: THREE.Mesh;
+    tableMesh: THREE.Mesh;
     highlightsGroup: THREE.Group;
     arrowsGroup: THREE.Group;
     piecesGroup: THREE.Group;
@@ -559,6 +593,7 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     targetView: Board3dViewState;
     targetOrientation: Color;
     rafId: number | null;
+    paceTimerId: number | null;
     disposed: boolean;
     requestRender: () => void;
     syncProjectedOverlays: () => void;
@@ -606,10 +641,26 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     const container = hostRef.current;
     if (!container) return;
 
+    // Probe software WebGL once cleanly and lose the probe context immediately
+    const isSoftwareGl = (() => {
+      try {
+        const probeCanvas = document.createElement('canvas');
+        const probeGl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+        if (!probeGl) return true;
+        const ext = probeGl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probeGl.RENDERER;
+        const gpu = String(probeGl.getParameter(param) || '');
+        probeGl.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return true;
+      }
+    })();
+
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: !isSoftwareGl,
         powerPreference: 'high-performance',
         alpha: false,
       });
@@ -618,26 +669,13 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
       return;
     }
 
-    const glCtx = renderer.getContext();
-    let isSoftwareGl = false;
-    try {
-      const debugExt = glCtx.getExtension('WEBGL_debug_renderer_info');
-      if (debugExt) {
-        const rendererInfo = String(glCtx.getParameter(debugExt.UNMASKED_RENDERER_WEBGL) || '');
-        isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software Adapter/i.test(rendererInfo);
-      }
-    } catch {
-      // ignore extension errors
-    }
-
-    const maxDpr = isSoftwareGl ? 1.5 : 2;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     const width = Math.max(container.clientWidth || 360, 1);
     const height = Math.max(container.clientHeight || 360, 1);
     renderer.setSize(width, height, false);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.04;
+    renderer.toneMappingExposure = 1.06;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.width = '100%';
@@ -646,8 +684,10 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
 
+    const palette = resolveBoardPalette(theme, container, isDark);
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(isDark ? 0x0b1220 : 0xe5e9f0);
+    scene.background = new THREE.Color(palette.appBgHex);
+    scene.fog = new THREE.Fog(palette.appBgHex, 26, 46);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
@@ -656,7 +696,10 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     roomEnv.dispose();
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(39, width / height, 0.1, 100);
+    const calcVerticalFov = (aspect: number): number =>
+      aspect < 1 ? Math.min(54, Math.round((40 / Math.max(0.72, aspect)) * 10) / 10) : 40;
+    const initAspect = width / height;
+    const camera = new THREE.PerspectiveCamera(calcVerticalFov(initAspect), initAspect, 0.1, 100);
     const initView: Board3dViewState = {
       polarDeg: clampBoard3dPolarDeg(polarDeg),
       azimuthDeg: clampBoard3dAzimuthDeg(azimuthDeg),
@@ -666,12 +709,12 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     camera.lookAt(_targetOrigin);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 0, 0);
+    controls.target.copy(_targetOrigin);
     controls.enablePan = false;
     controls.minPolarAngle = THREE.MathUtils.degToRad(10);
     controls.maxPolarAngle = THREE.MathUtils.degToRad(76);
-    controls.minDistance = 8.5;
-    controls.maxDistance = 18.0;
+    controls.minDistance = 11.0;
+    controls.maxDistance = 24.0;
     controls.rotateSpeed = 0.72;
     controls.zoomSpeed = 0.85;
     controls.enableDamping = !isSoftwareGl;
@@ -686,67 +729,142 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
       TWO: THREE.TOUCH.DOLLY_ROTATE,
     };
 
-    // Lighting rig: warm key + cool rim + soft ambient hemisphere
-    const keyLight = new THREE.DirectionalLight(0xfff5e4, 1.35);
-    keyLight.position.set(5.5, 11.5, 6.5);
+    // 3-point studio lighting rig (warm key + cool rim + sky/ground hemisphere fill)
+    const keyLight = new THREE.DirectionalLight(0xfff4df, 1.45);
+    keyLight.position.set(6.2, 12.0, 6.8);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 2;
-    keyLight.shadow.camera.far = 26;
+    keyLight.shadow.camera.far = 28;
     keyLight.shadow.camera.left = -5.5;
     keyLight.shadow.camera.right = 5.5;
     keyLight.shadow.camera.top = 5.5;
     keyLight.shadow.camera.bottom = -5.5;
     keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xdbeafe, 0.45);
-    rimLight.position.set(-6.5, 7.0, -5.5);
+    const rimLight = new THREE.DirectionalLight(0xe2e8f0, 0.65);
+    rimLight.position.set(-7.0, 7.5, -6.0);
     scene.add(rimLight);
 
-    const hemiLight = new THREE.HemisphereLight(0xf1f5f9, 0x334155, 0.55);
+    const hemiLight = new THREE.HemisphereLight(0xf1f5f9, 0x334155, 0.62);
     scene.add(hemiLight);
 
-    // Physical Board Base + Frame + Playable Grid
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+    // Theme-matched studio tabletop ground + soft contact shadow under plinth
+    const tableTex = createTabletopTexture(palette, isDark);
+    const tableGeo = new THREE.CircleGeometry(34, 64);
+    tableGeo.rotateX(-Math.PI / 2);
+    const tableMat = new THREE.MeshStandardMaterial({
+      map: tableTex,
+      roughness: 0.9,
+      metalness: 0.03,
+    });
+    const tableMesh = new THREE.Mesh(tableGeo, tableMat);
+    tableMesh.position.y = -0.49;
+    tableMesh.receiveShadow = !isSoftwareGl;
+    scene.add(tableMesh);
+
+    const contactShadowTex = createContactShadowTexture();
+    const plinthShadowGeo = new THREE.PlaneGeometry(11.4, 11.4);
+    plinthShadowGeo.rotateX(-Math.PI / 2);
+    const plinthShadowMat = new THREE.MeshBasicMaterial({
+      map: contactShadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.72,
+    });
+    const plinthShadowMesh = new THREE.Mesh(plinthShadowGeo, plinthShadowMat);
+    plinthShadowMesh.position.y = -0.485;
+    scene.add(plinthShadowMesh);
+
+    // Physical Board Assembly: Theme-Matched Lower Plinth + Frame + Seam Bed + 64 Beveled 3D Tiles
     const boardGroup = new THREE.Group();
     scene.add(boardGroup);
 
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const surfaceTex = createBoardSurfaceTexture(theme, maxAniso);
-    const frameTex = createBoardFrameTexture(theme, isDark, orientation, showCoordinates, maxAniso);
-
-    const boardSurfaceGeo = new THREE.PlaneGeometry(8, 8);
-    boardSurfaceGeo.rotateX(-Math.PI / 2);
-    const boardSurfaceMat = new THREE.MeshStandardMaterial({
-      map: surfaceTex,
-      roughness: 0.52,
-      metalness: 0.04,
-    });
-    const boardSurfaceMesh = new THREE.Mesh(boardSurfaceGeo, boardSurfaceMat);
-    boardSurfaceMesh.position.y = 0.001;
-    boardSurfaceMesh.receiveShadow = !isSoftwareGl;
-    boardGroup.add(boardSurfaceMesh);
-
-    const boardFrameGeo = new THREE.BoxGeometry(9.0, 0.34, 9.0);
-    const boardFrameMat = new THREE.MeshStandardMaterial({
-      map: frameTex,
-      roughness: 0.46,
+    const plinthGeo = new THREE.BoxGeometry(9.46, 0.16, 9.46);
+    const plinthMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(palette.plinthHex),
+      roughness: 0.6,
       metalness: 0.08,
     });
+    const plinthMesh = new THREE.Mesh(plinthGeo, plinthMat);
+    plinthMesh.position.y = -0.405;
+    boardGroup.add(plinthMesh);
+
+    const frameTex = createBoardFrameTexture(palette, isDark, orientation, showCoordinates, maxAniso);
+    const boardFrameGeo = new THREE.BoxGeometry(9.1, 0.32, 9.1);
+    const boardFrameMat = new THREE.MeshStandardMaterial({
+      map: frameTex,
+      roughness: 0.44,
+      metalness: 0.06,
+    });
     const boardFrameMesh = new THREE.Mesh(boardFrameGeo, boardFrameMat);
-    boardFrameMesh.position.y = -0.171;
+    boardFrameMesh.position.y = -0.164; // top face at -0.004
     boardFrameMesh.receiveShadow = !isSoftwareGl;
     boardGroup.add(boardFrameMesh);
 
-    const plinthGeo = new THREE.BoxGeometry(9.32, 0.16, 9.32);
-    const plinthMat = new THREE.MeshStandardMaterial({
-      color: isDark ? 0x0f172a : 0x292524,
-      roughness: 0.65,
-      metalness: 0.1,
+    // Dark recessed inlaid seam floor under tiles (visible in bevel grooves between squares)
+    const gridBedGeo = new THREE.BoxGeometry(8.04, 0.016, 8.04);
+    const gridBedMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(palette.seamHex),
+      roughness: 0.85,
+      metalness: 0.04,
     });
-    const plinthMesh = new THREE.Mesh(plinthGeo, plinthMat);
-    plinthMesh.position.y = -0.42;
-    boardGroup.add(plinthMesh);
+    const gridBedMesh = new THREE.Mesh(gridBedGeo, gridBedMat);
+    gridBedMesh.position.y = -0.011; // top face at -0.003
+    boardGroup.add(gridBedMesh);
+
+    // 64 individually beveled 3D square tiles (InstancedMesh: 32 light + 32 dark)
+    const woodBumpTex = createWoodBumpTexture(maxAniso);
+    const lightTileTex = createWoodTileTexture(palette.lightRgb, false, palette.isWarmWood, maxAniso);
+    const darkTileTex = createWoodTileTexture(palette.darkRgb, true, palette.isWarmWood, maxAniso);
+
+    const tileGeo = buildBeveledTileGeometry();
+    const lightTileMat = new THREE.MeshStandardMaterial({
+      map: lightTileTex,
+      bumpMap: woodBumpTex,
+      bumpScale: palette.isWarmWood ? 0.0055 : 0.0038,
+      roughness: 0.44,
+      metalness: 0.03,
+    });
+    const darkTileMat = new THREE.MeshStandardMaterial({
+      map: darkTileTex,
+      bumpMap: woodBumpTex,
+      bumpScale: palette.isWarmWood ? 0.0068 : 0.0045,
+      roughness: 0.40,
+      metalness: 0.04,
+    });
+
+    const lightTilesMesh = new THREE.InstancedMesh(tileGeo, lightTileMat, 32);
+    const darkTilesMesh = new THREE.InstancedMesh(tileGeo, darkTileMat, 32);
+    lightTilesMesh.receiveShadow = !isSoftwareGl;
+    darkTilesMesh.receiveShadow = !isSoftwareGl;
+
+    let lIdx = 0;
+    let dIdx = 0;
+    for (let f = 0; f < 8; f++) {
+      for (let r = 0; r < 8; r++) {
+        const isDarkSq = (f + r) % 2 === 0;
+        const x = f - 3.5;
+        const z = 3.5 - r;
+        _tileDummyMat.makeRotationY(((f * 3 + r) % 2) * Math.PI);
+        _tileDummyMat.setPosition(x, 0, z);
+        if (isDarkSq) {
+          darkTilesMesh.setMatrixAt(dIdx++, _tileDummyMat);
+        } else {
+          lightTilesMesh.setMatrixAt(lIdx++, _tileDummyMat);
+        }
+      }
+    }
+    lightTilesMesh.instanceMatrix.needsUpdate = true;
+    darkTilesMesh.instanceMatrix.needsUpdate = true;
+    lightTilesMesh.computeBoundingSphere();
+    darkTilesMesh.computeBoundingSphere();
+    boardGroup.add(lightTilesMesh);
+    boardGroup.add(darkTilesMesh);
 
     const highlightsGroup = new THREE.Group();
     const arrowsGroup = new THREE.Group();
@@ -755,31 +873,36 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     scene.add(arrowsGroup);
     scene.add(piecesGroup);
 
-    // Reusable Staunton geometries & shared PBR materials
+    // Reusable Staunton geometries, green felt pads, & carved wood/ebony finishes
     const stauntonGeos = buildStauntonGeometries();
+    const feltGeos = buildFeltBaseGeometries();
     const whiteMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf4ecdd,
-      roughness: 0.34,
-      metalness: 0.04,
-      clearcoat: 0.34,
-      clearcoatRoughness: 0.28,
+      color: 0xf2e3c8,
+      roughness: 0.28,
+      metalness: 0.03,
+      clearcoat: 0.42,
+      clearcoatRoughness: 0.24,
     });
     const blackMat = new THREE.MeshPhysicalMaterial({
-      color: 0x25242b,
-      roughness: 0.30,
+      color: 0x362922,
+      roughness: 0.23,
       metalness: 0.08,
-      clearcoat: 0.45,
-      clearcoatRoughness: 0.22,
+      clearcoat: 0.58,
+      clearcoatRoughness: 0.17,
+    });
+    const feltMat = new THREE.MeshStandardMaterial({
+      color: 0x1d4d35,
+      roughness: 0.92,
+      metalness: 0.0,
     });
 
-    const contactShadowTex = createContactShadowTexture();
     const contactShadowGeo = new THREE.PlaneGeometry(0.86, 0.86);
     contactShadowGeo.rotateX(-Math.PI / 2);
     const contactShadowMat = new THREE.MeshBasicMaterial({
       map: contactShadowTex,
       transparent: true,
       depthWrite: false,
-      opacity: 0.82,
+      opacity: 0.8,
     });
 
     const state = {
@@ -790,13 +913,19 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
       envRT,
       isSoftwareGl,
       stauntonGeos,
+      feltGeos,
       whiteMat,
       blackMat,
+      feltMat,
       contactShadowMat,
       contactShadowGeo,
       contactShadowTex,
-      boardSurfaceMesh,
+      lightTileMat,
+      darkTileMat,
+      plinthMat,
+      gridBedMat,
       boardFrameMesh,
+      tableMesh,
       highlightsGroup,
       arrowsGroup,
       piecesGroup,
@@ -805,10 +934,19 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
       targetView: initView,
       targetOrientation: orientation,
       rafId: null as number | null,
+      paceTimerId: null as number | null,
       disposed: false,
       requestRender: () => {},
       syncProjectedOverlays: () => {},
     };
+
+    if (!isSoftwareGl) {
+      try {
+        renderer.compile(scene, camera);
+      } catch {
+        // ignore shader prewarm failure on constrained contexts
+      }
+    }
 
     const syncProjectedOverlays = () => {
       if (state.disposed) return;
@@ -817,7 +955,7 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
       const cur = latestStateRef.current;
 
       const projectSquareCorner = (sq: string, dxCorner: number, dzCorner: number): {x: number; y: number} | null => {
-        const pos = squareToWorldPos(sq as Square, 0.04);
+        const pos = squareToWorldPos(sq as Square, 0.06);
         _projVec.set(pos.x + dxCorner, pos.y, pos.z + dzCorner);
         _projVec.project(camera);
         if (_projVec.z > 1) return null;
@@ -856,10 +994,8 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
       }
 
       setProjectedOverlays((prev) => {
-        const sameBadge =
-          prev.badge?.x === badge?.x && prev.badge?.y === badge?.y;
-        const sameFeedback =
-          prev.feedback?.x === feedback?.x && prev.feedback?.y === feedback?.y;
+        const sameBadge = prev.badge?.x === badge?.x && prev.badge?.y === badge?.y;
+        const sameFeedback = prev.feedback?.x === feedback?.x && prev.feedback?.y === feedback?.y;
         const samePremoves =
           prev.premoves.length === premoveBadges.length &&
           prev.premoves.every(
@@ -875,8 +1011,32 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     };
     state.syncProjectedOverlays = syncProjectedOverlays;
 
+    const afterDraw = (cb: () => void) => {
+      if (state.disposed) return;
+      const gl2 = renderer.getContext() as WebGL2RenderingContext;
+      if (typeof gl2.fenceSync === 'function') {
+        const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl2.flush();
+        const poll = () => {
+          if (state.disposed) return;
+          const stSync = sync && gl2.getSyncParameter(sync, gl2.SYNC_STATUS);
+          if (stSync === gl2.UNSIGNALED) {
+            state.paceTimerId = window.setTimeout(poll, 5);
+          } else {
+            if (sync) gl2.deleteSync(sync);
+            state.paceTimerId = window.setTimeout(cb, 16);
+          }
+        };
+        state.paceTimerId = window.setTimeout(poll, 5);
+      } else {
+        state.paceTimerId = window.setTimeout(cb, 16);
+      }
+    };
+
     let lastTick = performance.now();
     let userOrbitDragging = false;
+    let renderBusy = false;
+    let renderDirty = false;
 
     const frameLoop = (now: number) => {
       state.rafId = null;
@@ -886,9 +1046,8 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
       lastTick = now;
       let keepAnimating = false;
 
-      // Smooth damped camera glide toward target view/orientation when user isn't orbiting manually
       if (state.gliding && !userOrbitDragging) {
-        _spherical.setFromVector3(camera.position);
+        _spherical.setFromVector3(camera.position.clone().sub(_targetOrigin));
         const targetPolarRad = THREE.MathUtils.degToRad(clampBoard3dPolarDeg(state.targetView.polarDeg));
         const baseAzim = state.targetOrientation === 'w' ? 0 : Math.PI;
         const targetAzimRad = baseAzim + THREE.MathUtils.degToRad(clampBoard3dAzimuthDeg(state.targetView.azimuthDeg));
@@ -908,18 +1067,16 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
           _spherical.phi += dPhi * factor;
           _spherical.theta += dTheta * factor;
           _spherical.radius += dR * factor;
-          camera.position.setFromSpherical(_spherical);
+          camera.position.setFromSpherical(_spherical).add(_targetOrigin);
           camera.lookAt(_targetOrigin);
           keepAnimating = true;
         }
       } else {
-        // Controls update handles damping when enabled
         if (controls.update()) {
           keepAnimating = true;
         }
       }
 
-      // Smooth piece move hops/slides (honoring prefers-reduced-motion)
       const reduceMotion =
         typeof window !== 'undefined' &&
         typeof window.matchMedia === 'function' &&
@@ -934,12 +1091,14 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
           const z = THREE.MathUtils.lerp(entry.animFrom.z, entry.animTo.z, ease);
           const lift = Math.sin(t * Math.PI) * 0.22;
           entry.group.position.set(x, 0, z);
-          entry.bodyMesh.position.y = lift;
+          entry.feltMesh.position.y = lift;
+          entry.bodyMesh.position.y = 0.02 + lift;
           if (t >= 1) {
             entry.animFrom = undefined;
             entry.animTo = undefined;
             entry.animStart = undefined;
-            entry.bodyMesh.position.y = 0;
+            entry.feltMesh.position.y = 0;
+            entry.bodyMesh.position.y = 0.02;
           } else {
             keepAnimating = true;
           }
@@ -949,23 +1108,28 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
       renderer.render(scene, camera);
       syncProjectedOverlays();
 
-      const scheduleNext = () => {
-        if (!state.disposed && state.rafId === null) {
-          state.rafId = requestAnimationFrame(frameLoop);
+      const finishFrame = () => {
+        renderBusy = false;
+        if (!state.disposed && (renderDirty || keepAnimating)) {
+          renderDirty = false;
+          requestRender();
         }
       };
 
-      if (keepAnimating) {
-        if (isSoftwareGl) {
-          window.setTimeout(scheduleNext, 0);
-        } else {
-          scheduleNext();
-        }
+      if (isSoftwareGl) {
+        afterDraw(finishFrame);
+      } else {
+        finishFrame();
       }
     };
 
     const requestRender = () => {
-      if (state.disposed || state.rafId !== null) return;
+      if (state.disposed) return;
+      if (renderBusy || state.rafId !== null) {
+        renderDirty = true;
+        return;
+      }
+      renderBusy = true;
       lastTick = performance.now();
       state.rafId = requestAnimationFrame(frameLoop);
     };
@@ -977,7 +1141,7 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     };
     const handleControlsChange = () => {
       if (userOrbitDragging) {
-        _spherical.setFromVector3(camera.position);
+        _spherical.setFromVector3(_projVec.copy(camera.position).sub(_targetOrigin));
         const nextView: Board3dViewState = {
           polarDeg: clampBoard3dPolarDeg(THREE.MathUtils.radToDeg(_spherical.phi)),
           azimuthDeg: extractOrientationAzimuthDeg(latestStateRef.current.orientation, _spherical.theta),
@@ -990,7 +1154,7 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     };
     const handleControlsEnd = () => {
       userOrbitDragging = false;
-      _spherical.setFromVector3(camera.position);
+      _spherical.setFromVector3(_projVec.copy(camera.position).sub(_targetOrigin));
       const finalView: Board3dViewState = {
         polarDeg: clampBoard3dPolarDeg(THREE.MathUtils.radToDeg(_spherical.phi)),
         azimuthDeg: extractOrientationAzimuthDeg(latestStateRef.current.orientation, _spherical.theta),
@@ -1010,7 +1174,9 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
       if (!entry || state.disposed) return;
       const w = Math.max(1, Math.round(entry.contentRect.width));
       const h = Math.max(1, Math.round(entry.contentRect.height));
-      camera.aspect = w / h;
+      const aspect = w / h;
+      camera.aspect = aspect;
+      camera.fov = calcVerticalFov(aspect);
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
       requestRender();
@@ -1023,6 +1189,10 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
         cancelAnimationFrame(state.rafId);
         state.rafId = null;
       }
+      if (state.paceTimerId !== null) {
+        clearTimeout(state.paceTimerId);
+        state.paceTimerId = null;
+      }
       onWebglUnavailable?.();
     };
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
@@ -1033,6 +1203,7 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     return () => {
       state.disposed = true;
       if (state.rafId !== null) cancelAnimationFrame(state.rafId);
+      if (state.paceTimerId !== null) clearTimeout(state.paceTimerId);
       if (viewNotifyTimerRef.current !== null) window.clearTimeout(viewNotifyTimerRef.current);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
@@ -1044,19 +1215,33 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
       clearGroup(arrowsGroup);
       clearGroup(piecesGroup);
       Object.values(stauntonGeos).forEach((g) => g.dispose());
+      Object.values(feltGeos).forEach((g) => g.dispose());
       whiteMat.dispose();
       blackMat.dispose();
+      feltMat.dispose();
       contactShadowGeo.dispose();
       contactShadowTex.dispose();
       contactShadowMat.dispose();
-      surfaceTex.dispose();
+      lightTilesMesh.dispose();
+      darkTilesMesh.dispose();
+      tileGeo.dispose();
+      woodBumpTex.dispose();
+      lightTileTex.dispose();
+      darkTileTex.dispose();
+      lightTileMat.dispose();
+      darkTileMat.dispose();
       frameTex.dispose();
-      boardSurfaceGeo.dispose();
-      boardSurfaceMat.dispose();
       boardFrameGeo.dispose();
       boardFrameMat.dispose();
+      gridBedGeo.dispose();
+      gridBedMat.dispose();
       plinthGeo.dispose();
       plinthMat.dispose();
+      plinthShadowGeo.dispose();
+      plinthShadowMat.dispose();
+      tableTex.dispose();
+      tableGeo.dispose();
+      tableMat.dispose();
       envRT.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
@@ -1093,15 +1278,17 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
         syncOrbitControlsInput();
       }
     };
-    window.addEventListener('keydown', onKeyChange);
-    window.addEventListener('keyup', onKeyChange);
-    window.addEventListener('blur', () => {
+    const onWindowBlur = () => {
       modifierKeyRef.current = false;
       syncOrbitControlsInput();
-    });
+    };
+    window.addEventListener('keydown', onKeyChange);
+    window.addEventListener('keyup', onKeyChange);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('keydown', onKeyChange);
       window.removeEventListener('keyup', onKeyChange);
+      window.removeEventListener('blur', onWindowBlur);
     };
   }, [syncOrbitControlsInput]);
 
@@ -1130,27 +1317,46 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     }
   }, [azimuthDeg, distance, orientation, polarDeg]);
 
-  // Sync board textures / background when theme, darkMode, orientation, or coordinates toggle changes
+  // Sync board textures / background / tabletop when theme, darkMode, orientation, coordinates, or AppTheme CSS vars change
   useEffect(() => {
     const st = threeRef.current;
-    if (!st) return;
-    st.scene.background = new THREE.Color(isDark ? 0x0b1220 : 0xe5e9f0);
-    const maxAniso = st.renderer.capabilities.getMaxAnisotropy();
+    const container = hostRef.current;
+    if (!st || !container) return;
 
-    const surfaceMat = st.boardSurfaceMesh.material as THREE.MeshStandardMaterial;
-    const oldSurface = surfaceMat.map;
-    surfaceMat.map = createBoardSurfaceTexture(theme, maxAniso);
-    surfaceMat.needsUpdate = true;
-    oldSurface?.dispose();
+    const maxAniso = st.renderer.capabilities.getMaxAnisotropy();
+    const palette = resolveBoardPalette(theme, container, isDark);
+
+    st.scene.background = new THREE.Color(palette.appBgHex);
+    st.scene.fog = new THREE.Fog(palette.appBgHex, 26, 46);
+    st.plinthMat.color.set(palette.plinthHex);
+    st.gridBedMat.color.set(palette.seamHex);
+
+    const oldLightMap = st.lightTileMat.map;
+    st.lightTileMat.map = createWoodTileTexture(palette.lightRgb, false, palette.isWarmWood, maxAniso);
+    st.lightTileMat.bumpScale = palette.isWarmWood ? 0.0055 : 0.0038;
+    st.lightTileMat.needsUpdate = true;
+    oldLightMap?.dispose();
+
+    const oldDarkMap = st.darkTileMat.map;
+    st.darkTileMat.map = createWoodTileTexture(palette.darkRgb, true, palette.isWarmWood, maxAniso);
+    st.darkTileMat.bumpScale = palette.isWarmWood ? 0.0068 : 0.0045;
+    st.darkTileMat.needsUpdate = true;
+    oldDarkMap?.dispose();
 
     const frameMat = st.boardFrameMesh.material as THREE.MeshStandardMaterial;
     const oldFrame = frameMat.map;
-    frameMat.map = createBoardFrameTexture(theme, isDark, orientation, showCoordinates, maxAniso);
+    frameMat.map = createBoardFrameTexture(palette, isDark, orientation, showCoordinates, maxAniso);
     frameMat.needsUpdate = true;
     oldFrame?.dispose();
 
+    const tableMat = st.tableMesh.material as THREE.MeshStandardMaterial;
+    const oldTable = tableMat.map;
+    tableMat.map = createTabletopTexture(palette, isDark);
+    tableMat.needsUpdate = true;
+    oldTable?.dispose();
+
     st.requestRender();
-  }, [isDark, orientation, showCoordinates, theme]);
+  }, [isDark, orientation, showCoordinates, theme, themeRev]);
 
   // Sync 3D chess pieces with current FEN / projected premoves / drag state / Tabletop rotation
   useEffect(() => {
@@ -1162,31 +1368,35 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     const prevMoveMatch =
       lastMove && lastMove.from && lastMove.to ? {from: lastMove.from, to: lastMove.to} : null;
 
-    // Collect desired board pieces
     const activeSquares: Array<{sq: Square; type: PieceSymbol; color: Color}> = [];
     projectedPieces.forEach((p, sq) => {
       activeSquares.push({sq, type: p.type, color: p.color});
     });
 
-    // Clear old entries whose pieces disappeared, reusing unchanged meshes
-    // Key by square + color + type for clean incremental reuse
     const consumedOld = new Set<string>();
     const spawnPieceMesh = (sq: Square, type: PieceSymbol, color: Color): PieceRenderEntry => {
       const group = new THREE.Group();
+
+      const feltMesh = new THREE.Mesh(st.feltGeos[type], st.feltMat);
+      feltMesh.castShadow = !st.isSoftwareGl;
+      feltMesh.receiveShadow = !st.isSoftwareGl;
+      group.add(feltMesh);
+
       const bodyMesh = new THREE.Mesh(
         st.stauntonGeos[type],
         color === 'w' ? st.whiteMat : st.blackMat
       );
+      bodyMesh.position.y = 0.02;
       bodyMesh.castShadow = !st.isSoftwareGl;
       bodyMesh.receiveShadow = !st.isSoftwareGl;
       group.add(bodyMesh);
 
       const shadowMesh = new THREE.Mesh(st.contactShadowGeo, st.contactShadowMat);
-      shadowMesh.position.y = 0.004;
+      shadowMesh.position.y = 0.002;
       group.add(shadowMesh);
 
       st.piecesGroup.add(group);
-      return {sq, type, color, group, bodyMesh, shadowMesh};
+      return {sq, type, color, group, feltMesh, bodyMesh, shadowMesh};
     };
 
     for (const item of activeSquares) {
@@ -1196,7 +1406,6 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
         consumedOld.add(key);
       } else {
         entry = spawnPieceMesh(item.sq, item.type, item.color);
-        // Smooth arrival animation when arriving at lastMove.to and not currently dragged
         if (prevMoveMatch && prevMoveMatch.to === item.sq && dragState?.from !== item.sq) {
           const fromPos = squareToWorldPos(prevMoveMatch.from as Square, 0);
           const toPos = squareToWorldPos(item.sq, 0);
@@ -1212,15 +1421,16 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
         entry.animFrom = undefined;
         entry.animTo = undefined;
         entry.group.position.set(dragState.worldX, 0, dragState.worldZ);
-        entry.bodyMesh.position.y = 0.44;
+        entry.feltMesh.position.y = 0.44;
+        entry.bodyMesh.position.y = 0.46;
         entry.shadowMesh.scale.setScalar(1.16);
       } else if (!entry.animFrom) {
         entry.group.position.set(worldPos.x, 0, worldPos.z);
-        entry.bodyMesh.position.y = 0;
+        entry.feltMesh.position.y = 0;
+        entry.bodyMesh.position.y = 0.02;
         entry.shadowMesh.scale.setScalar(1);
       }
 
-      // Face Knights forward (-Z for White, +Z for Black; flipped if tabletop rotateOpponentPieces)
       const faceOpponentSide = item.color === 'b';
       let yaw = faceOpponentSide ? Math.PI : 0;
       if (rotateOpponentPieces && item.color !== orientation) {
@@ -1239,21 +1449,27 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     st.requestRender();
   }, [dragState, lastMove, orientation, projectedPieces, rotateOpponentPieces]);
 
-  // Sync Square Highlights & Legal Move Indicators
+  // Sync Square Highlights & Legal Move Indicators (with resolved Board & AppTheme colors + polygonOffset)
   useEffect(() => {
     const st = threeRef.current;
-    if (!st) return;
+    const container = hostRef.current;
+    if (!st || !container) return;
     clearGroup(st.highlightsGroup);
 
-    const addSquareOverlay = (sq: Square, colorHex: string, opacity: number, y = 0.006) => {
+    const palette = resolveBoardPalette(theme, container, isDark);
+
+    const addSquareOverlay = (sq: Square, colorHex: string, opacity: number, y = 0.005) => {
       const pos = squareToWorldPos(sq, y);
-      const geo = new THREE.PlaneGeometry(0.96, 0.96);
+      const geo = new THREE.PlaneGeometry(0.95, 0.95);
       geo.rotateX(-Math.PI / 2);
       const mat = new THREE.MeshBasicMaterial({
         color: new THREE.Color(colorHex),
         transparent: true,
         opacity,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.userData.ownGeometry = true;
@@ -1272,6 +1488,9 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
         opacity,
         depthWrite: false,
         side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.userData.ownGeometry = true;
@@ -1281,54 +1500,57 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     };
 
     if (lastMove) {
-      addSquareOverlay(lastMove.from as Square, theme.lastDark, 0.56, 0.005);
-      addSquareOverlay(lastMove.to as Square, theme.lastLight, 0.52, 0.005);
+      addSquareOverlay(lastMove.from as Square, palette.lastDarkHex, 0.56, 0.004);
+      addSquareOverlay(lastMove.to as Square, palette.lastLightHex, 0.52, 0.004);
     }
 
     if (selectedSq) {
-      addSquareOverlay(selectedSq, '#f59e0b', 0.42, 0.007);
+      addSquareOverlay(selectedSq, palette.selectedHex, palette.selectedAlpha, 0.006);
     }
 
     premoveSquares.forEach((sq) => {
-      addSquareOverlay(sq, '#0284c7', 0.36, 0.0075);
+      addSquareOverlay(sq, '#0284c7', 0.40, 0.0065);
     });
 
     externalHighlights.forEach((eh) => {
-      addSquareOverlay(eh.square, ANNOTATION_COLOR_HEX[eh.color].arrow, 0.42, 0.008);
+      addSquareOverlay(eh.square, ANNOTATION_COLOR_HEX[eh.color].arrow, 0.44, 0.007);
     });
 
     userHighlights.forEach((color, sq) => {
-      addSquareOverlay(sq, ANNOTATION_COLOR_HEX[color].arrow, 0.44, 0.0085);
+      addSquareOverlay(sq, ANNOTATION_COLOR_HEX[color].arrow, 0.46, 0.0075);
     });
 
     if (checkKingSq) {
-      addSquareOverlay(checkKingSq, '#ef4444', 0.55, 0.009);
-      addRingOverlay(checkKingSq, '#fca5a5', 0.36, 0.46, 0.85, 0.01);
+      addSquareOverlay(checkKingSq, '#ef4444', 0.58, 0.008);
+      addRingOverlay(checkKingSq, '#fca5a5', 0.36, 0.46, 0.88, 0.009);
     }
 
     if (hoverSq) {
-      addRingOverlay(hoverSq, '#ffffff', 0.41, 0.48, 0.72, 0.013);
+      addRingOverlay(hoverSq, '#ffffff', 0.40, 0.47, 0.78, 0.012);
     }
 
     if (showLegalMoves && legalTargets.size > 0) {
       legalTargets.forEach((info, sq) => {
-        const dotColor = info.isPremove ? '#38bdf8' : '#10b981';
+        const dotColor = info.isPremove ? '#38bdf8' : palette.appPrimaryHex;
         if (info.capture) {
-          addRingOverlay(sq, dotColor, 0.34, 0.45, 0.82, 0.012);
+          addRingOverlay(sq, dotColor, 0.34, 0.45, 0.85, 0.011);
         } else {
-          const pos = squareToWorldPos(sq, 0.012);
-          const geo = new THREE.CircleGeometry(0.145, 22);
+          const pos = squareToWorldPos(sq, 0.011);
+          const geo = new THREE.CircleGeometry(0.15, 22);
           geo.rotateX(-Math.PI / 2);
           const mat = new THREE.MeshBasicMaterial({
             color: new THREE.Color(dotColor),
             transparent: true,
-            opacity: 0.76,
+            opacity: 0.82,
             depthWrite: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -1,
+            polygonOffsetUnits: -1,
           });
           const mesh = new THREE.Mesh(geo, mat);
           mesh.userData.ownGeometry = true;
           mat.userData.ownMaterial = true;
-          mesh.position.set(pos.x, 0.012, pos.z);
+          mesh.position.set(pos.x, 0.011, pos.z);
           st.highlightsGroup.add(mesh);
         }
       });
@@ -1339,12 +1561,14 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
     checkKingSq,
     externalHighlights,
     hoverSq,
+    isDark,
     lastMove,
     legalTargets,
     premoveSquares,
     selectedSq,
     showLegalMoves,
     theme,
+    themeRev,
     userHighlights,
   ]);
 
@@ -1637,14 +1861,19 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
           }}
         >
           <div
-            className={`bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 p-3 flex flex-col items-center gap-2 ${
+            className={`rounded-xl shadow-2xl border p-3 flex flex-col items-center gap-2 ${
               rotateOpponentPieces && pendingPromo.color !== orientation ? 'rotate-180' : ''
             }`}
+            style={{
+              backgroundColor: 'var(--app-surface)',
+              borderColor: 'var(--app-border)',
+              color: 'var(--app-text)',
+            }}
             onPointerDown={(e) => e.stopPropagation()}
             onPointerUp={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Promote pawn</span>
+            <span className="text-xs font-medium app-muted">Promote pawn</span>
             <div className="flex items-center gap-2">
               {promoPieces.map((p) => (
                 <button
@@ -1663,7 +1892,7 @@ export const ChessBoard3D: React.FC<ChessBoard3DProps> = ({
                     }
                     setPendingPromo(null);
                   }}
-                  className="w-14 h-14 p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-emerald-500/20 active:bg-emerald-500/30 border border-slate-200 dark:border-slate-700 transition-colors flex items-center justify-center touch-manipulation"
+                  className="w-14 h-14 p-1.5 rounded-lg app-surface-subtle border app-border-subtle transition-transform hover:scale-105 active:scale-95 flex items-center justify-center touch-manipulation"
                   aria-label={`Promote to ${p}`}
                 >
                   <ChessPiece type={p} color={pendingPromo.color} />

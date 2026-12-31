@@ -723,10 +723,14 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   }, []);
   const handleToggleBoard3d = useCallback(() => {
     setBoard3dWarning(null);
-    setSettings((prev) => ({
-      ...prev,
-      board3dEnabled: !prev.board3dEnabled,
-    }));
+    setSettings((prev) => {
+      const nextEnabled = !prev.board3dEnabled;
+      if (nextEnabled) setBoardIdleDismissed(true);
+      return {
+        ...prev,
+        board3dEnabled: nextEnabled,
+      };
+    });
   }, []);
   const handleWebglUnavailable = useCallback(() => {
     setBoard3dWarning('3D WebGL view is unavailable on this browser/device — using 2D board.');
