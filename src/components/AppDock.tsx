@@ -30,14 +30,14 @@ export const AppDock: React.FC<AppDockProps> = React.memo(({
   }> = [
     {id: 'play', label: 'Play', icon: <Swords className="w-[18px] h-[18px]" />},
     {id: 'analyze', label: 'Analyze', icon: <Sparkles className="w-[18px] h-[18px]" />},
+    {id: 'training', label: 'Training', icon: <GraduationCap className="w-[18px] h-[18px]" />},
     {id: 'insights', label: 'Insights', icon: <BarChart3 className="w-[18px] h-[18px]" />},
-    {id: 'training', label: 'Training', icon: <GraduationCap className="w-[18px] h-[18px]" />, mobileHidden: true},
     {id: 'puzzles', label: 'Puzzles', icon: <Puzzle className="w-[18px] h-[18px]" />},
     {id: 'feed', label: 'Feed', icon: <Newspaper className="w-[18px] h-[18px]" />, mobileHidden: true},
     {id: 'more', label: 'More', icon: <List className="w-[18px] h-[18px]" />},
   ];
 
-  const isMobileMoreTab = activeTab === 'training' || activeTab === 'feed';
+  const isMobileMoreTab = activeTab === 'feed';
 
   const isSideDesktop = dockPosition === 'left' || dockPosition === 'right';
 
@@ -50,7 +50,7 @@ export const AppDock: React.FC<AppDockProps> = React.memo(({
 
   const containerClass = isSideDesktop
     ? 'app-dock app-dock-vertical rounded-[24px] p-1.5 flex md:flex-col items-center gap-1 overflow-x-auto md:overflow-y-auto md:max-h-[calc(100dvh-5rem)] thin-scroll'
-    : 'app-dock rounded-[24px] p-1.5 flex items-center gap-1 overflow-x-auto thin-scroll';
+    : 'app-dock rounded-[24px] p-1.5 flex items-center gap-0.5 sm:gap-1 overflow-x-auto thin-scroll';
 
   const dotPositionClass =
     dockPosition === 'left'
@@ -78,9 +78,9 @@ export const AppDock: React.FC<AppDockProps> = React.memo(({
               onClick={() => onSelectTab(item.id)}
               aria-current={isDesktopActive ? 'page' : undefined}
               title={item.label}
-              className={`app-dock-item relative min-w-[58px] sm:min-w-[62px] min-h-[48px] ${
-                isSideDesktop ? 'md:min-w-[62px] md:min-h-[52px] md:px-2' : 'px-2 sm:px-2.5'
-              } px-2 sm:px-2.5 py-1.5 rounded-[16px] ${
+              className={`app-dock-item relative min-w-[50px] sm:min-w-[60px] min-h-[48px] ${
+                isSideDesktop ? 'md:min-w-[62px] md:min-h-[52px] md:px-2' : 'px-1.5 sm:px-2.5'
+              } py-1.5 rounded-[16px] ${
                 item.mobileHidden ? 'hidden md:flex' : 'flex'
               } flex-col items-center justify-center gap-0.5 whitespace-nowrap shrink-0`}
               style={

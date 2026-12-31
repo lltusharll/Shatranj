@@ -66,6 +66,14 @@ export const PersonalCoachCard: React.FC<PersonalCoachCardProps> = ({
         bg: 'rgba(245,158,11,0.14)',
       };
     }
+    if (status === 'insufficient') {
+      return {
+        label: 'More data needed',
+        icon: <Minus className="w-3 h-3" />,
+        color: 'var(--app-muted)',
+        bg: 'var(--app-surface)',
+      };
+    }
     return {
       label: 'Stable',
       icon: <Minus className="w-3 h-3" />,

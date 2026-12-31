@@ -325,9 +325,10 @@ export interface EngineSettings {
   showLegalMoves?: boolean;
   keepScreenAwake?: boolean;
   lowTimeSound?: boolean;
-  reviewViewMode?: 'simple' | 'advanced';
+  reviewViewMode?: 'simple' | 'advanced' | 'auto';
   preMoveChecklist?: boolean;
   homeMode?: 'classic' | 'goal';
+  homeModeUserSelected?: boolean;
   showLiveTournaments: boolean;
   timeControl?: TimeControlConfig;
 }
@@ -357,9 +358,9 @@ export const DEFAULT_SETTINGS: EngineSettings = {
   showLegalMoves: true,
   keepScreenAwake: true,
   lowTimeSound: true,
-  reviewViewMode: 'advanced',
+  reviewViewMode: 'auto',
   preMoveChecklist: false,
-  homeMode: 'classic',
+  homeMode: 'goal',
   showLiveTournaments: true,
   timeControl: TIME_CONTROL_PRESETS[0],
 };

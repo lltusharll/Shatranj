@@ -1,5 +1,6 @@
 // Pure offline Progress History & Milestone analytics computed from real game reviews,
 // puzzle stats, training progress, repertoire mastery, and endgame drill completions.
+// Strictly distinguishes missing analysis data (null) from confirmed 0 blunders.
 
 import {EndgameDrillResult, RepertoireMasteryEntry, TrainingProgress} from './drillsStorage';
 import {PuzzleStats} from './storage';
@@ -47,14 +48,29 @@ export interface ProgressHistoryReport {
   reviewedGamesCount: number;
 }
 
-function getGamePlayerStats(game: SavedGame): {blunders: number; accuracy: number | null} {
+function getGamePlayerStats(game: SavedGame): {blunders: number | null; accuracy: number | null} {
   const side = game.playerColor ?? 'w';
-  const summaryBlunders =
-    side === 'w' ? game.summary?.whiteCounts?.blunder : game.summary?.blackCounts?.blunder;
-  const moveBlunders = game.analyzedMoves
-    ? game.analyzedMoves.filter((m) => m.color === side && m.classification === 'blunder').length
-    : undefined;
-  const blunders = typeof moveBlunders === 'number' ? moveBlunders : summaryBlunders ?? 0;
+  const summaryCounts = side === 'w' ? game.summary?.whiteCounts : game.summary?.blackCounts;
+  const hasCompleteSummary =
+    Boolean(summaryCounts) && typeof summaryCounts === 'object' && Object.keys(summaryCounts!).length > 0;
+  const hasSummaryBlunderKey =
+    Boolean(summaryCounts) && typeof summaryCounts?.blunder === 'number';
+
+  const playerMoves = (game.analyzedMoves ?? []).filter((m) => m.color === side);
+  const classifiedMoves = playerMoves.filter((m) => Boolean(m.classification));
+  const hasSubstantialMoveAnalysis =
+    playerMoves.length > 0 && classifiedMoves.length >= Math.ceil(playerMoves.length * 0.8);
+
+  let blunders: number | null = null;
+  if (hasSubstantialMoveAnalysis) {
+    blunders = classifiedMoves.filter((m) => m.classification === 'blunder').length;
+  } else if (hasSummaryBlunderKey) {
+    blunders = summaryCounts!.blunder!;
+  } else if (hasCompleteSummary) {
+    // Summary exists with move classification counts and zero blunder key
+    blunders = 0;
+  }
+
   const acc = side === 'w' ? game.summary?.whiteAccuracy : game.summary?.blackAccuracy;
   return {blunders, accuracy: typeof acc === 'number' && Number.isFinite(acc) ? acc : null};
 }
@@ -81,16 +97,16 @@ export function computeProgressHistory(
   endgameResults: EndgameDrillResult[],
   repertoireMastery: Record<string, RepertoireMasteryEntry>
 ): ProgressHistoryReport {
-  const reviewed = savedGames
-    .filter((g) => Boolean(g.summary) || Boolean(g.analyzedMoves?.some((m) => Boolean(m.classification))))
-    .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const analyzedWithBlunders = savedGames
+    .map((game) => ({game, stats: getGamePlayerStats(game)}))
+    .filter((item): item is {game: SavedGame; stats: {blunders: number; accuracy: number | null}} => item.stats.blunders !== null)
+    .sort((a, b) => (a.game.date || '').localeCompare(b.game.date || ''));
 
-  // Group into weekly buckets (last 6 active weeks)
+  // Group into weekly buckets (last 6 active weeks with confirmed blunder data)
   const buckets = new Map<string, {games: number; blunders: number; accSum: number; accCount: number}>();
-  for (const g of reviewed) {
-    const key = g.date ? getWeekStartKey(g.date) : null;
+  for (const {game, stats} of analyzedWithBlunders) {
+    const key = game.date ? getWeekStartKey(game.date) : null;
     if (!key) continue;
-    const stats = getGamePlayerStats(g);
     const cur = buckets.get(key) ?? {games: 0, blunders: 0, accSum: 0, accCount: 0};
     cur.games += 1;
     cur.blunders += stats.blunders;
@@ -111,7 +127,7 @@ export function computeProgressHistory(
       avgAccuracy: v.accCount > 0 ? Math.round(v.accSum / v.accCount) : null,
     }));
 
-  // Before-vs-after split (earlier half vs recent half, min 4 reviewed games)
+  // Before-vs-after split (earlier half vs recent half, min 4 confirmed reviewed games)
   let comparison: WeaknessComparison = {
     available: false,
     earlierLabel: 'Earlier',
@@ -123,19 +139,18 @@ export function computeProgressHistory(
     recentAccuracy: null,
     accuracyDelta: null,
   };
-  if (reviewed.length >= 4) {
-    const mid = Math.floor(reviewed.length / 2);
-    const earlier = reviewed.slice(0, mid);
-    const recent = reviewed.slice(mid);
-    const agg = (arr: SavedGame[]) => {
+  if (analyzedWithBlunders.length >= 4) {
+    const mid = Math.floor(analyzedWithBlunders.length / 2);
+    const earlier = analyzedWithBlunders.slice(0, mid);
+    const recent = analyzedWithBlunders.slice(mid);
+    const agg = (arr: typeof analyzedWithBlunders) => {
       let bSum = 0;
       let aSum = 0;
       let aCnt = 0;
-      for (const g of arr) {
-        const s = getGamePlayerStats(g);
-        bSum += s.blunders;
-        if (s.accuracy !== null) {
-          aSum += s.accuracy;
+      for (const {stats} of arr) {
+        bSum += stats.blunders;
+        if (stats.accuracy !== null) {
+          aSum += stats.accuracy;
           aCnt += 1;
         }
       }
@@ -185,16 +200,16 @@ export function computeProgressHistory(
     })),
   };
 
-  // Milestones earned purely from real activity
-  const blunderFreeGames = reviewed.filter((g) => getGamePlayerStats(g).blunders === 0).length;
+  // Milestones earned purely from confirmed real activity
+  const blunderFreeGames = analyzedWithBlunders.filter(({stats}) => stats.blunders === 0).length;
   const perfectOpenings = Object.values(repertoireMastery).filter((e) => e.perfectRuns > 0).length;
   const milestones: ProgressMilestone[] = [
     {
       id: 'first-review',
       label: 'First Review',
       detail: 'Analyse a game with Stockfish',
-      unlocked: reviewed.length >= 1,
-      progressText: `${Math.min(1, reviewed.length)}/1`,
+      unlocked: analyzedWithBlunders.length >= 1,
+      progressText: `${Math.min(1, analyzedWithBlunders.length)}/1`,
     },
     {
       id: 'clean-game',
@@ -238,6 +253,6 @@ export function computeProgressHistory(
     comparison,
     endgames,
     milestones,
-    reviewedGamesCount: reviewed.length,
+    reviewedGamesCount: analyzedWithBlunders.length,
   };
 }

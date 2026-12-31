@@ -629,6 +629,13 @@ interface DiagnosisResult {
 // Memoize tactical diagnosis per AnalyzedMove object so changing filters is sub-millisecond
 const diagnosisCache = new WeakMap<AnalyzedMove, DiagnosisResult>();
 
+export function diagnoseMovePattern(
+  move: AnalyzedMove,
+  playerAvgMoveMs: number | null = null
+): DiagnosisResult {
+  return classifyMistakePatterns(move, playerAvgMoveMs);
+}
+
 function classifyMistakePatterns(
   move: AnalyzedMove,
   playerAvgMoveMs: number | null

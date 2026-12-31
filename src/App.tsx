@@ -1588,7 +1588,13 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
       // Apply synced settings (preserving local boardTheme if cloud doesn't have one)
       if (cloudData.settings && typeof cloudData.settings === 'object') {
-        const mergedSettings = {...local.settings, ...cloudData.settings};
+        const mergedSettings: EngineSettings = {...local.settings, ...cloudData.settings};
+        if (!cloudData.settings.homeModeUserSelected && !local.settings.homeModeUserSelected) {
+          mergedSettings.homeMode = 'goal';
+        } else if (!cloudData.settings.homeModeUserSelected && local.settings.homeModeUserSelected) {
+          mergedSettings.homeMode = local.settings.homeMode;
+          mergedSettings.homeModeUserSelected = true;
+        }
         setSettings(mergedSettings);
         saveSettings(mergedSettings);
       }
@@ -5964,13 +5970,6 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                     title: 'Explore & learn',
                     items: [
                       {
-                        label: 'Training',
-                        desc: 'Traps, quizzes, calculation & studies',
-                        icon: <GraduationCap className="w-4 h-4" />,
-                        onClick: () => handleSelectDockTab('training'),
-                        mobileOnly: true,
-                      },
-                      {
                         label: 'Feed & Games',
                         desc: `Top 25, Live FIDE & ${followedPlayers.length} followed`,
                         icon: <Newspaper className="w-4 h-4" />,
@@ -6187,7 +6186,11 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                                 'Goal-based home',
                                 settings.homeMode === 'goal',
                                 (v) => {
-                                  setSettings((p) => ({...p, homeMode: v ? 'goal' : 'classic'}));
+                                  setSettings((p) => ({
+                                    ...p,
+                                    homeMode: v ? 'goal' : 'classic',
+                                    homeModeUserSelected: true,
+                                  }));
                                   if (v) setBoardIdleDismissed(false);
                                 },
                                 'Show daily focus & quick actions on Play'
@@ -6412,7 +6415,9 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                               setInsightsSubTab('mistakes');
                               setActiveTab('insights');
                             }}
-                            onSwitchToClassic={() => setSettings((p) => ({...p, homeMode: 'classic'}))}
+                            onSwitchToClassic={() =>
+                              setSettings((p) => ({...p, homeMode: 'classic', homeModeUserSelected: true}))
+                            }
                           />
                         )}
 
@@ -7060,6 +7065,8 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                                     }
                                     onAnalyzeCurrentPosition={() => setActiveTab('analyze')}
                                     savedGames={savedGames}
+                                    currentBoardFen={currentFen}
+                                    disableTablebase={isMultiplayerGame}
                                     onStartEndgameConversionDrill={(eg) => {
                                       handleSelectEndgame(eg);
                                       startNewGame({
@@ -7331,8 +7338,13 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
               )}
 
               {activeTab === 'analyze' && (() => {
+                const rawReviewMode = settings.reviewViewMode ?? 'auto';
                 const reviewMode: 'simple' | 'advanced' =
-                  settings.reviewViewMode ?? (playerRating.rating < 1200 ? 'simple' : 'advanced');
+                  rawReviewMode === 'auto'
+                    ? playerRating.rating < 1200
+                      ? 'simple'
+                      : 'advanced'
+                    : rawReviewMode;
                 const isSimpleReview = !isFairPlayActive && reviewMode === 'simple';
                 const currentMoveObj = activeDisplayedMove;
                 const simpleReport =
@@ -7355,12 +7367,14 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
                 return (
                 <div className="space-y-3">
-                  {/* Simple | Advanced view toggle */}
+                  {/* Auto | Simple | Advanced view toggle */}
                   {!isFairPlayActive && (
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold app-muted">View mode</span>
+                      <span className="text-[11px] font-semibold app-muted">
+                        View{rawReviewMode === 'auto' ? ` (${reviewMode})` : ''}
+                      </span>
                       <div className="p-0.5 rounded-xl app-surface-subtle flex items-center gap-0.5">
-                        {(['simple', 'advanced'] as const).map((m) => (
+                        {(['auto', 'simple', 'advanced'] as const).map((m) => (
                           <button
                             key={m}
                             type="button"
@@ -7369,7 +7383,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                             }
                             className="min-h-[26px] px-2.5 rounded-lg text-[11px] font-semibold capitalize transition-all"
                             style={
-                              reviewMode === m
+                              rawReviewMode === m
                                 ? {
                                     backgroundColor: 'var(--app-primary)',
                                     color: 'var(--app-primary-ink)',
@@ -8157,8 +8171,9 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                 <div className="w-full shrink-0 app-surface rounded-3xl p-2 sm:p-2.5 flex items-stretch gap-3 sm:gap-3.5">
                   {activeTab === 'analyze' &&
                     !isFairPlayActive &&
-                    (settings.reviewViewMode ?? (playerRating.rating < 1200 ? 'simple' : 'advanced')) !==
-                      'simple' && (
+                    ((settings.reviewViewMode ?? 'auto') === 'auto'
+                      ? playerRating.rating >= 1200
+                      : settings.reviewViewMode !== 'simple') && (
                     <EvalBar score={latestEval} orientation={orientation} />
                   )}
                   <div className="relative flex-1 min-w-0 aspect-square rounded-xl overflow-hidden">
@@ -8337,7 +8352,9 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                                 setInsightsSubTab('mistakes');
                                 setActiveTab('insights');
                               }}
-                              onSwitchToClassic={() => setSettings((p) => ({...p, homeMode: 'classic'}))}
+                              onSwitchToClassic={() =>
+                                setSettings((p) => ({...p, homeMode: 'classic', homeModeUserSelected: true}))
+                              }
                               onExploreBoard={() => setBoardIdleDismissed(true)}
                             />
                           ) : (

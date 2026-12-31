@@ -5,6 +5,7 @@
 import {
   AnalyzedMistakeMoment,
   CombinedMistakeReport,
+  diagnoseMovePattern,
   MISTAKE_PATTERN_META,
   MistakePatternId,
 } from './mistakeAnalyzer';
@@ -21,7 +22,7 @@ export type CoachPuzzleTheme =
   | 'pin'
   | 'endgame';
 
-export type CoachSkillStatus = 'improving' | 'stable' | 'focus';
+export type CoachSkillStatus = 'improving' | 'stable' | 'focus' | 'insufficient';
 
 export interface CoachSkillRow {
   id: string;
@@ -89,23 +90,43 @@ export function mapPatternToPuzzleTheme(patternId?: MistakePatternId): CoachPuzz
   }
 }
 
-function countRecentCleanGamesForPattern(
+export function countRecentCleanGamesForPattern(
   savedGames: SavedGame[],
-  moments: AnalyzedMistakeMoment[],
   patternId: MistakePatternId,
   windowSize = 3
 ): number {
-  const reviewed = savedGames
-    .filter((g) => g.analyzedMoves?.some((m) => Boolean(m.classification)))
+  const reviewed = [...savedGames]
+    .filter((g) => {
+      const moves = g.analyzedMoves;
+      if (!moves || moves.length === 0) return false;
+      const side = g.playerColor ?? 'w';
+      const playerMoves = moves.filter((m) => m.color === side);
+      if (playerMoves.length === 0) return false;
+      const classified = playerMoves.filter((m) => Boolean(m.classification)).length;
+      // Require complete/substantial analysis so partial/unreviewed games never count as clean
+      return classified >= Math.min(playerMoves.length, Math.ceil(playerMoves.length * 0.8));
+    })
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
     .slice(0, windowSize);
+
   if (reviewed.length === 0) return 0;
 
-  const badGameIds = new Set(
-    moments
-      .filter((m) => m.pattern === patternId && (m.classification === 'blunder' || m.classification === 'mistake'))
-      .map((m) => m.game.id)
-  );
-  return reviewed.filter((g) => !badGameIds.has(g.id)).length;
+  let clean = 0;
+  for (const g of reviewed) {
+    const side = g.playerColor ?? 'w';
+    let hasPatternMistake = false;
+    for (const m of g.analyzedMoves ?? []) {
+      if (m.color !== side) continue;
+      if (m.classification !== 'blunder' && m.classification !== 'mistake') continue;
+      const diag = diagnoseMovePattern(m, null);
+      if (diag.primary === patternId || diag.secondary.includes(patternId)) {
+        hasPatternMistake = true;
+        break;
+      }
+    }
+    if (!hasPatternMistake) clean += 1;
+  }
+  return clean;
 }
 
 function sumPatterns(report: CombinedMistakeReport, ids: MistakePatternId[]): number {
@@ -114,7 +135,8 @@ function sumPatterns(report: CombinedMistakeReport, ids: MistakePatternId[]): nu
 }
 
 function buildSkillRows(report: CombinedMistakeReport, puzzleStats: PuzzleStats): CoachSkillRow[] {
-  const games = Math.max(1, report.filteredGamesCount);
+  const games = report.filteredGamesCount;
+  const safeGames = Math.max(1, games);
   const tacticsCount = sumPatterns(report, [
     'fork',
     'pin-skewer',
@@ -135,26 +157,61 @@ function buildSkillRows(report: CombinedMistakeReport, puzzleStats: PuzzleStats)
     totalAttempts > 0 ? Math.min(100, Math.round((puzzleStats.solvedCount / totalAttempts) * 100)) : null;
 
   const trend = report.trend;
-  const tacticalPerGame = tacticsCount / games;
-  const safetyPerGame = safetyCount / games;
-  const kingPerGame = kingCount / games;
-  const endgamePerGame = endgameCount / games;
+  const hasTrendImproving = trend.available && trend.errorDelta <= -0.3 && games >= 4;
+  const hasEnoughGames = games >= 3;
 
-  const tacticsStatus: CoachSkillStatus =
-    tacticalPerGame >= 1.2 ? 'focus' : trend.available && trend.errorDelta <= -0.3 ? 'improving' : 'stable';
-  const safetyStatus: CoachSkillStatus =
-    safetyPerGame >= 1.0 ? 'focus' : safetyPerGame <= 0.4 ? 'improving' : 'stable';
-  const kingStatus: CoachSkillStatus =
-    kingPerGame >= 0.7 ? 'focus' : kingCount === 0 ? 'improving' : 'stable';
+  const phaseRow = (p: 'opening' | 'middlegame' | 'endgame') =>
+    report.phaseStats.find((r) => r.phase === p);
+  const openingMoves = phaseRow('opening')?.moves ?? 0;
+  const endgameMoves = phaseRow('endgame')?.moves ?? 0;
+
+  const tacticalPerGame = tacticsCount / safeGames;
+  const safetyPerGame = safetyCount / safeGames;
+  const kingPerGame = kingCount / safeGames;
+  const endgamePerGame = endgameCount / safeGames;
+
+  const tacticsStatus: CoachSkillStatus = !hasEnoughGames
+    ? 'insufficient'
+    : tacticalPerGame >= 1.2
+    ? 'focus'
+    : hasTrendImproving
+    ? 'improving'
+    : 'stable';
+
+  const safetyStatus: CoachSkillStatus = !hasEnoughGames
+    ? 'insufficient'
+    : safetyPerGame >= 1.0
+    ? 'focus'
+    : hasTrendImproving && safetyPerGame <= 0.4
+    ? 'improving'
+    : 'stable';
+
+  const kingStatus: CoachSkillStatus = !hasEnoughGames
+    ? 'insufficient'
+    : kingPerGame >= 0.7
+    ? 'focus'
+    : hasTrendImproving && kingCount === 0
+    ? 'improving'
+    : 'stable';
+
   const openingWorst = report.openingLeaks[0];
   const openingStatus: CoachSkillStatus =
-    openingWorst && openingWorst.errorsPerGame >= 1.0
+    !hasEnoughGames || openingMoves < 12
+      ? 'insufficient'
+      : openingWorst && openingWorst.errorsPerGame >= 1.0
       ? 'focus'
-      : openingCount / games <= 0.4
+      : hasTrendImproving && openingCount / safeGames <= 0.4
       ? 'improving'
       : 'stable';
+
   const endgameStatus: CoachSkillStatus =
-    endgamePerGame >= 0.8 ? 'focus' : endgameCount === 0 ? 'improving' : 'stable';
+    !hasEnoughGames || endgameMoves < 12
+      ? 'insufficient'
+      : endgamePerGame >= 0.8
+      ? 'focus'
+      : hasTrendImproving && endgameCount === 0
+      ? 'improving'
+      : 'stable';
 
   return [
     {
@@ -166,10 +223,14 @@ function buildSkillRows(report: CombinedMistakeReport, puzzleStats: PuzzleStats)
           ? `${puzzleAcc}% puzzle rate`
           : `${tacticsCount} pattern${tacticsCount === 1 ? '' : 's'}`,
       note:
-        tacticsStatus === 'focus'
+        tacticsStatus === 'insufficient'
+          ? 'Review at least 3 games for a reliable tactical trend.'
+          : tacticsStatus === 'focus'
           ? 'Scan checks, captures, and forcing threats before settling on a quiet move.'
-          : 'Tactical alertness looks solid across your recent games.',
-      metric: `${tacticalPerGame.toFixed(1)} / game`,
+          : tacticsStatus === 'improving'
+          ? 'Tactical errors are trending down compared with earlier games.'
+          : 'Tactical error rate is holding steady across recent games.',
+      metric: hasEnoughGames ? `${tacticalPerGame.toFixed(1)} / game` : `${games}/3 games`,
     },
     {
       id: 'safety',
@@ -177,42 +238,72 @@ function buildSkillRows(report: CombinedMistakeReport, puzzleStats: PuzzleStats)
       status: safetyStatus,
       delta: `${safetyCount} total`,
       note:
-        safetyStatus === 'focus'
+        safetyStatus === 'insufficient'
+          ? 'Need 3+ reviewed games before rating piece safety trends.'
+          : safetyStatus === 'focus'
           ? 'Do a 2-second blunder check for undefended pieces before moving.'
-          : 'Keeping pieces defended well.',
-      metric: `${safetyPerGame.toFixed(1)} / game`,
+          : safetyStatus === 'improving'
+          ? 'Fewer hanging pieces and bad trades than earlier games.'
+          : 'Piece protection is steady across your reviewed sample.',
+      metric: hasEnoughGames ? `${safetyPerGame.toFixed(1)} / game` : `${games}/3 games`,
     },
     {
       id: 'king',
       label: 'King safety',
       status: kingStatus,
-      delta: kingCount === 0 ? 'Clean record' : `${kingCount} slip${kingCount === 1 ? '' : 's'}`,
+      delta:
+        kingStatus === 'insufficient'
+          ? `${games}/3 games`
+          : kingCount === 0
+          ? '0 slips so far'
+          : `${kingCount} slip${kingCount === 1 ? '' : 's'}`,
       note:
-        kingStatus === 'focus'
+        kingStatus === 'insufficient'
+          ? 'More reviewed games needed to evaluate king safety.'
+          : kingStatus === 'focus'
           ? 'Create luft early in endgames and watch opponent checks on the back rank.'
-          : 'Consistent king protection.',
-      metric: `${kingPerGame.toFixed(1)} / game`,
+          : kingStatus === 'improving'
+          ? 'Strong king protection alongside a declining error trend.'
+          : 'Consistent king protection across the sample.',
+      metric: hasEnoughGames ? `${kingPerGame.toFixed(1)} / game` : `${games}/3 games`,
     },
     {
       id: 'opening',
       label: 'Opening prep',
       status: openingStatus,
-      delta: openingWorst ? `${openingWorst.errorsPerGame.toFixed(1)} err/g` : `${openingCount} slips`,
-      note: openingWorst
-        ? `Main leak: ${openingWorst.name} (${openingWorst.games} game${openingWorst.games === 1 ? '' : 's'}).`
-        : 'Solid opening development across your reviewed games.',
-      metric: openingWorst ? openingWorst.name : 'Balanced start',
+      delta:
+        openingStatus === 'insufficient'
+          ? `${openingMoves} moves`
+          : openingWorst
+          ? `${openingWorst.errorsPerGame.toFixed(1)} err/g`
+          : `${openingCount} slips`,
+      note:
+        openingStatus === 'insufficient'
+          ? 'Play and review more opening moves for reliable feedback.'
+          : openingWorst
+          ? `Main leak: ${openingWorst.name} (${openingWorst.games} game${openingWorst.games === 1 ? '' : 's'}).`
+          : 'No repeated opening leaks detected across reviewed games.',
+      metric: openingWorst ? openingWorst.name : hasEnoughGames ? 'No leaks' : `${games}/3 games`,
     },
     {
       id: 'endgame',
       label: 'Endgame conversion',
       status: endgameStatus,
-      delta: endgameCount === 0 ? 'Clean record' : `${endgameCount} slip${endgameCount === 1 ? '' : 's'}`,
+      delta:
+        endgameStatus === 'insufficient'
+          ? `${endgameMoves} eg moves`
+          : endgameCount === 0
+          ? '0 slips so far'
+          : `${endgameCount} slip${endgameCount === 1 ? '' : 's'}`,
       note:
-        endgameStatus === 'focus'
+        endgameStatus === 'insufficient'
+          ? 'Too few endgame moves reviewed yet to judge conversion.'
+          : endgameStatus === 'focus'
           ? 'Activate your king early and calculate pawn pushes before committing.'
-          : 'Steady precision in simplified positions.',
-      metric: `${endgamePerGame.toFixed(1)} / game`,
+          : endgameStatus === 'improving'
+          ? 'Fewer endgame errors as your overall trend improves.'
+          : 'Steady precision in the endgames reviewed so far.',
+      metric: hasEnoughGames && endgameMoves >= 12 ? `${endgamePerGame.toFixed(1)} / game` : `${endgameMoves} moves`,
     },
   ];
 }
@@ -271,8 +362,8 @@ export function buildPersonalCoachInsight(
         {
           id: 'starter-puz',
           dailyStepId: 'puzzle',
-          title: 'Warm-up puzzle',
-          detail: 'Sharpen your tactical eye with 1–2 quick puzzles',
+          title: 'Solve 2 puzzles',
+          detail: 'Quick tactical warm-up matched to your rating',
           minutes: 1,
           actionLabel: 'Open Puzzles',
           target: 'puzzles',
@@ -281,8 +372,8 @@ export function buildPersonalCoachInsight(
         {
           id: 'starter-trap',
           dailyStepId: 'mistake',
-          title: 'Study one opening trap',
-          detail: 'Learn a sharp motif in Training',
+          title: 'Study 1 key principle',
+          detail: 'Explore a quick strategy quiz or trap in Training',
           minutes: 1,
           actionLabel: 'Open Training',
           target: 'practice',
@@ -290,8 +381,8 @@ export function buildPersonalCoachInsight(
         {
           id: 'starter-play',
           dailyStepId: 'play',
-          title: 'Play & review 1 game',
-          detail: 'Run Review after the match to activate coaching',
+          title: 'Start a game later',
+          detail: 'When ready, play and run free Game Review',
           minutes: 1,
           actionLabel: 'Play Game',
           target: 'play',
@@ -351,7 +442,7 @@ export function buildPersonalCoachInsight(
     : `${report.filteredGamesCount} reviewed game${report.filteredGamesCount === 1 ? '' : 's'}`;
 
   const cleanGames = patternId
-    ? countRecentCleanGamesForPattern(savedGames, report.topMoments, patternId, 3)
+    ? countRecentCleanGamesForPattern(savedGames, patternId, 3)
     : 0;
   const goalTarget = 3;
 
@@ -376,7 +467,7 @@ export function buildPersonalCoachInsight(
     {
       id: 'coach3-puz',
       dailyStepId: 'puzzle',
-      title: `Solve ${themeLabel} puzzles`,
+      title: `Solve 2 ${themeLabel} puzzles`,
       detail:
         puzzleStats.streak > 0
           ? `Keep your ${puzzleStats.streak} puzzle streak alive`
@@ -389,10 +480,10 @@ export function buildPersonalCoachInsight(
     {
       id: 'coach3-mis',
       dailyStepId: 'mistake',
-      title: retryMoments.length > 0 ? `Retry ${Math.min(3, retryMoments.length)} mistake${retryMoments.length === 1 ? '' : 's'}` : 'Study a trap',
+      title: retryMoments.length > 0 ? 'Retry 1 personal mistake' : 'Study 1 opening trap',
       detail:
         retryMoments.length > 0
-          ? `Spoiler-free quiz from your ${weaknessLabel.toLowerCase()} moments`
+          ? `Spoiler-free check from your ${weaknessLabel.toLowerCase()} moments`
           : 'Sharp pattern drill in Training',
       minutes: 1,
       actionLabel: retryMoments.length > 0 ? 'Retry Quiz' : 'Open Training',
@@ -400,13 +491,12 @@ export function buildPersonalCoachInsight(
       patternId,
     },
     {
-      id: 'coach3-play',
-      dailyStepId: 'play',
-      title: 'Play a focus game',
-      detail: meta ? `Goal: 0 ${meta.shortLabel.toLowerCase()} slips` : 'Put one good habit into a match',
+      id: 'coach3-tip',
+      title: meta ? `Review ${meta.shortLabel.toLowerCase()} rule` : 'Check progress stats',
+      detail: meta ? meta.drill : 'Quickly review your latest trend and accuracy',
       minutes: 1,
-      actionLabel: 'Play Game',
-      target: 'play',
+      actionLabel: 'View Stats',
+      target: 'progress',
     },
   ];
 

@@ -1,5 +1,9 @@
 import {describe, expect, it} from 'vitest';
-import {buildPersonalCoachInsight, mapPatternToPuzzleTheme} from './coachPlan';
+import {
+  buildPersonalCoachInsight,
+  countRecentCleanGamesForPattern,
+  mapPatternToPuzzleTheme,
+} from './coachPlan';
 import {CombinedMistakeReport} from './mistakeAnalyzer';
 import {SavedGame} from './types';
 
@@ -46,6 +50,13 @@ function makeEmptyReport(overrides: Partial<CombinedMistakeReport> = {}): Combin
   };
 }
 
+// Position where White's blunder allows Black knight fork Nf2 attacking king g1? No: Nc2/Ne2/Nd3 etc.
+// Simple verified fork position: Black knight on d4 attacks White rook on c2 and White king?
+// Let's use a crisp fork on after-board: White plays h3, Black knight on f3 attacks White king on g1 and rook on e1?
+// Knight on f3 attacks: d2, d4, e1, e5, g1, g5, h2, h4 -> king on g1 and queen on d2!
+const FORK_AFTER_FEN = '4k3/8/8/8/8/5n2/3Q4/6K1 b - - 0 10';
+const CLEAN_FEN = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+
 describe('coachPlan', () => {
   it('maps tactical mistake patterns to the right puzzle themes', () => {
     expect(mapPatternToPuzzleTheme('fork')).toBe('fork');
@@ -56,7 +67,7 @@ describe('coachPlan', () => {
     expect(mapPatternToPuzzleTheme('positional-drift')).toBe('all');
   });
 
-  it('returns starter plan when no games are reviewed yet', () => {
+  it('returns starter plan with realistic 3-minute steps when no games are reviewed yet', () => {
     const res = buildPersonalCoachInsight(makeEmptyReport(), [], {
       solvedCount: 4,
       solvedIds: ['p1', 'p2', 'p3', 'p4'],
@@ -67,21 +78,23 @@ describe('coachPlan', () => {
     });
     expect(res.hasReviewedData).toBe(false);
     expect(res.plan3.length).toBe(3);
+    expect(res.plan3.some((s) => /play & review/i.test(s.title))).toBe(false);
     expect(res.goal.target).toBe(1);
     expect(res.skills.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('targets top recurring pattern and counts clean recent games', () => {
-    const gameBase = (id: string): SavedGame => ({
+  it('counts clean games strictly from complete analyzedMoves in chronological order (not topMoments)', () => {
+    const cleanGame = (id: string, date: string): SavedGame => ({
       id,
-      title: `Game ${id}`,
+      title: id,
       white: 'Me',
       black: 'Opp',
       result: '1-0',
-      date: '2026-12-30',
+      date,
       pgn: '1. e4 e5',
       moveCount: 2,
       source: 'local',
+      playerColor: 'w',
       analyzedMoves: [
         {
           ply: 1,
@@ -89,68 +102,132 @@ describe('coachPlan', () => {
           uci: 'e2e4',
           from: 'e2',
           to: 'e4',
-          fenBefore: '',
-          fenAfter: '',
+          fenBefore: CLEAN_FEN,
+          fenAfter: CLEAN_FEN,
           color: 'w',
           classification: 'best',
         },
       ],
     });
 
-    const g1 = gameBase('g1');
-    const g2 = gameBase('g2');
-    const g3 = gameBase('g3');
-
-    const report = makeEmptyReport({
-      totalGamesPool: 3,
-      reviewedGamesPool: 3,
-      filteredGamesCount: 3,
-      blunders: 1,
-      errorsPerGame: 0.7,
-      patternStats: [
+    const forkBlunderGame: SavedGame = {
+      id: 'g-fork',
+      title: 'Fork Game',
+      white: 'Me',
+      black: 'Opp',
+      result: '0-1',
+      date: '2026-12-29',
+      pgn: '1. h3',
+      moveCount: 1,
+      source: 'local',
+      playerColor: 'w',
+      analyzedMoves: [
         {
-          id: 'fork',
-          label: 'Fork / double attack',
-          shortLabel: 'Fork',
-          summary: 'Allowed a fork.',
-          drill: 'Watch knight jumps.',
-          count: 1,
-          blunderCount: 1,
-          mistakeCount: 0,
-          missCount: 0,
-          inaccuracyCount: 0,
-          sharePct: 100,
-          totalWinLoss: 25,
-          avgWinLoss: 25,
-          priorityScore: 10,
-        },
-      ],
-      topMoments: [
-        {
-          id: 'm1',
-          game: g3,
-          ply: 10,
-          moveNumber: 5,
-          color: 'w',
+          ply: 1,
           san: 'h3',
           uci: 'h2h3',
-          bestMoveSan: 'd4',
+          from: 'h2',
+          to: 'h3',
+          fenBefore: FORK_AFTER_FEN,
+          fenAfter: FORK_AFTER_FEN,
+          color: 'w',
           classification: 'blunder',
-          pattern: 'fork',
-          secondaryTags: [],
-          winProbLoss: 25,
-          phase: 'middlegame',
-          piece: 'p',
-          opponentName: 'Opp',
-          opponentRating: 1300,
-          result: 'L',
-          fenBefore: '',
-          fenAfter: '',
+          winProbLoss: 30,
         },
       ],
-    });
+    };
 
-    const res = buildPersonalCoachInsight(report, [g1, g2, g3], {
+    const unreviewedGame: SavedGame = {
+      id: 'g-unrev',
+      title: 'Unreviewed',
+      white: 'Me',
+      black: 'Opp',
+      result: '1-0',
+      date: '2026-12-31',
+      pgn: '1. e4 e5',
+      moveCount: 2,
+      source: 'local',
+      playerColor: 'w',
+    };
+
+    const incompleteGame: SavedGame = {
+      id: 'g-inc',
+      title: 'Incomplete',
+      white: 'Me',
+      black: 'Opp',
+      result: '1-0',
+      date: '2026-12-31',
+      pgn: '1. e4 e5 2. Nf3 Nc6',
+      moveCount: 4,
+      source: 'local',
+      playerColor: 'w',
+      analyzedMoves: [
+        {ply: 1, san: 'e4', uci: 'e2e4', from: 'e2', to: 'e4', fenBefore: CLEAN_FEN, fenAfter: CLEAN_FEN, color: 'w', classification: 'best'},
+        {ply: 3, san: 'Nf3', uci: 'g1f3', from: 'g1', to: 'f3', fenBefore: CLEAN_FEN, fenAfter: CLEAN_FEN, color: 'w'},
+      ],
+    };
+
+    // Unsorted order: older clean game + newer fork game + newer unreviewed/incomplete games
+    const games = [
+      cleanGame('g-old-clean', '2026-12-01'),
+      unreviewedGame,
+      incompleteGame,
+      cleanGame('g-new-clean-1', '2026-12-28'),
+      forkBlunderGame,
+      cleanGame('g-new-clean-2', '2026-12-30'),
+    ];
+
+    // Window of 3 newest COMPLETE reviewed games = [g-new-clean-2, g-fork, g-new-clean-1]
+    // g-fork MUST NOT count as clean even without topMoments!
+    expect(countRecentCleanGamesForPattern(games, 'fork', 3)).toBe(2);
+  });
+
+  it('marks skills insufficient instead of improving when sample size is small', () => {
+    const report = makeEmptyReport({
+      totalGamesPool: 1,
+      reviewedGamesPool: 1,
+      filteredGamesCount: 1,
+      blunders: 0,
+      errorsPerGame: 0,
+      patternStats: [],
+      phaseStats: [{phase: 'endgame', label: 'Endgame', moves: 3, errors: 0, blunders: 0, errorRate: 0, totalWinLoss: 0, avgWinLoss: 0}],
+    });
+    const res = buildPersonalCoachInsight(report, [], {
+      solvedCount: 0,
+      solvedIds: [],
+      attempts: 0,
+      streak: 0,
+      bestStreak: 0,
+      rating: 1200,
+    });
+    expect(res.skills.every((s) => s.status === 'insufficient')).toBe(true);
+    expect(res.skills.some((s) => s.status === 'improving')).toBe(false);
+  });
+
+  it('only marks skills improving when trend data confirms improvement across enough games', () => {
+    const report = makeEmptyReport({
+      totalGamesPool: 6,
+      reviewedGamesPool: 6,
+      filteredGamesCount: 6,
+      blunders: 1,
+      errorsPerGame: 0.3,
+      phaseStats: [
+        {phase: 'opening', label: 'Opening', moves: 30, errors: 0, blunders: 0, errorRate: 0, totalWinLoss: 0, avgWinLoss: 0},
+        {phase: 'endgame', label: 'Endgame', moves: 24, errors: 0, blunders: 0, errorRate: 0, totalWinLoss: 0, avgWinLoss: 0},
+      ],
+      trend: {
+        available: true,
+        earlierGames: 3,
+        recentGames: 3,
+        earlierErrorsPerGame: 2.0,
+        recentErrorsPerGame: 0.7,
+        earlierAvgAccuracy: 72,
+        recentAvgAccuracy: 86,
+        errorDelta: -1.3,
+        accuracyDelta: 14,
+      },
+    });
+    const res = buildPersonalCoachInsight(report, [], {
       solvedCount: 10,
       solvedIds: [],
       attempts: 12,
@@ -158,12 +235,7 @@ describe('coachPlan', () => {
       bestStreak: 5,
       rating: 1300,
     });
-
-    expect(res.hasReviewedData).toBe(true);
-    expect(res.primaryPatternId).toBe('fork');
-    expect(res.primaryPuzzleTheme).toBe('fork');
-    expect(res.goal.current).toBe(2);
-    expect(res.goal.target).toBe(3);
-    expect(res.plan3[0].puzzleTheme).toBe('fork');
+    expect(res.skills.find((s) => s.id === 'tactics')?.status).toBe('improving');
+    expect(res.skills.find((s) => s.id === 'endgame')?.status).toBe('improving');
   });
 });

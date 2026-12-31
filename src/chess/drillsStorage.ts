@@ -155,16 +155,20 @@ export function loadEndgameResults(): EndgameDrillResult[] {
   }
 }
 
+export function saveEndgameResults(results: EndgameDrillResult[]): void {
+  try {
+    localStorage.setItem(ENDGAME_RESULTS_KEY, JSON.stringify(results.slice(0, 120)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function recordEndgameResult(entry: Omit<EndgameDrillResult, 'completedAt'>): EndgameDrillResult[] {
   const prev = loadEndgameResults();
   const next: EndgameDrillResult[] = [
     {...entry, completedAt: new Date().toISOString()},
     ...prev,
   ].slice(0, 120);
-  try {
-    localStorage.setItem(ENDGAME_RESULTS_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage errors
-  }
+  saveEndgameResults(next);
   return next;
 }

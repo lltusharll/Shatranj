@@ -23,7 +23,11 @@ import {
   recordRepertoireAttempt,
   RepertoireMasteryEntry,
 } from '../chess/drillsStorage';
-import {buildRepertoireRepairList} from '../chess/repertoireRepair';
+import {
+  acceptAlternativeLine,
+  buildRepertoireRepairList,
+  loadAcceptedAlternatives,
+} from '../chess/repertoireRepair';
 import {
   countPiecesInFen,
   formatTablebaseCategory,
@@ -56,6 +60,8 @@ interface PracticePanelProps {
   savedGames?: SavedGame[];
   onStartEndgameConversionDrill?: (eg: EndgameItem) => void;
   onDrillStatusChange?: (status: RepertoireDrillBoardStatus | null) => void;
+  currentBoardFen?: string;
+  disableTablebase?: boolean;
 }
 
 const OPENING_TOKENS_BY_ID = new Map<string, string[]>(
@@ -102,6 +108,8 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
   savedGames = [],
   onStartEndgameConversionDrill,
   onDrillStatusChange,
+  currentBoardFen,
+  disableTablebase = false,
 }) => {
   const [sideChoice, setSideChoice] = useState<Color>('w');
   const [customStrength, setCustomStrength] = useState(false);
@@ -111,12 +119,15 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
   const [explorerOpen, setExplorerOpen] = useState(false);
   const [endgameCat, setEndgameCat] = useState<EndgameCategory | 'All'>('All');
   const [mastery, setMastery] = useState<Record<string, RepertoireMasteryEntry>>(loadRepertoireMastery);
+  const [acceptedAlts, setAcceptedAlts] = useState<string[]>(loadAcceptedAlternatives);
   const [drillOpening, setDrillOpening] = useState<PopularOpening | null>(null);
   const [drillFeedback, setDrillFeedback] = useState<string | null>(null);
   const [drillStatus, setDrillStatus] = useState<'playing' | 'correct' | 'wrong' | 'done'>('playing');
   const [tbResult, setTbResult] = useState<TablebaseResult | null>(null);
   const [tbLoading, setTbLoading] = useState(false);
   const [tbError, setTbError] = useState<string | null>(null);
+
+  const tablebaseFen = currentBoardFen || selectedEndgame?.fen || '';
 
   const endgameDoneIds = useMemo(() => {
     const done = new Set<string>();
@@ -129,7 +140,7 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
   useEffect(() => {
     setTbResult(null);
     setTbError(null);
-  }, [selectedEndgame?.id]);
+  }, [tablebaseFen]);
 
   const activeBoardSans = useMemo(
     () => (subTab === 'openings' && isStartPosition ? moves.slice(0, currentPly).map((m) => m.san) : []),
@@ -138,20 +149,31 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
 
   // Recommend openings via real deviation-based Repertoire Repair (falls back to popular starter lines)
   const repairItems = useMemo(
-    () => buildRepertoireRepairList(savedGames, mastery, Date.now(), 3),
-    [mastery, savedGames]
+    () => buildRepertoireRepairList(savedGames, mastery, Date.now(), 3, acceptedAlts),
+    [acceptedAlts, mastery, savedGames]
   );
 
   const repertoireSuggestions = useMemo<
-    Array<{op: PopularOpening; winRate?: number; due: boolean; deviationNote?: string}>
+    Array<{
+      op: PopularOpening;
+      winRate?: number;
+      due: boolean;
+      deviationNote?: string;
+      deviationKind?: 'mistake' | 'alternative';
+      deviationLineKey?: string;
+    }>
   >(() => {
     if (repairItems.length > 0) {
       return repairItems.map((item) => ({
         op: item.opening,
         winRate: item.scorePct,
         due: item.due,
+        deviationKind: item.lastDeviation?.kind,
+        deviationLineKey: item.lastDeviation?.lineKey,
         deviationNote: item.lastDeviation
-          ? `${item.lastDeviation.moveLabel}${item.lastDeviation.playedSan} (theory: ${item.lastDeviation.expectedSan})`
+          ? item.lastDeviation.kind === 'mistake'
+            ? `${item.lastDeviation.moveLabel}${item.lastDeviation.playedSan} (theory: ${item.lastDeviation.expectedSan})`
+            : `Playable alt: ${item.lastDeviation.moveLabel}${item.lastDeviation.playedSan} vs ${item.lastDeviation.expectedSan}`
           : undefined,
       }));
     }
@@ -163,11 +185,11 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
   }, [mastery, repairItems]);
 
   const handleCheckTablebase = async () => {
-    if (!selectedEndgame) return;
+    if (!tablebaseFen || disableTablebase) return;
     setTbLoading(true);
     setTbError(null);
     try {
-      const res = await queryLichessTablebase(selectedEndgame.fen);
+      const res = await queryLichessTablebase(tablebaseFen);
       setTbResult(res);
     } catch (err) {
       setTbResult(null);
@@ -407,7 +429,7 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
               </div>
             ) : (
               <div className="space-y-1.5">
-                {repertoireSuggestions.map(({op, winRate, due, deviationNote}) => (
+                {repertoireSuggestions.map(({op, winRate, due, deviationNote, deviationKind, deviationLineKey}) => (
                   <div key={op.id} className="flex items-start justify-between gap-2 text-[11px]">
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-medium">
@@ -417,18 +439,37 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
                         )}
                       </div>
                       {deviationNote && (
-                        <div className="text-[10px] text-amber-600 dark:text-amber-400 truncate">
-                          Leak: {deviationNote}
+                        <div
+                          className={`text-[10px] truncate ${
+                            deviationKind === 'mistake'
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'app-muted'
+                          }`}
+                        >
+                          {deviationKind === 'mistake' ? 'Leak: ' : ''}
+                          {deviationNote}
                         </div>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => startOpeningDrill(op)}
-                      className="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shrink-0"
-                    >
-                      {deviationNote ? 'Repair' : due ? 'Drill (Due)' : 'Drill'}
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {deviationKind === 'alternative' && deviationLineKey && (
+                        <button
+                          type="button"
+                          onClick={() => setAcceptedAlts(acceptAlternativeLine(deviationLineKey))}
+                          className="px-2 py-0.5 rounded-lg text-[10px] font-semibold app-card hover:opacity-85"
+                          title="Accept this playable variation into your repertoire"
+                        >
+                          Keep
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => startOpeningDrill(op)}
+                        className="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      >
+                        {deviationKind === 'mistake' ? 'Repair' : due ? 'Drill (Due)' : 'Drill'}
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -868,12 +909,12 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
                 </div>
               )}
 
-              {/* Optional on-demand Syzygy Tablebase check for <= 7-piece endgames */}
-              {countPiecesInFen(selectedEndgame.fen) <= 7 && (
+              {/* Optional on-demand Syzygy Tablebase check for <= 7-piece live board positions */}
+              {!disableTablebase && tablebaseFen && countPiecesInFen(tablebaseFen) <= 7 && (
                 <div className="pt-1 border-t border-black/10 dark:border-white/10 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10.5px] opacity-75">
-                      Syzygy Tablebase ({countPiecesInFen(selectedEndgame.fen)} pieces)
+                      Tablebase · live position ({countPiecesInFen(tablebaseFen)} pcs, online)
                     </span>
                     <button
                       type="button"

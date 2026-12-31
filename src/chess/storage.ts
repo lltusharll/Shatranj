@@ -1,10 +1,13 @@
 import {DEFAULT_PLAYER_RATING, PlayerRating} from './rating';
 import {
   DEFAULT_TRAINING_PROGRESS,
+  EndgameDrillResult,
+  loadEndgameResults,
   loadRepertoireMastery,
   loadTrainingProgress,
   loadWoodpeckerState,
   RepertoireMasteryEntry,
+  saveEndgameResults,
   saveRepertoireMastery,
   saveTrainingProgress,
   saveWoodpeckerState,
@@ -115,7 +118,12 @@ export function loadSettings(): EngineSettings {
   try {
     const raw = readWithFallback(KEYS.settings, LEGACY_KEYS.settings);
     if (!raw) return DEFAULT_SETTINGS;
-    return {...DEFAULT_SETTINGS, ...JSON.parse(raw)};
+    const parsed = JSON.parse(raw) as Partial<EngineSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      homeMode: parsed.homeModeUserSelected ? parsed.homeMode ?? DEFAULT_SETTINGS.homeMode : DEFAULT_SETTINGS.homeMode,
+    };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -402,6 +410,7 @@ export interface ProfileBackup {
   trainingProgress?: TrainingProgress;
   woodpeckerState?: WoodpeckerState | null;
   repertoireMastery?: Record<string, RepertoireMasteryEntry>;
+  endgameResults?: EndgameDrillResult[];
   blunderPuzzles?: PuzzleItem[];
 }
 
@@ -420,6 +429,7 @@ export function exportProfileBackup(): ProfileBackup {
     trainingProgress: loadTrainingProgress(),
     woodpeckerState: loadWoodpeckerState(),
     repertoireMastery: loadRepertoireMastery(),
+    endgameResults: loadEndgameResults(),
     blunderPuzzles: loadBlunderPuzzles(),
   };
 }
@@ -503,6 +513,7 @@ export function importProfileBackup(
             : [],
           calcAttempts: Number(obj.trainingProgress.calcAttempts) || 0,
           calcStreak: Number(obj.trainingProgress.calcStreak) || 0,
+          calcBestDepth: Number(obj.trainingProgress.calcBestDepth) || 0,
           quizSolvedIds: Array.isArray(obj.trainingProgress.quizSolvedIds)
             ? obj.trainingProgress.quizSolvedIds
             : [],
@@ -530,6 +541,12 @@ export function importProfileBackup(
       ? obj.repertoireMastery
       : loadRepertoireMastery();
 
+  const nextEndgameResults: EndgameDrillResult[] = Array.isArray(obj.endgameResults)
+    ? obj.endgameResults
+        .filter((r) => r && typeof r.endgameId === 'string' && typeof r.succeeded === 'boolean')
+        .slice(0, 120)
+    : loadEndgameResults();
+
   const nextBlunderPuzzles: PuzzleItem[] = Array.isArray(obj.blunderPuzzles)
     ? obj.blunderPuzzles.slice(0, 60)
     : loadBlunderPuzzles();
@@ -543,6 +560,7 @@ export function importProfileBackup(
   saveTrainingProgress(nextTrainingProgress);
   saveWoodpeckerState(nextWoodpeckerState);
   saveRepertoireMastery(nextRepertoireMastery);
+  saveEndgameResults(nextEndgameResults);
   saveBlunderPuzzles(nextBlunderPuzzles);
   if (nextUserProfile) {
     saveUserProfile(nextUserProfile);
@@ -564,6 +582,7 @@ export function importProfileBackup(
       trainingProgress: nextTrainingProgress,
       woodpeckerState: nextWoodpeckerState,
       repertoireMastery: nextRepertoireMastery,
+      endgameResults: nextEndgameResults,
       blunderPuzzles: nextBlunderPuzzles,
     },
   };
