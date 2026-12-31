@@ -7,7 +7,7 @@ interface ProgressHistoryCardProps {
 }
 
 export const ProgressHistoryCard: React.FC<ProgressHistoryCardProps> = ({report}) => {
-  const {weeklyPoints, comparison, endgames, milestones, reviewedGamesCount} = report;
+  const {weeklyPoints, comparison, endgames, milestones, reviewedGamesCount, excludedGamesCount} = report;
   const maxBpg = Math.max(1, ...weeklyPoints.map((p) => p.blundersPerGame));
   const unlockedCount = milestones.filter((m) => m.unlocked).length;
 
@@ -18,9 +18,14 @@ export const ProgressHistoryCard: React.FC<ProgressHistoryCardProps> = ({report}
           <h2 className="font-display text-sm font-bold tracking-tight">Improvement History</h2>
           <p className="text-xs app-muted">
             {reviewedGamesCount > 0
-              ? `Measured across ${reviewedGamesCount} reviewed game${reviewedGamesCount === 1 ? '' : 's'} and completed drills`
-              : 'Review games and complete drills to chart your progress'}
+              ? `Measured across ${reviewedGamesCount} fully reviewed game${reviewedGamesCount === 1 ? '' : 's'} and completed drills`
+              : 'Review complete games and finish drills to chart your progress'}
           </p>
+          {excludedGamesCount > 0 && (
+            <p className="text-[11px] app-muted mt-0.5">
+              {excludedGamesCount} game{excludedGamesCount === 1 ? '' : 's'} excluded due to incomplete analysis
+            </p>
+          )}
         </div>
         <span
           className="px-2.5 py-1 rounded-xl text-[11px] font-semibold tabular-nums shrink-0"

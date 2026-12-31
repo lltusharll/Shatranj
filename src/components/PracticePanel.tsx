@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Color} from 'chess.js';
 import {
   BookOpen,
@@ -27,6 +27,7 @@ import {
   acceptAlternativeLine,
   buildRepertoireRepairList,
   loadAcceptedAlternatives,
+  RepertoireDeviationStatus,
 } from '../chess/repertoireRepair';
 import {
   countPiecesInFen,
@@ -128,6 +129,8 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
   const [tbError, setTbError] = useState<string | null>(null);
 
   const tablebaseFen = currentBoardFen || selectedEndgame?.fen || '';
+  const latestTablebaseFenRef = useRef(tablebaseFen);
+  const tbAbortRef = useRef<AbortController | null>(null);
 
   const endgameDoneIds = useMemo(() => {
     const done = new Set<string>();
@@ -138,9 +141,20 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
   }, [selectedEndgame, subTab]);
 
   useEffect(() => {
+    latestTablebaseFenRef.current = tablebaseFen;
+    tbAbortRef.current?.abort();
+    tbAbortRef.current = null;
+    setTbLoading(false);
     setTbResult(null);
     setTbError(null);
   }, [tablebaseFen]);
+
+  useEffect(() => {
+    return () => {
+      tbAbortRef.current?.abort();
+      tbAbortRef.current = null;
+    };
+  }, []);
 
   const activeBoardSans = useMemo(
     () => (subTab === 'openings' && isStartPosition ? moves.slice(0, currentPly).map((m) => m.san) : []),
@@ -159,7 +173,7 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
       winRate?: number;
       due: boolean;
       deviationNote?: string;
-      deviationKind?: 'mistake' | 'alternative';
+      deviationKind?: RepertoireDeviationStatus;
       deviationLineKey?: string;
     }>
   >(() => {
@@ -173,6 +187,8 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
         deviationNote: item.lastDeviation
           ? item.lastDeviation.kind === 'mistake'
             ? `${item.lastDeviation.moveLabel}${item.lastDeviation.playedSan} (theory: ${item.lastDeviation.expectedSan})`
+            : item.lastDeviation.kind === 'unverified'
+            ? `Unverified: ${item.lastDeviation.moveLabel}${item.lastDeviation.playedSan} (theory: ${item.lastDeviation.expectedSan})`
             : `Playable alt: ${item.lastDeviation.moveLabel}${item.lastDeviation.playedSan} vs ${item.lastDeviation.expectedSan}`
           : undefined,
       }));
@@ -185,17 +201,35 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
   }, [mastery, repairItems]);
 
   const handleCheckTablebase = async () => {
-    if (!tablebaseFen || disableTablebase) return;
+    const requestFen = tablebaseFen;
+    if (!requestFen || disableTablebase) return;
+    tbAbortRef.current?.abort();
+    const controller = new AbortController();
+    tbAbortRef.current = controller;
     setTbLoading(true);
     setTbError(null);
     try {
-      const res = await queryLichessTablebase(tablebaseFen);
+      const res = await queryLichessTablebase(requestFen, controller.signal);
+      if (controller.signal.aborted || latestTablebaseFenRef.current !== requestFen) return;
       setTbResult(res);
     } catch (err) {
+      if (
+        controller.signal.aborted ||
+        latestTablebaseFenRef.current !== requestFen ||
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        return;
+      }
       setTbResult(null);
       setTbError(err instanceof Error ? err.message : 'Unable to check tablebase right now.');
     } finally {
-      setTbLoading(false);
+      if (tbAbortRef.current === controller) {
+        tbAbortRef.current = null;
+        if (latestTablebaseFenRef.current === requestFen) {
+          setTbLoading(false);
+        }
+      }
     }
   };
 
@@ -460,6 +494,19 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
                           title="Accept this playable variation into your repertoire"
                         >
                           Keep
+                        </button>
+                      )}
+                      {deviationKind === 'unverified' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectOpening(op);
+                            onAnalyzeCurrentPosition();
+                          }}
+                          className="px-2 py-0.5 rounded-lg text-[10px] font-semibold app-card hover:opacity-85"
+                          title="Analyse this unverified opening deviation with Stockfish"
+                        >
+                          Analyse
                         </button>
                       )}
                       <button

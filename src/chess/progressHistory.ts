@@ -1,7 +1,8 @@
 // Pure offline Progress History & Milestone analytics computed from real game reviews,
 // puzzle stats, training progress, repertoire mastery, and endgame drill completions.
-// Strictly distinguishes missing analysis data (null) from confirmed 0 blunders.
+// Strictly uses full-game analysis coverage and exposes excluded-game sample counts.
 
+import {computeAnalysisCoverage} from './analysisCoverage';
 import {EndgameDrillResult, RepertoireMasteryEntry, TrainingProgress} from './drillsStorage';
 import {PuzzleStats} from './storage';
 import {SavedGame} from './types';
@@ -45,34 +46,40 @@ export interface ProgressHistoryReport {
   comparison: WeaknessComparison;
   endgames: EndgameProgressSummary;
   milestones: ProgressMilestone[];
+  totalGames: number;
   reviewedGamesCount: number;
+  excludedGamesCount: number;
 }
 
 function getGamePlayerStats(game: SavedGame): {blunders: number | null; accuracy: number | null} {
   const side = game.playerColor ?? 'w';
-  const summaryCounts = side === 'w' ? game.summary?.whiteCounts : game.summary?.blackCounts;
-  const hasCompleteSummary =
-    Boolean(summaryCounts) && typeof summaryCounts === 'object' && Object.keys(summaryCounts!).length > 0;
-  const hasSummaryBlunderKey =
-    Boolean(summaryCounts) && typeof summaryCounts?.blunder === 'number';
-
-  const playerMoves = (game.analyzedMoves ?? []).filter((m) => m.color === side);
-  const classifiedMoves = playerMoves.filter((m) => Boolean(m.classification));
-  const hasSubstantialMoveAnalysis =
-    playerMoves.length > 0 && classifiedMoves.length >= Math.ceil(playerMoves.length * 0.8);
+  const coverage = computeAnalysisCoverage(game);
+  const acc = side === 'w' ? game.summary?.whiteAccuracy : game.summary?.blackAccuracy;
+  const validAcc = typeof acc === 'number' && Number.isFinite(acc) ? acc : null;
 
   let blunders: number | null = null;
-  if (hasSubstantialMoveAnalysis) {
-    blunders = classifiedMoves.filter((m) => m.classification === 'blunder').length;
-  } else if (hasSummaryBlunderKey) {
-    blunders = summaryCounts!.blunder!;
-  } else if (hasCompleteSummary) {
-    // Summary exists with move classification counts and zero blunder key
-    blunders = 0;
+  if (coverage.isComplete) {
+    blunders = (game.analyzedMoves ?? []).filter(
+      (m) => m.color === side && m.classification === 'blunder'
+    ).length;
+  } else {
+    // Summary-only contract: require an explicit numeric blunder key (never assume omitted = 0
+    // unless a complete summary with valid accuracy + classification buckets is present)
+    const summaryCounts = side === 'w' ? game.summary?.whiteCounts : game.summary?.blackCounts;
+    if (summaryCounts && typeof summaryCounts.blunder === 'number' && validAcc !== null) {
+      blunders = summaryCounts.blunder;
+    } else if (
+      summaryCounts &&
+      validAcc !== null &&
+      typeof summaryCounts.mistake === 'number' &&
+      typeof summaryCounts.inaccuracy === 'number' &&
+      typeof summaryCounts.best === 'number'
+    ) {
+      blunders = 0;
+    }
   }
 
-  const acc = side === 'w' ? game.summary?.whiteAccuracy : game.summary?.blackAccuracy;
-  return {blunders, accuracy: typeof acc === 'number' && Number.isFinite(acc) ? acc : null};
+  return {blunders, accuracy: validAcc};
 }
 
 function getWeekStartKey(dateStr: string): string | null {
@@ -99,8 +106,13 @@ export function computeProgressHistory(
 ): ProgressHistoryReport {
   const analyzedWithBlunders = savedGames
     .map((game) => ({game, stats: getGamePlayerStats(game)}))
-    .filter((item): item is {game: SavedGame; stats: {blunders: number; accuracy: number | null}} => item.stats.blunders !== null)
+    .filter(
+      (item): item is {game: SavedGame; stats: {blunders: number; accuracy: number | null}} =>
+        item.stats.blunders !== null
+    )
     .sort((a, b) => (a.game.date || '').localeCompare(b.game.date || ''));
+
+  const excludedGamesCount = Math.max(0, savedGames.length - analyzedWithBlunders.length);
 
   // Group into weekly buckets (last 6 active weeks with confirmed blunder data)
   const buckets = new Map<string, {games: number; blunders: number; accSum: number; accCount: number}>();
@@ -207,14 +219,14 @@ export function computeProgressHistory(
     {
       id: 'first-review',
       label: 'First Review',
-      detail: 'Analyse a game with Stockfish',
+      detail: 'Analyse a complete game with Stockfish',
       unlocked: analyzedWithBlunders.length >= 1,
       progressText: `${Math.min(1, analyzedWithBlunders.length)}/1`,
     },
     {
       id: 'clean-game',
       label: 'Blunder-Free',
-      detail: 'Finish a reviewed game with 0 blunders',
+      detail: 'Finish a fully reviewed game with 0 blunders',
       unlocked: blunderFreeGames >= 1,
       progressText: `${blunderFreeGames} clean`,
     },
@@ -253,6 +265,8 @@ export function computeProgressHistory(
     comparison,
     endgames,
     milestones,
+    totalGames: savedGames.length,
     reviewedGamesCount: analyzedWithBlunders.length,
+    excludedGamesCount,
   };
 }

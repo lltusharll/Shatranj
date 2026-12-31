@@ -204,7 +204,7 @@ describe('coachPlan', () => {
     expect(res.skills.some((s) => s.status === 'improving')).toBe(false);
   });
 
-  it('only marks skills improving when trend data confirms improvement across enough games', () => {
+  it('does not falsely attribute a global report trend to individual skills without per-skill game data', () => {
     const report = makeEmptyReport({
       totalGamesPool: 6,
       reviewedGamesPool: 6,
@@ -235,7 +235,8 @@ describe('coachPlan', () => {
       bestStreak: 5,
       rating: 1300,
     });
-    expect(res.skills.find((s) => s.id === 'tactics')?.status).toBe('improving');
-    expect(res.skills.find((s) => s.id === 'endgame')?.status).toBe('improving');
+    expect(res.skills.find((s) => s.id === 'tactics')?.status).toBe('insufficient');
+    expect(res.skills.find((s) => s.id === 'endgame')?.status).toBe('insufficient');
+    expect(res.confidence.level).toBe('low');
   });
 });

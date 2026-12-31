@@ -14,6 +14,7 @@ import {
   TrainingProgress,
   WoodpeckerState,
 } from './drillsStorage';
+import {loadAcceptedAlternatives, saveAcceptedAlternatives} from './repertoireRepair';
 import {DEFAULT_SETTINGS, EngineSettings, FollowedPlayer, PartialGameState, PuzzleItem, SavedGame} from './types';
 
 const KEYS = {
@@ -412,6 +413,7 @@ export interface ProfileBackup {
   repertoireMastery?: Record<string, RepertoireMasteryEntry>;
   endgameResults?: EndgameDrillResult[];
   blunderPuzzles?: PuzzleItem[];
+  acceptedRepertoireLines?: string[];
 }
 
 export function exportProfileBackup(): ProfileBackup {
@@ -431,6 +433,7 @@ export function exportProfileBackup(): ProfileBackup {
     repertoireMastery: loadRepertoireMastery(),
     endgameResults: loadEndgameResults(),
     blunderPuzzles: loadBlunderPuzzles(),
+    acceptedRepertoireLines: loadAcceptedAlternatives(),
   };
 }
 
@@ -551,6 +554,10 @@ export function importProfileBackup(
     ? obj.blunderPuzzles.slice(0, 60)
     : loadBlunderPuzzles();
 
+  const nextAcceptedRepertoireLines: string[] = Array.isArray(obj.acceptedRepertoireLines)
+    ? obj.acceptedRepertoireLines.filter((v): v is string => typeof v === 'string').slice(-200)
+    : loadAcceptedAlternatives();
+
   saveSettings(nextSettings);
   savePlayerRating(nextRating);
   saveGamesList(nextGames);
@@ -562,6 +569,7 @@ export function importProfileBackup(
   saveRepertoireMastery(nextRepertoireMastery);
   saveEndgameResults(nextEndgameResults);
   saveBlunderPuzzles(nextBlunderPuzzles);
+  saveAcceptedAlternatives(nextAcceptedRepertoireLines);
   if (nextUserProfile) {
     saveUserProfile(nextUserProfile);
   }
@@ -584,6 +592,7 @@ export function importProfileBackup(
       repertoireMastery: nextRepertoireMastery,
       endgameResults: nextEndgameResults,
       blunderPuzzles: nextBlunderPuzzles,
+      acceptedRepertoireLines: nextAcceptedRepertoireLines,
     },
   };
 }

@@ -1,10 +1,12 @@
 // Offline Opening Repertoire Repair analyzer.
-// Separates harmful engine-confirmed deviation mistakes from playable alternative lines,
-// and lets players accept/keep alternative variations without false "leak" alerts.
+// Separates engine-confirmed mistakes, playable alternatives, unverified (unanalysed)
+// deviations, and user-accepted variations.
 
 import {RepertoireMasteryEntry} from './drillsStorage';
 import {POPULAR_OPENINGS, PopularOpening} from './openings';
 import {SavedGame} from './types';
+
+export type RepertoireDeviationStatus = 'mistake' | 'alternative' | 'unverified';
 
 export interface RepertoireDeviation {
   ply: number;
@@ -12,7 +14,7 @@ export interface RepertoireDeviation {
   playedSan: string;
   expectedSan: string;
   gameDate: string;
-  kind: 'mistake' | 'alternative';
+  kind: RepertoireDeviationStatus;
   winProbLoss?: number;
   lineKey: string;
 }
@@ -24,6 +26,7 @@ export interface RepertoireRepairItem {
   deviationsCount: number;
   mistakeDeviationsCount: number;
   alternativeDeviationsCount: number;
+  unverifiedDeviationsCount: number;
   lastDeviation?: RepertoireDeviation;
   due: boolean;
   masteryLevel: 'new' | 'learning' | 'solid';
@@ -43,15 +46,20 @@ export function loadAcceptedAlternatives(): string[] {
   }
 }
 
+export function saveAcceptedAlternatives(lines: string[]): void {
+  try {
+    const clean = Array.from(new Set(lines.filter((v) => typeof v === 'string'))).slice(-200);
+    localStorage.setItem(ACCEPTED_ALT_KEY, JSON.stringify(clean));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function acceptAlternativeLine(lineKey: string): string[] {
   const cur = loadAcceptedAlternatives();
   if (cur.includes(lineKey)) return cur;
   const next = [...cur, lineKey].slice(-200);
-  try {
-    localStorage.setItem(ACCEPTED_ALT_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage errors
-  }
+  saveAcceptedAlternatives(next);
   return next;
 }
 
@@ -105,8 +113,9 @@ function matchOpeningForGame(game: SavedGame): PopularOpening | null {
 }
 
 /**
- * Computes opening deviations while separating engine-confirmed mistakes from
- * playable alternative lines (and honoring user-accepted alternatives).
+ * Computes opening deviations while separating engine-confirmed mistakes,
+ * verified playable alternatives, unverified (unanalysed) deviations, and
+ * user-accepted variations.
  */
 export function buildRepertoireRepairList(
   savedGames: SavedGame[],
@@ -125,6 +134,7 @@ export function buildRepertoireRepairList(
       scoredGames: number;
       mistakeCount: number;
       altCount: number;
+      unverifiedCount: number;
       lastDeviation?: RepertoireDeviation;
     }
   >();
@@ -141,6 +151,7 @@ export function buildRepertoireRepairList(
       scoredGames: 0,
       mistakeCount: 0,
       altCount: 0,
+      unverifiedCount: 0,
     };
     entry.games += 1;
     const s = getPlayerScore(game);
@@ -162,51 +173,42 @@ export function buildRepertoireRepairList(
             const lineKey = `${op.id}:${i}:${m.san}`;
             if (acceptedSet.has(lineKey)) break;
 
+            const hasEval = Boolean(m.classification) || typeof m.winProbLoss === 'number';
             const loss = m.winProbLoss ?? 0;
-            const isHarmfulMistake =
+
+            let kind: RepertoireDeviationStatus;
+            if (!hasEval) {
+              kind = 'unverified';
+              entry.unverifiedCount += 1;
+            } else if (
               m.classification === 'blunder' ||
               m.classification === 'mistake' ||
               m.classification === 'miss' ||
-              loss >= 8;
-            const isPlayableAlt =
-              !isHarmfulMistake &&
-              (m.classification === 'best' ||
-                m.classification === 'great' ||
-                m.classification === 'brilliant' ||
-                m.classification === 'excellent' ||
-                m.classification === 'good' ||
-                m.classification === 'book' ||
-                m.classification === 'inaccuracy' ||
-                m.classification === undefined);
-
-            if (isHarmfulMistake) {
+              loss >= 8
+            ) {
+              kind = 'mistake';
               entry.mistakeCount += 1;
-              if (!entry.lastDeviation || entry.lastDeviation.kind === 'alternative') {
-                entry.lastDeviation = {
-                  ply: i,
-                  moveLabel: formatPlyLabel(i),
-                  playedSan: m.san,
-                  expectedSan: tokens[i],
-                  gameDate: game.date || '',
-                  kind: 'mistake',
-                  winProbLoss: loss > 0 ? Math.round(loss) : undefined,
-                  lineKey,
-                };
-              }
-            } else if (isPlayableAlt) {
+            } else {
+              kind = 'alternative';
               entry.altCount += 1;
-              if (!entry.lastDeviation) {
-                entry.lastDeviation = {
-                  ply: i,
-                  moveLabel: formatPlyLabel(i),
-                  playedSan: m.san,
-                  expectedSan: tokens[i],
-                  gameDate: game.date || '',
-                  kind: 'alternative',
-                  winProbLoss: loss > 0 ? Math.round(loss) : undefined,
-                  lineKey,
-                };
-              }
+            }
+
+            const shouldReplace =
+              !entry.lastDeviation ||
+              (kind === 'mistake' && entry.lastDeviation.kind !== 'mistake') ||
+              (kind === 'unverified' && entry.lastDeviation.kind === 'alternative');
+
+            if (shouldReplace) {
+              entry.lastDeviation = {
+                ply: i,
+                moveLabel: formatPlyLabel(i),
+                playedSan: m.san,
+                expectedSan: tokens[i],
+                gameDate: game.date || '',
+                kind,
+                winProbLoss: loss > 0 ? Math.round(loss) : undefined,
+                lineKey,
+              };
             }
           }
           break;
@@ -224,9 +226,12 @@ export function buildRepertoireRepairList(
     const due = !m || new Date(m.nextDueAt).getTime() <= nowMs;
     const masteryLevel: RepertoireRepairItem['masteryLevel'] =
       !m || m.attempts === 0 ? 'new' : m.intervalDays >= 7 && m.perfectRuns >= 2 ? 'solid' : 'learning';
-    // Only harmful engine mistakes drive high repair priority; playable alternatives are subtle info
     const priorityScore =
-      b.mistakeCount * 50 + (due ? 20 : 0) + Math.max(0, 60 - scorePct) + Math.min(20, b.games * 4);
+      b.mistakeCount * 50 +
+      b.unverifiedCount * 10 +
+      (due ? 20 : 0) +
+      Math.max(0, 60 - scorePct) +
+      Math.min(20, b.games * 4);
     items.push({
       opening: b.opening,
       gamesPlayed: b.games,
@@ -234,6 +239,7 @@ export function buildRepertoireRepairList(
       deviationsCount: b.mistakeCount,
       mistakeDeviationsCount: b.mistakeCount,
       alternativeDeviationsCount: b.altCount,
+      unverifiedDeviationsCount: b.unverifiedCount,
       lastDeviation: b.lastDeviation,
       due,
       masteryLevel,

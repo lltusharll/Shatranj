@@ -46,7 +46,10 @@ export function formatTablebaseCategory(cat: TablebaseMove['category']): {label:
   }
 }
 
-export async function queryLichessTablebase(fen: string): Promise<TablebaseResult> {
+export async function queryLichessTablebase(
+  fen: string,
+  externalSignal?: AbortSignal
+): Promise<TablebaseResult> {
   const pieceCount = countPiecesInFen(fen);
   if (pieceCount > 7) {
     throw new Error(`Tablebase supports up to 7 pieces (${pieceCount} currently on the board).`);
@@ -56,6 +59,13 @@ export async function queryLichessTablebase(fen: string): Promise<TablebaseResul
   }
 
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, {once: true});
+  }
   const timer = window.setTimeout(() => controller.abort(), 6500);
   try {
     const url = `https://tablebase.lichess.ovh/standard?fen=${encodeURIComponent(fen)}`;
@@ -91,5 +101,8 @@ export async function queryLichessTablebase(fen: string): Promise<TablebaseResul
     };
   } finally {
     window.clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }

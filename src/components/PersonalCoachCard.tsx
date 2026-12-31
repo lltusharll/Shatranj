@@ -43,11 +43,18 @@ export const PersonalCoachCard: React.FC<PersonalCoachCardProps> = ({
 
   const steps = duration === '3' ? insight.plan3 : insight.plan15;
   const doneSet = new Set(completedStepIds);
-  const completedCount = insight.plan3.filter((s) => s.dailyStepId && doneSet.has(s.dailyStepId)).length;
+  const trackableSteps = insight.plan3.filter((s) => Boolean(s.dailyStepId));
+  const completedCount = trackableSteps.filter((s) => s.dailyStepId && doneSet.has(s.dailyStepId)).length;
   const goalPct =
     insight.goal.target > 0
       ? Math.min(100, Math.round((insight.goal.current / insight.goal.target) * 100))
       : 0;
+  const confidenceMeta =
+    insight.confidence.level === 'high'
+      ? {label: 'High confidence', color: '#10b981', bg: 'rgba(16,185,129,0.12)'}
+      : insight.confidence.level === 'medium'
+      ? {label: 'Medium confidence', color: '#f59e0b', bg: 'rgba(245,158,11,0.14)'}
+      : {label: 'Early estimate', color: 'var(--app-muted)', bg: 'var(--app-surface)'};
 
   const statusMeta = (status: CoachSkillStatus) => {
     if (status === 'improving') {
@@ -109,6 +116,15 @@ export const PersonalCoachCard: React.FC<PersonalCoachCardProps> = ({
             {insight.headline}
           </h2>
           <p className="text-xs app-muted leading-relaxed">{insight.reason}</p>
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10.5px]">
+            <span
+              className="inline-flex items-center px-1.5 py-0.5 rounded-md font-semibold"
+              style={{backgroundColor: confidenceMeta.bg, color: confidenceMeta.color}}
+            >
+              {confidenceMeta.label}
+            </span>
+            <span className="app-muted">{insight.confidence.explanation}</span>
+          </div>
         </div>
 
         {streak > 0 && (
@@ -156,9 +172,11 @@ export const PersonalCoachCard: React.FC<PersonalCoachCardProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="text-xs font-bold flex items-center gap-2">
             <span>Today&apos;s plan</span>
-            <span className="font-mono text-[11px] font-semibold app-muted tabular-nums">
-              {completedCount}/{insight.plan3.length}
-            </span>
+            {trackableSteps.length > 0 && (
+              <span className="font-mono text-[11px] font-semibold app-muted tabular-nums">
+                {completedCount}/{trackableSteps.length} tracked
+              </span>
+            )}
           </div>
           <div className="p-0.5 rounded-xl app-card flex items-center gap-0.5 shrink-0">
             {(['3', '15'] as const).map((mins) => (
