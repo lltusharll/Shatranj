@@ -1,0 +1,56 @@
+name: Shatranj CI Matrix
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Firestore security rules lint
+        run: npm run lint:rules
+
+      - name: Unit, API & security tests
+        run: npm test
+
+      - name: Verify Same-Origin production build
+        env:
+          VITE_APP_ENV: production
+          VITE_BASE_PATH: /
+        run: npm run build
+
+      - name: Verify GitHub Pages subpath + external API build
+        env:
+          VITE_APP_ENV: production
+          VITE_BASE_PATH: /Shatranj/
+          VITE_API_BASE_URL: https://api.shatranj.example.com
+        run: npm run build
+
+      - name: Verify Static-Only build
+        env:
+          VITE_APP_ENV: production
+          VITE_BASE_PATH: /
+          VITE_STATIC_ONLY: "true"
+        run: npm run build

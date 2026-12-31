@@ -110,11 +110,17 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const rootDir = import.meta.dirname || path.resolve('.');
+          const distDir = path.resolve(rootDir, 'dist');
+          const srcAssets = path.resolve(rootDir, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          const fallback404 = path.resolve(distDir, '404.html');
+          if (fs.existsSync(fallback404)) {
+            const raw404 = fs.readFileSync(fallback404, 'utf8');
+            fs.writeFileSync(fallback404, raw404.replace(/%BASE_URL%/g, base), 'utf8');
           }
         },
       },
@@ -124,6 +130,7 @@ export default defineConfig(() => {
         output: {
           manualChunks(id) {
             if (!id.includes('node_modules')) return undefined;
+            if (id.includes('/three/')) return 'vendor-three';
             if (id.includes('/firebase/') || id.includes('/@firebase/')) return 'vendor-firebase';
             if (id.includes('/chess.js/')) return 'vendor-chess';
             if (
@@ -144,7 +151,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname || '.', '.'),
       },
     },
     server: {

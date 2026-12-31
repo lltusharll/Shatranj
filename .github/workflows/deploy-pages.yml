@@ -39,15 +39,24 @@ jobs:
             npm install --legacy-peer-deps
           fi
 
-      - name: TypeScript check
-        run: npm run lint
+      - name: TypeScript & Firestore rules checks
+        run: |
+          npm run lint
+          npm run lint:rules
 
-      - name: Unit tests
+      - name: Unit & security tests
         run: npm test
 
       - name: Build for GitHub Pages
         env:
+          VITE_APP_ENV: production
           VITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || '' }}
+          VITE_STATIC_ONLY: ${{ vars.VITE_API_BASE_URL == '' && 'true' || 'false' }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || '' }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN || '' }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || '' }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID || '' }}
         run: npm run build
 
       - name: Upload artifact

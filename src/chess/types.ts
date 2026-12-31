@@ -333,6 +333,10 @@ export interface EngineSettings {
   homeModeUserSelected?: boolean;
   showLiveTournaments: boolean;
   timeControl?: TimeControlConfig;
+  board3dEnabled?: boolean;
+  board3dPolarDeg?: number;
+  board3dAzimuthDeg?: number;
+  board3dDistance?: number;
 }
 
 export const DEFAULT_SETTINGS: EngineSettings = {
@@ -366,6 +370,10 @@ export const DEFAULT_SETTINGS: EngineSettings = {
   homeMode: 'goal',
   showLiveTournaments: true,
   timeControl: TIME_CONTROL_PRESETS[0],
+  board3dEnabled: false,
+  board3dPolarDeg: 44,
+  board3dAzimuthDeg: 0,
+  board3dDistance: 12.6,
 };
 
 export interface GameSummaryStats {

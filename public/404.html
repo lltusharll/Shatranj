@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Shatranj — Redirecting</title>
+    <script>
+      (function () {
+        var l = window.location;
+        var base = '%BASE_URL%' || '/';
+        if (!base.endsWith('/')) base += '/';
+        var keepSegments = base === '/' ? 0 : base.replace(/^\/|\/$/g, '').split('/').length;
+        var pathParts = l.pathname.split('/');
+        var prefix = pathParts.slice(0, 1 + keepSegments).join('/');
+        var routeSuffix = '/' + pathParts.slice(1 + keepSegments).join('/');
+        var query = l.search ? '&' + l.search.slice(1).replace(/&/g, '~and~') : '';
+        var target = l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') + prefix + '/?' + routeSuffix.replace(/&/g, '~and~') + query + l.hash;
+        l.replace(target);
+      })();
+    </script>
+  </head>
+  <body></body>
+</html>

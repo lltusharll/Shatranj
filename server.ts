@@ -1,24 +1,59 @@
 import 'dotenv/config';
-import express, {Request, Response} from 'express';
+import express, {type Express, type Request, type Response} from 'express';
 import path from 'path';
 import {fileURLToPath} from 'url';
-import {createMultiplayerValidationHandler} from './src/server/multiplayerValidation';
+import {loadServerConfig, type ServerConfig} from './src/server/config/serverConfig';
+import {createFirebaseTokenVerifier, type TokenVerifier} from './src/server/middleware/authMiddleware';
+import {
+  createApiSecurityHeadersMiddleware,
+  createCorsMiddleware,
+  createRateLimitMiddleware,
+  safeApiErrorHandler,
+} from './src/server/middleware/securityMiddleware';
+import {MultiplayerService} from './src/server/services/multiplayerService';
+import {createHealthRouter, createMultiplayerRouter} from './src/server/routes/multiplayerRoutes';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT || 3000);
-const isProd = process.env.NODE_ENV === 'production';
+export function createApiApp(options: {
+  config?: ServerConfig;
+  verifyToken?: TokenVerifier;
+} = {}): Express {
+  const config = options.config ?? loadServerConfig();
+  const app = express();
+
+  if (config.trustProxy) {
+    app.set('trust proxy', 1);
+  }
+  app.disable('x-powered-by');
+
+  const multiplayerService = new MultiplayerService({config});
+  const verifyToken = options.verifyToken ?? createFirebaseTokenVerifier(config.firebaseProjectId);
+
+  app.use(
+    '/api',
+    createApiSecurityHeadersMiddleware(),
+    createCorsMiddleware(config.allowedOrigins),
+    createRateLimitMiddleware({
+      windowMs: config.rateLimitWindowMs,
+      maxRequests: config.rateLimitMaxRequests,
+      keyPrefix: 'api',
+    }),
+    express.json({limit: '256kb'})
+  );
+
+  app.use('/api', createHealthRouter(multiplayerService));
+  app.use('/api', createMultiplayerRouter({multiplayerService, verifyToken}));
+  app.use('/api', safeApiErrorHandler);
+
+  return app;
+}
 
 async function startServer() {
-  const app = express();
-  app.use(express.json({limit: '2mb'}));
-
-  app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ok: true});
-  });
-
-  app.post('/api/multiplayer/validate-move', createMultiplayerValidationHandler());
+  const config = loadServerConfig();
+  const isProd = config.nodeEnv === 'production';
+  const app = createApiApp({config});
 
   if (isProd) {
     const distDir = path.resolve(__dirname, 'dist');
@@ -51,12 +86,23 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Shatranj server listening on http://localhost:${PORT}`);
+  app.listen(config.port, '0.0.0.0', () => {
+    console.log(
+      `Shatranj server listening on http://localhost:${config.port} (env=${config.nodeEnv}, corsOrigins=${config.allowedOrigins.length})`
+    );
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+// Start HTTP listener only when launched directly, keeping createApiApp cleanly testable
+const isDirectLaunch =
+  typeof process !== 'undefined' &&
+  Array.isArray(process.argv) &&
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isDirectLaunch) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

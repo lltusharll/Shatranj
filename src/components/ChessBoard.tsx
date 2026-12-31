@@ -1,39 +1,28 @@
-import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import React, {Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Chess, Color, PieceSymbol, Square} from 'chess.js';
 import {BoardThemeId, EngineLine, MoveClassification, resolveBoardTheme} from '../chess/types';
 import {useIsDarkMode} from '../chess/useIsDarkMode';
 import {ChessPiece} from './ChessPieces';
 import {ClassificationBadge} from './ClassificationBadge';
+import {
+  ANNOTATION_COLOR_HEX,
+  AnnotationColor,
+  BoardArrow,
+  BoardPieceMap,
+  FILES,
+  getPremoveTargets,
+  MAX_PREMOVES,
+  PremoveMove,
+  RANKS,
+} from './boardShared';
 
-const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
-const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
+export {ANNOTATION_COLOR_HEX, MAX_PREMOVES};
+export type {AnnotationColor, BoardArrow, PremoveMove};
 
-export type AnnotationColor = 'orange' | 'green' | 'red' | 'blue';
+const LazyChessBoard3D = lazy(() => import('./ChessBoard3D'));
 
-export const ANNOTATION_COLOR_HEX: Record<AnnotationColor, {arrow: string; square: string; label: string}> = {
-  orange: {arrow: '#f97316', square: 'rgba(249, 115, 22, 0.44)', label: 'Orange'},
-  green: {arrow: '#10b981', square: 'rgba(16, 185, 129, 0.44)', label: 'Green'},
-  red: {arrow: '#ef4444', square: 'rgba(239, 68, 68, 0.44)', label: 'Red'},
-  blue: {arrow: '#3b82f6', square: 'rgba(59, 130, 246, 0.44)', label: 'Blue'},
-};
-
-export interface BoardArrow {
-  from: string;
-  to: string;
-  color: string;
-  opacity?: number;
-}
-
-export const MAX_PREMOVES = 10;
-
-export interface PremoveMove {
-  from: Square;
-  to: Square;
-  promotion?: PieceSymbol;
-}
-
-interface ChessBoardProps {
+export interface ChessBoardProps {
   fen: string;
   orientation: Color;
   themeId: BoardThemeId;
@@ -70,6 +59,14 @@ interface ChessBoardProps {
   } | null;
   onInspectSquare?: (sq: Square) => void;
   onMove: (from: Square, to: Square, promotion?: PieceSymbol) => boolean;
+  /** Render the board in interactive WebGL 3D Staunton view */
+  is3d?: boolean;
+  board3dPolarDeg?: number;
+  board3dAzimuthDeg?: number;
+  board3dDistance?: number;
+  board3dCameraMode?: 'move' | 'orbit';
+  onBoard3dViewChange?: (view: {polarDeg: number; azimuthDeg: number; distance: number}) => void;
+  onWebglUnavailable?: () => void;
 }
 
 interface DragState {
@@ -89,59 +86,7 @@ interface UserArrow {
   color: AnnotationColor;
 }
 
-type BoardPieceMap = Map<Square, {type: PieceSymbol; color: Color}>;
-
-function getPremoveTargets(boardMap: BoardPieceMap, from: Square): Set<Square> {
-  const targets = new Set<Square>();
-  const piece = boardMap.get(from);
-  if (!piece) return targets;
-
-  const f = FILES.indexOf(from[0]);
-  const r = Number(from[1]) - 1; // 0 for rank '1', 7 for rank '8'
-  if (f < 0 || r < 0) return targets;
-
-  for (let tf = 0; tf < 8; tf++) {
-    for (let tr = 0; tr < 8; tr++) {
-      if (tf === f && tr === r) continue;
-      const df = tf - f;
-      const dr = tr - r;
-      const adf = Math.abs(df);
-      const adr = Math.abs(dr);
-      let ok = false;
-
-      if (piece.type === 'n') {
-        ok = (adf === 1 && adr === 2) || (adf === 2 && adr === 1);
-      } else if (piece.type === 'b') {
-        ok = adf === adr;
-      } else if (piece.type === 'r') {
-        ok = df === 0 || dr === 0;
-      } else if (piece.type === 'q') {
-        ok = adf === adr || df === 0 || dr === 0;
-      } else if (piece.type === 'k') {
-        const isCastle =
-          dr === 0 &&
-          f === 4 &&
-          ((piece.color === 'w' && r === 0 && (tf === 6 || tf === 2)) ||
-            (piece.color === 'b' && r === 7 && (tf === 6 || tf === 2)));
-        ok = (adf <= 1 && adr <= 1) || isCastle;
-      } else if (piece.type === 'p') {
-        const dir = piece.color === 'w' ? 1 : -1;
-        const startRank = piece.color === 'w' ? 1 : 6;
-        ok =
-          (df === 0 && dr === dir) ||
-          (df === 0 && r === startRank && dr === 2 * dir) ||
-          (adf === 1 && dr === dir);
-      }
-
-      if (ok) {
-        targets.add((FILES[tf] + String(tr + 1)) as Square);
-      }
-    }
-  }
-  return targets;
-}
-
-export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
+const ChessBoard2D: React.FC<ChessBoardProps> = React.memo(({
   fen,
   orientation,
   themeId,
@@ -1084,5 +1029,59 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
       )}
     </div>
   );
+});
+ChessBoard2D.displayName = 'ChessBoard2D';
+
+export const ChessBoard: React.FC<ChessBoardProps> = React.memo((props) => {
+  const [webglFailed, setWebglFailed] = useState(false);
+
+  const handleWebglUnavailable = useCallback(() => {
+    setWebglFailed(true);
+    props.onWebglUnavailable?.();
+  }, [props]);
+
+  if (props.is3d && !webglFailed) {
+    return (
+      <Suspense fallback={<ChessBoard2D {...props} />}>
+        <LazyChessBoard3D
+          fen={props.fen}
+          orientation={props.orientation}
+          themeId={props.themeId}
+          isDark={props.isDark}
+          interactive={props.interactive}
+          movableColor={props.movableColor}
+          rotateOpponentPieces={props.rotateOpponentPieces}
+          allowPremove={props.allowPremove}
+          premoves={props.premoves}
+          onPremovesChange={props.onPremovesChange}
+          lastMove={props.lastMove}
+          lastMoveClassification={props.lastMoveClassification}
+          showBadges={props.showBadges}
+          showEngineArrows={props.showEngineArrows}
+          showCoordinates={props.showCoordinates}
+          showLegalMoves={props.showLegalMoves}
+          autoQueen={props.autoQueen}
+          engineLines={props.engineLines}
+          hintMoveUci={props.hintMoveUci}
+          penMode={props.penMode}
+          penColor={props.penColor}
+          clearAnnotationsSignal={props.clearAnnotationsSignal}
+          externalArrows={props.externalArrows}
+          externalHighlights={props.externalHighlights}
+          feedbackMarker={props.feedbackMarker}
+          onInspectSquare={props.onInspectSquare}
+          onMove={props.onMove}
+          polarDeg={props.board3dPolarDeg}
+          azimuthDeg={props.board3dAzimuthDeg}
+          distance={props.board3dDistance}
+          cameraControlMode={props.board3dCameraMode}
+          onViewChange={props.onBoard3dViewChange}
+          onWebglUnavailable={handleWebglUnavailable}
+        />
+      </Suspense>
+    );
+  }
+
+  return <ChessBoard2D {...props} />;
 });
 ChessBoard.displayName = 'ChessBoard';

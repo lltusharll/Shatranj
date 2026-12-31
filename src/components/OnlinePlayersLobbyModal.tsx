@@ -24,6 +24,8 @@ import {
   sendDirectChallenge,
   cancelDirectChallenge,
 } from '../chess/firebaseSync';
+import {buildAppUrl} from '../config/deployment';
+import {checkBackendHealth, type BackendHealthResult} from '../chess/backendClient';
 
 interface OnlinePlayersLobbyModalProps {
   open: boolean;
@@ -80,6 +82,7 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
   const [challengingPlayer, setChallengingPlayer] = useState<ActiveHumanPlayer | null>(null);
   const [sendingChallenge, setSendingChallenge] = useState(false);
   const [challengeError, setChallengeError] = useState<string | null>(null);
+  const [backendHealth, setBackendHealth] = useState<BackendHealthResult | null>(null);
 
   useEffect(() => {
     if (open && initialJoinCode) {
@@ -88,6 +91,17 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
       setJoinError(null);
     }
   }, [open, initialJoinCode]);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void checkBackendHealth().then((health) => {
+      if (active) setBackendHealth(health);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open]);
 
   const loadPlayersOnce = useCallback(async () => {
     if (!currentUser) {
@@ -213,9 +227,7 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
   };
 
   const buildInviteLink = (roomId: string) => {
-    const url = new URL(window.location.href);
-    url.searchParams.set('room', roomId);
-    return url.toString();
+    return buildAppUrl({room: roomId});
   };
 
   const handleCopyCode = () => {
@@ -371,6 +383,11 @@ export const OnlinePlayersLobbyModal: React.FC<OnlinePlayersLobbyModalProps> = (
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto thin-scroll p-5 space-y-4">
+          {backendHealth && backendHealth.state !== 'normal' && (
+            <div className="px-3.5 py-2.5 rounded-2xl border border-amber-500/30 bg-amber-500/10 text-xs text-amber-200">
+              {backendHealth.message}
+            </div>
+          )}
           {!currentUser ? (
             <div className="py-10 text-center space-y-3.5">
               <div className="w-12 h-12 rounded-2xl app-accent-soft mx-auto flex items-center justify-center" style={{color: 'var(--app-primary)'}}>

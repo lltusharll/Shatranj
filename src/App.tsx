@@ -13,6 +13,7 @@ import {
   ArrowLeft,
   BookOpen,
   Bot,
+  Box,
   Check,
   ChevronDown,
   ChevronFirst,
@@ -75,6 +76,8 @@ import {
   ChessBoard,
   PremoveMove,
 } from './components/ChessBoard';
+import {Board3DControlsBar} from './components/Board3DControlsBar';
+import {Board3dViewState, DEFAULT_BOARD_3D_VIEW} from './components/chess3d/board3dView';
 import {EvalBar} from './components/EvalBar';
 import {EvalChart} from './components/EvalChart';
 import type {PuzzleThemeFilter} from './components/PuzzlesTab';
@@ -699,9 +702,40 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const coachSettingEnabled = Boolean(settings.coachEnabled);
   const coachEnabled = coachSettingEnabled && !isFairPlayActive;
 
+  // ---- 3D Over-The-Board Perspective State ----
+  const [board3dCameraMode, setBoard3dCameraMode] = useState<'move' | 'orbit'>('move');
+  const [board3dWarning, setBoard3dWarning] = useState<string | null>(null);
+  const board3dView = useMemo<Board3dViewState>(
+    () => ({
+      polarDeg: settings.board3dPolarDeg ?? DEFAULT_BOARD_3D_VIEW.polarDeg,
+      azimuthDeg: settings.board3dAzimuthDeg ?? DEFAULT_BOARD_3D_VIEW.azimuthDeg,
+      distance: settings.board3dDistance ?? DEFAULT_BOARD_3D_VIEW.distance,
+    }),
+    [settings.board3dAzimuthDeg, settings.board3dDistance, settings.board3dPolarDeg]
+  );
+  const handleBoard3dViewChange = useCallback((next: Board3dViewState) => {
+    setSettings((prev) => ({
+      ...prev,
+      board3dPolarDeg: next.polarDeg,
+      board3dAzimuthDeg: next.azimuthDeg,
+      board3dDistance: next.distance,
+    }));
+  }, []);
+  const handleToggleBoard3d = useCallback(() => {
+    setBoard3dWarning(null);
+    setSettings((prev) => ({
+      ...prev,
+      board3dEnabled: !prev.board3dEnabled,
+    }));
+  }, []);
+  const handleWebglUnavailable = useCallback(() => {
+    setBoard3dWarning('3D WebGL view is unavailable on this browser/device — using 2D board.');
+    setSettings((prev) => ({...prev, board3dEnabled: false}));
+  }, []);
+
   // ---- Setup preferences ----
   const [playerRating, setPlayerRating] = useState<PlayerRating>(loadPlayerRating);
-  const [setupTc, setSetupTc] = useState<TimeControlConfig>(TIME_CONTROL_PRESETS[4]);
+  const [setupTc, setSetupTc] = useState<TimeControlConfig>(TIME_CONTROL_PRESETS[8]);
   const [setupElo, setSetupElo] = useState<number>(settings.engineElo);
   const [botSelectionMode, setBotSelectionMode] = useState<'random' | 'custom'>('random');
   const [selectedBotId, setSelectedBotId] = useState<string>(
@@ -6283,6 +6317,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
                   {(() => {
                     const boardSummary = [
+                      settings.board3dEnabled ? '3D' : '2D',
                       (settings.showCoordinates ?? true) ? 'Coords' : null,
                       (settings.showLegalMoves ?? true) ? 'Dots' : null,
                       settings.soundEnabled ? 'Sound' : 'Muted',
@@ -6372,6 +6407,15 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                           </button>
                           {boardExpanded && (
                             <div className="px-3.5 pb-3 pt-1 border-t app-border-subtle space-y-0.5">
+                              {renderSwitch(
+                                '3D Over-The-Board View',
+                                Boolean(settings.board3dEnabled),
+                                (v) => {
+                                  setBoard3dWarning(null);
+                                  setSettings((p) => ({...p, board3dEnabled: v}));
+                                },
+                                'Staunton 3D pieces with adjustable tilt & orbit plane'
+                              )}
                               {renderSwitch(
                                 'Auto-promote to Queen',
                                 Boolean(settings.autoQueen),
@@ -8636,6 +8680,13 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                         penMode={penMode}
                         penColor={penColor}
                         clearAnnotationsSignal={clearAnnotationsSignal}
+                        is3d={Boolean(settings.board3dEnabled)}
+                        board3dPolarDeg={board3dView.polarDeg}
+                        board3dAzimuthDeg={board3dView.azimuthDeg}
+                        board3dDistance={board3dView.distance}
+                        board3dCameraMode={board3dCameraMode}
+                        onBoard3dViewChange={handleBoard3dViewChange}
+                        onWebglUnavailable={handleWebglUnavailable}
                         onMove={handlePuzzleMove}
                       />
                     ) : activeTab === 'training' ? (
@@ -8706,6 +8757,13 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                         onInspectSquare={
                           trainingSubTab === 'calc' ? handleInspectCalcSquare : undefined
                         }
+                        is3d={Boolean(settings.board3dEnabled)}
+                        board3dPolarDeg={board3dView.polarDeg}
+                        board3dAzimuthDeg={board3dView.azimuthDeg}
+                        board3dDistance={board3dView.distance}
+                        board3dCameraMode={board3dCameraMode}
+                        onBoard3dViewChange={handleBoard3dViewChange}
+                        onWebglUnavailable={handleWebglUnavailable}
                         onMove={
                           trainingSubTab === 'quizzes'
                             ? handleQuizMove
@@ -8753,6 +8811,13 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                         penMode={penMode}
                         penColor={penColor}
                         clearAnnotationsSignal={clearAnnotationsSignal}
+                        is3d={Boolean(settings.board3dEnabled)}
+                        board3dPolarDeg={board3dView.polarDeg}
+                        board3dAzimuthDeg={board3dView.azimuthDeg}
+                        board3dDistance={board3dView.distance}
+                        board3dCameraMode={board3dCameraMode}
+                        onBoard3dViewChange={handleBoard3dViewChange}
+                        onWebglUnavailable={handleWebglUnavailable}
                         onMove={(from, to, promo) => commitMove(from, to, promo, false)}
                       />
                     )}
@@ -9034,6 +9099,30 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                   </div>
                   );
                 })()}
+
+                {board3dWarning && (
+                  <div className="w-full px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-[11px] font-medium flex items-center justify-between gap-2 shrink-0">
+                    <span>{board3dWarning}</span>
+                    <button
+                      type="button"
+                      onClick={() => setBoard3dWarning(null)}
+                      aria-label="Dismiss notice"
+                      className="p-0.5 opacity-75 hover:opacity-100"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {settings.board3dEnabled && (
+                  <Board3DControlsBar
+                    view={board3dView}
+                    cameraMode={board3dCameraMode}
+                    onChangeCameraMode={setBoard3dCameraMode}
+                    onChangeView={handleBoard3dViewChange}
+                    onSwitchTo2d={() => setSettings((p) => ({...p, board3dEnabled: false}))}
+                  />
+                )}
 
                 {/* Pen Mode Color Swatch Strip (mobile-friendly board arrows & square highlights) */}
                 {penMode && (
@@ -9628,6 +9717,28 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                         className="w-2 h-2 rounded-full shrink-0"
                         style={{backgroundColor: ANNOTATION_COLOR_HEX[penColor].arrow}}
                       />
+                    </button>
+
+                    {/* 2D / 3D Over-The-Board Perspective Toggle */}
+                    <button
+                      type="button"
+                      onClick={handleToggleBoard3d}
+                      aria-pressed={Boolean(settings.board3dEnabled)}
+                      aria-label={settings.board3dEnabled ? 'Switch to 2D board' : 'Switch to 3D OTB board'}
+                      title={
+                        settings.board3dEnabled
+                          ? '3D OTB perspective active — click to switch back to 2D'
+                          : 'Switch to 3D Over-The-Board view with adjustable plane'
+                      }
+                      className="min-h-[38px] px-2 rounded-xl inline-flex items-center justify-center gap-1 text-[11px] font-semibold shrink-0 transition-colors"
+                      style={
+                        settings.board3dEnabled
+                          ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}
+                          : {backgroundColor: 'var(--app-surface-subtle)', color: 'var(--app-text)'}
+                      }
+                    >
+                      <Box className="w-3.5 h-3.5" />
+                      <span>3D</span>
                     </button>
                   </div>
 

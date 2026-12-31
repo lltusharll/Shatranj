@@ -30,12 +30,15 @@ import {
   runTransaction,
   writeBatch,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import {getDeploymentConfig} from '../config/deployment';
+import {validateMoveWithBackend} from './backendClient';
 import {validateMultiplayerMove, type RoomStateForValidation} from './moveValidator';
 import type {SavedGame} from './types';
 
+const deploymentConfig = getDeploymentConfig();
+const firebaseConfig = deploymentConfig.firebase;
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
-const dbId = (firebaseConfig as {firestoreDatabaseId?: string}).firestoreDatabaseId;
+const dbId = firebaseConfig.firestoreDatabaseId;
 export const db = dbId ? getFirestore(app, dbId) : getFirestore(app);
 export const auth = getAuth(app);
 
@@ -1008,7 +1011,8 @@ export async function makeMultiplayerMove(
     const historyForValidation: RoomMoveEntry[] =
       subMoves.length > 0 ? subMoves : Array.isArray(preRoom.moves) ? preRoom.moves : [];
 
-    const roomStateForServer: RoomStateForValidation = {
+    const roomStateForServer: RoomStateForValidation & {roomId?: string; lastMoveTimestamp?: number} = {
+      roomId: code,
       status: preRoom.status,
       fen: preRoom.fen,
       turn: preRoom.turn,
@@ -1016,6 +1020,7 @@ export async function makeMultiplayerMove(
       blackUid: preRoom.blackUid,
       whiteTimeMs: preRoom.whiteTimeMs,
       blackTimeMs: preRoom.blackTimeMs,
+      lastMoveTimestamp: preRoom.lastMoveTimestamp,
       timeControl: preRoom.timeControl,
       moves: historyForValidation,
       movesCount:
@@ -1031,27 +1036,18 @@ export async function makeMultiplayerMove(
     });
     if (!localCheck.ok) return false;
 
-    // Server-side cryptographic auth + legal move validation when running on web server
-    if (!Capacitor.isNativePlatform() && typeof fetch === 'function') {
-      try {
-        const idToken = await user.getIdToken();
-        const resp = await fetch('/api/multiplayer/validate-move', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            room: roomStateForServer,
-            move: moveData,
-          }),
-        });
-        if (resp.status >= 400 && resp.status < 500) {
-          return false;
-        }
-      } catch {
-        // Offline / pure static fallback: local check + Firestore rules remain active
-      }
+    // Strict server-side token + legal move + clock + idempotency verification.
+    // Never silently commit unvalidated competitive moves when backend is missing or unreachable.
+    const idToken = await user.getIdToken();
+    const idempotencyKey = `${code}:${moveData.ply}:${moveData.uci}:${user.uid}`;
+    const serverCheck = await validateMoveWithBackend({
+      idToken,
+      room: roomStateForServer,
+      move: moveData,
+      idempotencyKey,
+    });
+    if (!serverCheck.ok) {
+      return false;
     }
 
     return await runTransaction(db, async (tx) => {
