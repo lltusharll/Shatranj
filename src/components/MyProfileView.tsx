@@ -978,14 +978,13 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
         maxPerPlatform: 100,
         existingGames: savedGames,
       });
-      if ((res.importedGames.length > 0 || res.removedCount > 0) && onMergeSavedGames) {
+      if (res.importedGames.length > 0 && onMergeSavedGames) {
         onMergeSavedGames(res.mergedGames);
       }
       const errNote = res.errors.length > 0 ? ` (${res.errors.join(' · ')})` : '';
-      const prunedNote = res.removedCount > 0 ? ` · ${res.removedCount} older removed` : '';
       const newToReview = res.newlyAddedGames;
       setBatchStatusText(
-        `Synced ${res.chessComCount} Chess.com · ${res.lichessCount} Lichess (${res.addedCount} new${prunedNote})${
+        `Synced ${res.chessComCount} Chess.com · ${res.lichessCount} Lichess (${res.addedCount} new · archive preserved)${
           newToReview.length === 0 ? ' — no new games to review' : ''
         }${errNote}`
       );
@@ -1416,9 +1415,19 @@ export const MyProfileView: React.FC<MyProfileViewProps> = ({
                             Import &amp; Review (up to 100 each)
                           </div>
                           <div className="text-[10.5px] app-muted truncate">
-                            {engineSettings.backend === 'full-stockfish'
-                              ? FULL_STOCKFISH_LABEL
-                              : 'Lichess Cloud NNUE + Stockfish'}
+                            {(() => {
+                              const localLabel =
+                                engineSettings.backend === 'full-stockfish'
+                                  ? FULL_STOCKFISH_LABEL
+                                  : engineSettings.backend === 'builtin'
+                                  ? 'Built-in JS Engine'
+                                  : engineSettings.backend === 'custom-uci'
+                                  ? 'Custom UCI Engine'
+                                  : 'Lite Stockfish WASM';
+                              return engineSettings.evalSource === 'cloud-first'
+                                ? `Lichess Cloud + ${localLabel}`
+                                : localLabel;
+                            })()}
                             {savedOnlineGames.length > 0
                               ? ` · ${savedOnlineGames.length - unreviewedOnlineGames.length}/${savedOnlineGames.length} reviewed`
                               : ''}

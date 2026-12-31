@@ -80,6 +80,8 @@
         "status": {"type": "string", "enum": ["waiting", "active", "completed", "aborted"]},
         "fen": {"type": "string", "maxLength": 120},
         "moves": {"type": "array"},
+        "movesCount": {"type": "number"},
+        "lastMove": {"type": "object"},
         "turn": {"type": "string", "enum": ["w", "b"]},
         "whiteTimeMs": {"type": "number"},
         "blackTimeMs": {"type": "number"},
@@ -92,6 +94,25 @@
         "updatedAt": {"type": "string", "maxLength": 40}
       },
       "required": ["roomId", "status", "fen", "turn", "whiteTimeMs", "blackTimeMs", "createdAt", "updatedAt"]
+    },
+    "RoomMove": {
+      "title": "RoomMove",
+      "description": "Immutable append-only ply record in a multiplayer game room",
+      "type": "object",
+      "properties": {
+        "ply": {"type": "number"},
+        "san": {"type": "string", "minLength": 1, "maxLength": 12},
+        "uci": {"type": "string", "minLength": 4, "maxLength": 5, "pattern": "^[a-h][1-8][a-h][1-8][qrbn]?$"},
+        "from": {"type": "string", "pattern": "^[a-h][1-8]$"},
+        "to": {"type": "string", "pattern": "^[a-h][1-8]$"},
+        "promotion": {"type": "string", "enum": ["q", "r", "b", "n"]},
+        "color": {"type": "string", "enum": ["w", "b"]},
+        "fenBefore": {"type": "string", "maxLength": 120},
+        "fenAfter": {"type": "string", "maxLength": 120},
+        "createdBy": {"type": "string", "minLength": 1, "maxLength": 128},
+        "createdAt": {"type": "string", "maxLength": 40}
+      },
+      "required": ["ply", "san", "uci", "from", "to", "color", "fenBefore", "fenAfter", "createdBy", "createdAt"]
     },
     "Challenge": {
       "title": "Challenge",
@@ -130,6 +151,10 @@
     "/gameRooms/{roomId}": {
       "schema": "GameRoom",
       "description": "Live human vs human chess rooms with participant-scoped updates"
+    },
+    "/gameRooms/{roomId}/moves/{ply}": {
+      "schema": "RoomMove",
+      "description": "Immutable append-only move history subcollection for multiplayer rooms"
     },
     "/challenges/{challengeId}": {
       "schema": "Challenge",

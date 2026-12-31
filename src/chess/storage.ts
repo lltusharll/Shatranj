@@ -15,6 +15,13 @@ import {
   WoodpeckerState,
 } from './drillsStorage';
 import {loadAcceptedAlternatives, saveAcceptedAlternatives} from './repertoireRepair';
+import {
+  loadPersonalRepertoire,
+  PersonalRepertoireLine,
+  savePersonalRepertoire,
+} from './personalRepertoire';
+import {ChessStudy, loadStudies, saveStudies} from './studiesStorage';
+import {JournalEntry, loadJournalEntries, saveJournalEntries} from './performanceJournal';
 import {DEFAULT_SETTINGS, EngineSettings, FollowedPlayer, PartialGameState, PuzzleItem, SavedGame} from './types';
 
 const KEYS = {
@@ -414,6 +421,9 @@ export interface ProfileBackup {
   endgameResults?: EndgameDrillResult[];
   blunderPuzzles?: PuzzleItem[];
   acceptedRepertoireLines?: string[];
+  personalRepertoireLines?: PersonalRepertoireLine[];
+  studies?: ChessStudy[];
+  journalEntries?: JournalEntry[];
 }
 
 export function exportProfileBackup(): ProfileBackup {
@@ -434,6 +444,9 @@ export function exportProfileBackup(): ProfileBackup {
     endgameResults: loadEndgameResults(),
     blunderPuzzles: loadBlunderPuzzles(),
     acceptedRepertoireLines: loadAcceptedAlternatives(),
+    personalRepertoireLines: loadPersonalRepertoire(),
+    studies: loadStudies(),
+    journalEntries: loadJournalEntries(),
   };
 }
 
@@ -558,6 +571,31 @@ export function importProfileBackup(
     ? obj.acceptedRepertoireLines.filter((v): v is string => typeof v === 'string').slice(-200)
     : loadAcceptedAlternatives();
 
+  const nextPersonalRepertoireLines: PersonalRepertoireLine[] = Array.isArray(obj.personalRepertoireLines)
+    ? obj.personalRepertoireLines
+        .filter(
+          (l) =>
+            l &&
+            typeof l.id === 'string' &&
+            (l.color === 'w' || l.color === 'b') &&
+            Array.isArray(l.movesSan) &&
+            l.movesSan.length > 0
+        )
+        .slice(0, 120)
+    : loadPersonalRepertoire();
+
+  const nextStudies: ChessStudy[] = Array.isArray(obj.studies)
+    ? obj.studies
+        .filter((s) => s && typeof s.id === 'string' && typeof s.title === 'string' && Array.isArray(s.movesSan))
+        .slice(0, 60)
+    : loadStudies();
+
+  const nextJournalEntries: JournalEntry[] = Array.isArray(obj.journalEntries)
+    ? obj.journalEntries
+        .filter((j) => j && typeof j.id === 'string' && typeof j.keyLesson === 'string')
+        .slice(0, 120)
+    : loadJournalEntries();
+
   saveSettings(nextSettings);
   savePlayerRating(nextRating);
   saveGamesList(nextGames);
@@ -570,6 +608,9 @@ export function importProfileBackup(
   saveEndgameResults(nextEndgameResults);
   saveBlunderPuzzles(nextBlunderPuzzles);
   saveAcceptedAlternatives(nextAcceptedRepertoireLines);
+  savePersonalRepertoire(nextPersonalRepertoireLines);
+  saveStudies(nextStudies);
+  saveJournalEntries(nextJournalEntries);
   if (nextUserProfile) {
     saveUserProfile(nextUserProfile);
   }
@@ -593,6 +634,9 @@ export function importProfileBackup(
       endgameResults: nextEndgameResults,
       blunderPuzzles: nextBlunderPuzzles,
       acceptedRepertoireLines: nextAcceptedRepertoireLines,
+      personalRepertoireLines: nextPersonalRepertoireLines,
+      studies: nextStudies,
+      journalEntries: nextJournalEntries,
     },
   };
 }

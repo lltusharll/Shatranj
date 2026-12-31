@@ -304,6 +304,17 @@ function computeHumanEngineThinkMs(
   return Math.round(Math.max(minFloor, Math.min(maxCap, remMs * 0.18, budget * skillScale)));
 }
 
+export function shouldUseCloudEval(
+  settings: Pick<EngineSettings, 'backend' | 'evalSource'>,
+  cloudAllowed: boolean,
+  isOnline: boolean
+): boolean {
+  if (!cloudAllowed || !isOnline) return false;
+  if (settings.evalSource === 'local') return false;
+  if (settings.evalSource === 'cloud-first') return true;
+  return settings.backend === 'auto';
+}
+
 export class ChessEngineManager {
   private worker: Worker | null = null;
   private workerReady = false;
@@ -327,12 +338,32 @@ export class ChessEngineManager {
     this.cloudAllowed = allowed;
   }
 
-  setStatusListener(fn: (status: EngineStatus) => void) {
+  private canUseCloud(settings: EngineSettings): boolean {
+    const isOnline = typeof navigator !== 'undefined' && navigator.onLine;
+    return shouldUseCloudEval(settings, this.cloudAllowed, isOnline);
+  }
+
+  setStatusListener(fn: ((status: EngineStatus) => void) | null) {
     this.statusListener = fn;
+  }
+
+  isReady(): boolean {
+    return Boolean(this.worker && this.workerReady);
   }
 
   private emitStatus(status: EngineStatus) {
     this.statusListener?.(status);
+  }
+
+  private handleWorkerCrash(detail = 'Engine worker stopped — restarting on next request') {
+    this.terminateWorker();
+    this.evalActive = false;
+    if (this.evalCancelResolver) {
+      const cancel = this.evalCancelResolver;
+      this.evalCancelResolver = null;
+      cancel();
+    }
+    this.emitStatus({state: 'error', name: this.workerName || 'Stockfish', detail});
   }
 
   private terminateWorker() {
@@ -467,7 +498,21 @@ export class ChessEngineManager {
         const w = new Worker(url);
         this.worker = w;
 
-        w.onerror = () => done(false);
+        w.onerror = () => {
+          if (!settled) {
+            done(false);
+          } else if (this.worker === w) {
+            this.handleWorkerCrash('Engine worker crashed — recovering automatically');
+          }
+        };
+
+        w.onmessageerror = () => {
+          if (!settled) {
+            done(false);
+          } else if (this.worker === w) {
+            this.handleWorkerCrash('Engine worker message error — recovering automatically');
+          }
+        };
 
         w.onmessage = (e) => {
           const text = typeof e.data === 'string' ? e.data : String(e.data ?? '');
@@ -581,9 +626,9 @@ export class ChessEngineManager {
     const abort = new AbortController();
     this.currentAbort = abort;
 
-    // 1. In auto mode, query Lichess Cloud Eval immediately for deep grandmaster cached evals
+    // 1. When user selects Cloud + Local, query Lichess Cloud Eval immediately for deep cached evals
     let cloudResolved = false;
-    if (this.cloudAllowed && settings.backend === 'auto' && typeof navigator !== 'undefined' && navigator.onLine) {
+    if (this.canUseCloud(settings)) {
       fetchLichessCloudEval(fen, multiPv, abort.signal).then((cloudLines) => {
         if (token !== this.searchToken || !cloudLines || cloudLines.length === 0) return;
         setCachedEvalOnce(fen, multiPv, cloudLines);
@@ -758,13 +803,15 @@ export class ChessEngineManager {
       ];
     }
 
-    // Fast in-memory cache hit for repeated checks (0ms)
+    const useCloud = !skipCloud && this.canUseCloud(settings);
+
+    // Fast in-memory cache hit for repeated checks (0ms) — never return Cloud cache when Local only
     const minCacheDepth = Math.min(depth, 8);
-    const cachedLocal = getCachedEvalOnce(fen, minCacheDepth, multiPv, skipCloud);
+    const cachedLocal = getCachedEvalOnce(fen, minCacheDepth, multiPv, !useCloud);
     if (cachedLocal) return cachedLocal;
 
-    // Try Lichess Cloud Eval first in auto mode (unless caller requested local-only for apples-to-apples comparison)
-    if (!skipCloud && this.cloudAllowed && settings.backend === 'auto' && typeof navigator !== 'undefined' && navigator.onLine) {
+    // Try Lichess Cloud Eval first only when user enabled Cloud + Local (and caller allows it)
+    if (useCloud) {
       const cloudCtrl = new AbortController();
       const cloudTimer = setTimeout(() => cloudCtrl.abort(), 1100);
       try {
@@ -957,8 +1004,8 @@ export class ChessEngineManager {
       // ignore
     }
 
-    // 1. Prefer pure Stockfish 17 NNUE Lichess Cloud Eval when BOTH positions are available
-    if (this.cloudAllowed && settings.backend === 'auto' && typeof navigator !== 'undefined' && navigator.onLine) {
+    // 1. Prefer pure Stockfish NNUE Lichess Cloud Eval only when enabled by user and BOTH positions are cached
+    if (this.canUseCloud(settings)) {
       const fetchCloudTimed = async (fen: string, mpv: number): Promise<EngineLine[] | null> => {
         const ctrl = new AbortController();
         const t = setTimeout(() => ctrl.abort(), 1100);

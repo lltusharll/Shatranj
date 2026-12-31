@@ -31,6 +31,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import {validateMultiplayerMove, type RoomStateForValidation} from './moveValidator';
 import type {SavedGame} from './types';
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
@@ -125,6 +126,10 @@ export interface RoomMoveEntry {
   to: string;
   promotion?: string;
   color: 'w' | 'b';
+  fenBefore?: string;
+  fenAfter?: string;
+  createdBy?: string;
+  createdAt?: string;
 }
 
 export interface MultiplayerRoom {
@@ -143,6 +148,8 @@ export interface MultiplayerRoom {
   status: 'waiting' | 'active' | 'completed' | 'aborted';
   fen: string;
   moves: RoomMoveEntry[];
+  movesCount?: number;
+  lastMove?: RoomMoveEntry;
   turn: 'w' | 'b';
   whiteTimeMs: number;
   blackTimeMs: number;
@@ -811,6 +818,7 @@ export async function createMultiplayerRoom(params: {
         status: 'waiting',
         fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
         moves: [],
+        movesCount: 0,
         turn: 'w',
         whiteTimeMs: baseMs,
         blackTimeMs: baseMs,
@@ -902,19 +910,64 @@ export async function joinMultiplayerRoom(
 export function subscribeToRoom(roomId: string, callback: (room: MultiplayerRoom | null) => void) {
   const code = roomId.trim().toUpperCase();
   const roomRef = doc(db, 'gameRooms', code);
-  return onSnapshot(
+  const movesQuery = query(collection(db, 'gameRooms', code, 'moves'), orderBy('ply', 'asc'));
+
+  let latestRoom: MultiplayerRoom | null | undefined = undefined;
+  let latestSubMoves: RoomMoveEntry[] = [];
+
+  const emit = () => {
+    if (latestRoom === undefined) return;
+    if (latestRoom === null) {
+      callback(null);
+      return;
+    }
+    const mergedMoves =
+      latestSubMoves.length > 0
+        ? latestSubMoves
+        : Array.isArray(latestRoom.moves)
+        ? latestRoom.moves
+        : [];
+    callback({
+      ...latestRoom,
+      moves: mergedMoves,
+      movesCount:
+        typeof latestRoom.movesCount === 'number'
+          ? latestRoom.movesCount
+          : mergedMoves.length,
+    });
+  };
+
+  const unsubRoom = onSnapshot(
     roomRef,
     (snap) => {
-      if (snap.exists()) {
-        callback(snap.data() as MultiplayerRoom);
-      } else {
-        callback(null);
-      }
+      latestRoom = snap.exists() ? (snap.data() as MultiplayerRoom) : null;
+      emit();
     },
     (err) => {
       handleFirestoreError(err, OperationType.GET, `gameRooms/${code}`);
     }
   );
+
+  const unsubMoves = onSnapshot(
+    movesQuery,
+    (snap) => {
+      const list: RoomMoveEntry[] = [];
+      snap.forEach((d) => {
+        list.push(d.data() as RoomMoveEntry);
+      });
+      list.sort((a, b) => a.ply - b.ply);
+      latestSubMoves = list;
+      emit();
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, `gameRooms/${code}/moves`);
+    }
+  );
+
+  return () => {
+    unsubRoom();
+    unsubMoves();
+  };
 }
 
 export async function makeMultiplayerMove(
@@ -937,46 +990,150 @@ export async function makeMultiplayerMove(
   }
 ): Promise<boolean> {
   const code = roomId.trim().toUpperCase();
+  const user = auth.currentUser;
+  if (!user) return false;
   const roomRef = doc(db, 'gameRooms', code);
+  const moveDocRef = doc(db, 'gameRooms', code, 'moves', String(moveData.ply));
+
   try {
+    // Load current move history from immutable subcollection (or legacy moves array)
+    const [preRoomSnap, preMovesSnap] = await Promise.all([
+      getDoc(roomRef),
+      getDocs(query(collection(db, 'gameRooms', code, 'moves'), orderBy('ply', 'asc'))),
+    ]);
+    if (!preRoomSnap.exists()) return false;
+
+    const preRoom = preRoomSnap.data() as MultiplayerRoom;
+    const subMoves: RoomMoveEntry[] = preMovesSnap.docs.map((d) => d.data() as RoomMoveEntry);
+    const historyForValidation: RoomMoveEntry[] =
+      subMoves.length > 0 ? subMoves : Array.isArray(preRoom.moves) ? preRoom.moves : [];
+
+    const roomStateForServer: RoomStateForValidation = {
+      status: preRoom.status,
+      fen: preRoom.fen,
+      turn: preRoom.turn,
+      whiteUid: preRoom.whiteUid,
+      blackUid: preRoom.blackUid,
+      whiteTimeMs: preRoom.whiteTimeMs,
+      blackTimeMs: preRoom.blackTimeMs,
+      timeControl: preRoom.timeControl,
+      moves: historyForValidation,
+      movesCount:
+        typeof preRoom.movesCount === 'number'
+          ? preRoom.movesCount
+          : historyForValidation.length,
+    };
+
+    const localCheck = validateMultiplayerMove({
+      room: roomStateForServer,
+      move: moveData,
+      actorUid: user.uid,
+    });
+    if (!localCheck.ok) return false;
+
+    // Server-side cryptographic auth + legal move validation when running on web server
+    if (!Capacitor.isNativePlatform() && typeof fetch === 'function') {
+      try {
+        const idToken = await user.getIdToken();
+        const resp = await fetch('/api/multiplayer/validate-move', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            room: roomStateForServer,
+            move: moveData,
+          }),
+        });
+        if (resp.status >= 400 && resp.status < 500) {
+          return false;
+        }
+      } catch {
+        // Offline / pure static fallback: local check + Firestore rules remain active
+      }
+    }
+
     return await runTransaction(db, async (tx) => {
       const snap = await tx.get(roomRef);
       if (!snap.exists()) return false;
-      const cur = snap.data() as MultiplayerRoom;
-      if (cur.status !== 'active') return false;
-      if (cur.turn !== moveData.color) return false;
-      const existingMoves = Array.isArray(cur.moves) ? cur.moves : [];
-      if (existingMoves.length !== moveData.ply - 1) return false;
+      const existingMoveSnap = await tx.get(moveDocRef);
+      if (existingMoveSnap.exists()) return false;
 
-      const moveEntry: RoomMoveEntry = {
-        ply: moveData.ply,
-        san: moveData.san,
-        uci: moveData.uci,
-        from: moveData.from,
-        to: moveData.to,
-        color: moveData.color,
+      const cur = snap.data() as MultiplayerRoom;
+      const curHistory =
+        subMoves.length > 0
+          ? subMoves
+          : Array.isArray(cur.moves)
+          ? cur.moves
+          : [];
+      const check = validateMultiplayerMove({
+        room: {
+          status: cur.status,
+          fen: cur.fen,
+          turn: cur.turn,
+          whiteUid: cur.whiteUid,
+          blackUid: cur.blackUid,
+          whiteTimeMs: cur.whiteTimeMs,
+          blackTimeMs: cur.blackTimeMs,
+          timeControl: cur.timeControl,
+          moves: curHistory,
+          movesCount: typeof cur.movesCount === 'number' ? cur.movesCount : curHistory.length,
+        },
+        move: moveData,
+        actorUid: user.uid,
+      });
+      if (!check.ok || !check.normalized) return false;
+
+      const norm = check.normalized;
+      const nowIso = new Date().toISOString();
+      const immutableMoveDoc: RoomMoveEntry = {
+        ply: norm.ply,
+        san: norm.san,
+        uci: norm.uci,
+        from: norm.from,
+        to: norm.to,
+        color: norm.color,
+        fenBefore: norm.fenBefore,
+        fenAfter: norm.fenAfter,
+        createdBy: user.uid,
+        createdAt: nowIso,
       };
-      if (moveData.promotion) {
-        moveEntry.promotion = moveData.promotion;
+      if (norm.promotion) {
+        immutableMoveDoc.promotion = norm.promotion;
+      }
+
+      const lastMoveSummary: RoomMoveEntry = {
+        ply: norm.ply,
+        san: norm.san,
+        uci: norm.uci,
+        from: norm.from,
+        to: norm.to,
+        color: norm.color,
+      };
+      if (norm.promotion) {
+        lastMoveSummary.promotion = norm.promotion;
       }
 
       const updatePayload: Record<string, unknown> = {
-        fen: moveData.nextFen,
-        turn: moveData.nextTurn,
-        moves: [...existingMoves, moveEntry],
-        whiteTimeMs: clampNum(moveData.whiteTimeMs, 0, 10800000, cur.whiteTimeMs),
-        blackTimeMs: clampNum(moveData.blackTimeMs, 0, 10800000, cur.blackTimeMs),
+        fen: norm.fenAfter,
+        turn: norm.nextTurn,
+        movesCount: norm.ply,
+        lastMove: lastMoveSummary,
+        whiteTimeMs: clampNum(norm.whiteTimeMs, 0, 10800000, cur.whiteTimeMs),
+        blackTimeMs: clampNum(norm.blackTimeMs, 0, 10800000, cur.blackTimeMs),
         lastMoveTimestamp: Date.now(),
         drawOfferBy: '',
-        updatedAt: new Date().toISOString(),
+        updatedAt: nowIso,
       };
 
-      if (moveData.isGameOver) {
+      if (norm.isGameOver) {
         updatePayload.status = 'completed';
-        updatePayload.winner = moveData.winner || '1/2-1/2';
-        updatePayload.reason = clampStr(moveData.reason || 'Game over', 100);
+        updatePayload.winner = norm.winner || '1/2-1/2';
+        updatePayload.reason = clampStr(norm.reason || 'Game over', 100);
       }
 
+      tx.set(moveDocRef, immutableMoveDoc);
       tx.update(roomRef, updatePayload);
       return true;
     });
@@ -1190,6 +1347,7 @@ export async function acceptDirectChallenge(
         status: 'active',
         fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
         moves: [],
+        movesCount: 0,
         turn: 'w',
         whiteTimeMs: baseMs,
         blackTimeMs: baseMs,

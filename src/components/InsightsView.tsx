@@ -22,9 +22,14 @@ import {PlayerRating} from '../chess/rating';
 import {PuzzleStats, UserProfile} from '../chess/storage';
 import {AnalyzedMove, GameSummaryStats, SavedGame} from '../chess/types';
 import {loadEndgameResults, loadRepertoireMastery, loadTrainingProgress} from '../chess/drillsStorage';
+import {JournalEntry, loadJournalEntries} from '../chess/performanceJournal';
+import {getDuePersonalRepertoireLines, loadPersonalRepertoire} from '../chess/personalRepertoire';
 import {computeProgressHistory} from '../chess/progressHistory';
+import {loadAcceptedAlternatives} from '../chess/repertoireRepair';
+import {buildAdaptiveTrainingSchedule, ScheduledTrainingTask} from '../chess/trainingScheduler';
 import {GameMistakeReport, MistakeOpenContext} from './GameMistakeReport';
 import {OpeningPerformanceSection} from './MyProfileView';
+import {PerformanceJournalCard} from './PerformanceJournalCard';
 import {PersonalCoachCard} from './PersonalCoachCard';
 import {ProfileStatsSection} from './ProfileStatsSection';
 import {ProgressHistoryCard} from './ProgressHistoryCard';
@@ -56,6 +61,7 @@ interface InsightsViewProps {
   dailyPlanStreak?: number;
   onSelectDailyPlanStep?: (stepId: DailyPlanStepId) => void;
   onSelectCoachAction?: (action: CoachPlanAction, focusMoments: AnalyzedMistakeMoment[]) => void;
+  onSelectScheduledTask?: (task: ScheduledTrainingTask) => void;
   onOpenGamesHub: (scope?: 'app' | 'online') => void;
   onOpenProfileEditor: () => void;
   onMergeSavedGames?: (games: SavedGame[]) => void;
@@ -89,6 +95,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   dailyPlanStreak = 0,
   onSelectDailyPlanStep,
   onSelectCoachAction,
+  onSelectScheduledTask,
   onOpenGamesHub,
   onOpenProfileEditor,
   onMergeSavedGames,
@@ -97,6 +104,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   const [hydratingReviews, setHydratingReviews] = useState(false);
   const hydratedGameIdsRef = useRef<Set<string>>(new Set());
   const [loadingOnline, setLoadingOnline] = useState(false);
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>(loadJournalEntries);
 
   // Hydrate cached IndexedDB move-by-move reviews whenever Mistakes view opens
   useEffect(() => {
@@ -263,9 +271,61 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
     [savedGames, playerRating.rating]
   );
 
-  const coachInsight = useMemo(
-    () => buildPersonalCoachInsight(coachReport, savedGames, puzzleStats),
-    [coachReport, savedGames, puzzleStats]
+  const personalRepertoire = useMemo(
+    () => loadPersonalRepertoire(),
+    [subTab, savedGames.length]
+  );
+  const repertoireMastery = useMemo(
+    () => loadRepertoireMastery(),
+    [subTab, savedGames.length]
+  );
+  const endgameResults = useMemo(
+    () => loadEndgameResults(),
+    [subTab, savedGames.length]
+  );
+  const trainingProgressSnapshot = useMemo(
+    () => loadTrainingProgress(),
+    [subTab, savedGames.length]
+  );
+
+  const coachInsight = useMemo(() => {
+    const dueRepCount = getDuePersonalRepertoireLines(
+      personalRepertoire,
+      repertoireMastery
+    ).filter((d) => d.due).length;
+    const endgameSuccessRate =
+      endgameResults.length > 0
+        ? Math.round(
+            (endgameResults.filter((r) => r.succeeded).length / endgameResults.length) * 100
+          )
+        : null;
+    return buildPersonalCoachInsight(coachReport, savedGames, puzzleStats, {
+      dueRepertoireCount: dueRepCount,
+      endgameSuccessRate,
+    });
+  }, [coachReport, savedGames, puzzleStats, personalRepertoire, repertoireMastery, endgameResults]);
+
+  const adaptiveSchedule = useMemo(
+    () =>
+      buildAdaptiveTrainingSchedule({
+        savedGames,
+        mistakeReport: coachReport,
+        puzzleStats,
+        trainingProgress: trainingProgressSnapshot,
+        repertoireMastery,
+        personalRepertoire,
+        endgameResults,
+        acceptedRepertoireLines: loadAcceptedAlternatives(),
+      }),
+    [
+      savedGames,
+      coachReport,
+      puzzleStats,
+      trainingProgressSnapshot,
+      repertoireMastery,
+      personalRepertoire,
+      endgameResults,
+    ]
   );
 
   const historyReport = useMemo(() => {
@@ -273,11 +333,11 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
     return computeProgressHistory(
       savedGames,
       puzzleStats,
-      loadTrainingProgress(),
-      loadEndgameResults(),
-      loadRepertoireMastery()
+      trainingProgressSnapshot,
+      endgameResults,
+      repertoireMastery
     );
-  }, [subTab, savedGames, puzzleStats]);
+  }, [subTab, savedGames, puzzleStats, trainingProgressSnapshot, endgameResults, repertoireMastery]);
 
   return (
     <div className="space-y-4">
@@ -318,6 +378,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         insight={coachInsight}
         completedStepIds={dailyPlanCompletedIds}
         streak={dailyPlanStreak}
+        adaptiveSchedule={adaptiveSchedule}
         onSelectAction={(action, focusMoments) => {
           if (onSelectCoachAction) {
             onSelectCoachAction(action, focusMoments);
@@ -325,6 +386,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             onSelectDailyPlanStep(action.dailyStepId);
           }
         }}
+        onSelectScheduledTask={onSelectScheduledTask}
         onOpenStats={() => onSubTabChange('stats')}
       />
 
@@ -391,6 +453,11 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             onEditProfile={onOpenProfileEditor}
           />
           {historyReport && <ProgressHistoryCard report={historyReport} />}
+          <PerformanceJournalCard
+            entries={journalEntries}
+            onEntriesChange={setJournalEntries}
+            savedGames={savedGames}
+          />
           <OpeningPerformanceSection games={appGames} />
         </div>
       )}

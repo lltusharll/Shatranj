@@ -6,7 +6,6 @@ import {detectOpening} from './openings';
 import {
   buildReviewCacheKey,
   CachedGameReview,
-  deleteCachedReview,
   loadAllCachedReviews,
   loadCachedReview,
   saveCachedReview,
@@ -37,10 +36,10 @@ function buildGameFingerprint(g: SavedGame): string {
 }
 
 /**
- * Fetches up to `maxPerPlatform` (default 100) recent games from Chess.com and Lichess.
- * For each platform that succeeds, keeps ONLY that latest window (forgetting older online games
- * and pruning their cached reviews). Already-received games keep their existing summary and are
- * NOT returned in `newlyAddedGames` so Sync & Review never reruns on them.
+ * Fetches recent games from Chess.com and Lichess and merges them additively
+ * into `existingGames`. Previously imported or reviewed games are NEVER deleted
+ * when they fall outside the latest API fetch window, and their cached reviews
+ * are always preserved. Duplicate games are skipped via ID and move fingerprint.
  */
 export async function syncRecentOnlineGames(params: {
   chessComUsername?: string;
@@ -48,7 +47,7 @@ export async function syncRecentOnlineGames(params: {
   maxPerPlatform?: number;
   existingGames: SavedGame[];
 }): Promise<OnlineSyncResult> {
-  const max = Math.max(1, Math.min(100, params.maxPerPlatform ?? 100));
+  const max = Math.max(1, Math.min(500, params.maxPerPlatform ?? 100));
   const ccUser = params.chessComUsername?.trim().replace(/^@+/, '') ?? '';
   const liUser = params.lichessUsername?.trim().replace(/^@+/, '') ?? '';
 
@@ -68,8 +67,6 @@ export async function syncRecentOnlineGames(params: {
   const errors: string[] = [];
   let ccGames: SavedGame[] = [];
   let liGames: SavedGame[] = [];
-  let ccOk = false;
-  let liOk = false;
 
   const tasks: Array<Promise<void>> = [];
   if (ccUser) {
@@ -77,7 +74,6 @@ export async function syncRecentOnlineGames(params: {
       fetchChessComGames(ccUser, max)
         .then((list) => {
           ccGames = list.slice(0, max);
-          ccOk = true;
         })
         .catch((err) => {
           errors.push(err instanceof Error ? err.message : 'Chess.com fetch failed.');
@@ -89,7 +85,6 @@ export async function syncRecentOnlineGames(params: {
       fetchLichessGames(liUser, max)
         .then((list) => {
           liGames = list.slice(0, max);
-          liOk = true;
         })
         .catch((err) => {
           errors.push(err instanceof Error ? err.message : 'Lichess fetch failed.');
@@ -99,74 +94,47 @@ export async function syncRecentOnlineGames(params: {
 
   await Promise.all(tasks);
 
-  const existingById = new Map<string, SavedGame>();
-  const existingByFp = new Map<string, SavedGame>();
+  const mergedById = new Map<string, SavedGame>();
+  const existingFpToId = new Map<string, string>();
   for (const g of params.existingGames) {
-    existingById.set(g.id, g);
-    existingByFp.set(buildGameFingerprint(g), g);
+    mergedById.set(g.id, g);
+    existingFpToId.set(buildGameFingerprint(g), g.id);
   }
 
-  const reconcilePlatformWindow = (fetched: SavedGame[]) => {
-    const windowGames: SavedGame[] = [];
-    const added: SavedGame[] = [];
-    const seenIds = new Set<string>();
-    const seenFps = new Set<string>();
+  const newlyAddedGames: SavedGame[] = [];
+  const fetchedAll = [...ccGames, ...liGames];
 
-    for (const g of fetched) {
-      const fp = buildGameFingerprint(g);
-      if (seenIds.has(g.id) || seenFps.has(fp)) continue;
-      const existing = existingById.get(g.id) ?? existingByFp.get(fp);
-      if (existing) {
-        windowGames.push(existing);
-        seenIds.add(existing.id);
-        seenFps.add(buildGameFingerprint(existing));
-      } else {
-        windowGames.push(g);
-        added.push(g);
-        seenIds.add(g.id);
-        seenFps.add(fp);
-      }
-    }
-    return {windowGames, added, seenIds};
-  };
-
-  const ccReconciled = ccOk ? reconcilePlatformWindow(ccGames) : null;
-  const liReconciled = liOk ? reconcilePlatformWindow(liGames) : null;
-
-  const keptOtherGames: SavedGame[] = [];
-  const removedGames: SavedGame[] = [];
-  for (const g of params.existingGames) {
-    if (g.source === 'chess.com' && ccReconciled) {
-      if (!ccReconciled.seenIds.has(g.id)) removedGames.push(g);
+  for (const g of fetchedAll) {
+    const fp = buildGameFingerprint(g);
+    const matchedId = mergedById.has(g.id) ? g.id : existingFpToId.get(fp);
+    if (matchedId) {
+      // Preserve existing game record, especially any completed review/summary/analysis data
+      const existing = mergedById.get(matchedId)!;
+      mergedById.set(matchedId, {
+        ...g,
+        ...existing,
+        id: existing.id,
+        openingName: existing.openingName ?? g.openingName,
+        eco: existing.eco ?? g.eco,
+        resultReason: existing.resultReason ?? g.resultReason,
+        summary: existing.summary ?? g.summary,
+        analyzedMoves: existing.analyzedMoves ?? g.analyzedMoves,
+      });
       continue;
     }
-    if (g.source === 'lichess' && liReconciled) {
-      if (!liReconciled.seenIds.has(g.id)) removedGames.push(g);
-      continue;
-    }
-    keptOtherGames.push(g);
+
+    mergedById.set(g.id, g);
+    existingFpToId.set(fp, g.id);
+    newlyAddedGames.push(g);
   }
 
-  // Tidy IndexedDB cache entries for online games that fell outside the latest window
-  for (const old of removedGames) {
-    const replayed = replaySavedGameMoves(old);
-    if (replayed) {
-      void deleteCachedReview(buildReviewCacheKey(replayed.cleanPgn, replayed.startFen));
-    }
-  }
+  newlyAddedGames.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
-  const newlyAddedGames = [
-    ...(ccReconciled?.added ?? []),
-    ...(liReconciled?.added ?? []),
-  ].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const mergedGames = Array.from(mergedById.values()).sort((a, b) =>
+    (b.date || '').localeCompare(a.date || '')
+  );
 
-  const mergedGames = [
-    ...(ccReconciled?.windowGames ?? []),
-    ...(liReconciled?.windowGames ?? []),
-    ...keptOtherGames,
-  ].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-
-  const importedGames = [...ccGames, ...liGames].sort((a, b) =>
+  const importedGames = fetchedAll.sort((a, b) =>
     (b.date || '').localeCompare(a.date || '')
   );
 
@@ -175,7 +143,7 @@ export async function syncRecentOnlineGames(params: {
     importedGames,
     newlyAddedGames,
     addedCount: newlyAddedGames.length,
-    removedCount: removedGames.length,
+    removedCount: 0,
     chessComCount: ccGames.length,
     lichessCount: liGames.length,
     errors,

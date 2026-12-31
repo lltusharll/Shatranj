@@ -22,12 +22,15 @@ import {
 } from '../chess/coachPlan';
 import {DailyPlanStepId} from '../chess/dailyPlan';
 import {AnalyzedMistakeMoment} from '../chess/mistakeAnalyzer';
+import type {AdaptiveTrainingSchedule, ScheduledTrainingTask} from '../chess/trainingScheduler';
 
 interface PersonalCoachCardProps {
   insight: PersonalCoachInsight;
   completedStepIds: DailyPlanStepId[];
   streak: number;
+  adaptiveSchedule?: AdaptiveTrainingSchedule;
   onSelectAction: (action: CoachPlanAction, focusMoments: AnalyzedMistakeMoment[]) => void;
+  onSelectScheduledTask?: (task: ScheduledTrainingTask) => void;
   onOpenStats: () => void;
 }
 
@@ -35,10 +38,12 @@ export const PersonalCoachCard: React.FC<PersonalCoachCardProps> = ({
   insight,
   completedStepIds,
   streak,
+  adaptiveSchedule,
   onSelectAction,
+  onSelectScheduledTask,
   onOpenStats,
 }) => {
-  const [duration, setDuration] = useState<'3' | '15'>('3');
+  const [duration, setDuration] = useState<'3' | '15' | 'queue'>('3');
   const [showSkills, setShowSkills] = useState(false);
 
   const steps = duration === '3' ? insight.plan3 : insight.plan15;
@@ -179,24 +184,77 @@ export const PersonalCoachCard: React.FC<PersonalCoachCardProps> = ({
             )}
           </div>
           <div className="p-0.5 rounded-xl app-card flex items-center gap-0.5 shrink-0">
-            {(['3', '15'] as const).map((mins) => (
+            {([
+              ['3', '3m'],
+              ['15', '15m'],
+              ...(adaptiveSchedule ? [['queue', `Queue${adaptiveSchedule.dueCount > 0 ? ` (${adaptiveSchedule.dueCount})` : ''}`]] : []),
+            ] as Array<['3' | '15' | 'queue', string]>).map(([modeKey, label]) => (
               <button
-                key={mins}
+                key={modeKey}
                 type="button"
-                onClick={() => setDuration(mins)}
+                onClick={() => setDuration(modeKey)}
                 className="min-h-[26px] px-2.5 rounded-lg text-[11px] font-semibold transition-all"
                 style={
-                  duration === mins
+                  duration === modeKey
                     ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
                     : {color: 'var(--app-muted)'}
                 }
               >
-                {mins}m
+                {label}
               </button>
             ))}
           </div>
         </div>
 
+        {duration === 'queue' && adaptiveSchedule ? (
+          <div className="space-y-1.5">
+            {adaptiveSchedule.tasks.map((task) => (
+              <button
+                key={task.id}
+                type="button"
+                onClick={() => onSelectScheduledTask?.(task)}
+                className="w-full min-h-[54px] px-3 py-2.5 rounded-2xl border text-left flex items-center gap-2.5 transition-all hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--app-surface)',
+                  borderColor: 'var(--app-border-subtle)',
+                }}
+              >
+                <span
+                  className="w-8 h-8 rounded-xl inline-flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: 'var(--app-primary-soft)',
+                    color: 'var(--app-primary)',
+                  }}
+                >
+                  {task.category === 'tactics' ? (
+                    <Puzzle className="w-4 h-4" />
+                  ) : task.category === 'mistakes' ? (
+                    <RotateCcw className="w-4 h-4" />
+                  ) : task.category === 'repertoire' || task.category === 'endgame' ? (
+                    <BookOpen className="w-4 h-4" />
+                  ) : (
+                    <Target className="w-4 h-4" />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <span className="truncate">{task.title}</span>
+                    <span
+                      className="shrink-0 px-1.5 py-0.5 rounded text-[9.5px] font-mono"
+                      style={{backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}}
+                    >
+                      {task.dueLabel}
+                    </span>
+                  </div>
+                  <div className="text-[11px] app-muted leading-snug line-clamp-1">
+                    {task.reason} · {task.minutes}m
+                  </div>
+                </div>
+                <ChevronRight className="w-3.5 h-3.5 opacity-45 shrink-0" />
+              </button>
+            ))}
+          </div>
+        ) : (
         <div className={duration === '3' ? 'grid grid-cols-1 sm:grid-cols-3 gap-2' : 'space-y-1.5'}>
           {steps.map((step) => {
             const done = Boolean(step.dailyStepId && doneSet.has(step.dailyStepId));
@@ -255,6 +313,7 @@ export const PersonalCoachCard: React.FC<PersonalCoachCardProps> = ({
             );
           })}
         </div>
+        )}
       </div>
 
       {/* Expandable Skill Health Summary */}

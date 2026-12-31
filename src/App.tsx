@@ -8,6 +8,7 @@ import {
   subscribeBackTraps,
   useBackTrap,
 } from './hooks/backManager';
+import {useKeyboardShortcuts} from './hooks/useKeyboardShortcuts';
 import {
   ArrowLeft,
   BookOpen,
@@ -59,7 +60,6 @@ import {
   Color,
   EngineLine,
   EngineSettings,
-  EngineStatus,
   FollowedPlayer,
   GameSummaryStats,
   PartialGameState,
@@ -145,8 +145,8 @@ import {
 } from './chess/reviewHelpers';
 import {hydrateGamesFromReviewCache} from './chess/batchGameReview';
 import {buildMoveCoachReport, explainPvLine} from './chess/explainer';
-import {detectOpening, PopularOpening} from './chess/openings';
-import {EndgameItem} from './chess/endgames';
+import {detectOpening, POPULAR_OPENINGS, PopularOpening} from './chess/openings';
+import {ENDGAME_LIBRARY, EndgameItem} from './chess/endgames';
 import {CURATED_PUZZLE_LIST, pullLatestOnlinePuzzles, uciMoveLegal} from './chess/puzzles';
 import {
   buildReviewCacheKey,
@@ -161,15 +161,11 @@ import {
   formatLiveClock,
   LiveStreamStatus,
   replayPgnSafely,
-  streamBroadcastRound,
-  streamLichessGame,
-} from './chess/liveTournaments';
+} from './chess/liveClockUtils';
+import {useChessEngine} from './hooks/useChessEngine';
+import {type MoreTool, useNavigation} from './hooks/useNavigation';
 import {playChessSound} from './chess/sound';
-import {
-  isGenericPlayerLabel,
-  preloadTop25Profiles,
-  resolveFollowedPlayerByName,
-} from './chess/playerProfileCache';
+import {isGenericPlayerLabel} from './chess/playerLabelUtils';
 import {
   exportProfileBackup,
   importProfileBackup,
@@ -283,10 +279,35 @@ import {SwipeableSheet} from './components/SwipeableSheet';
 import {MobileTabSwipeWrapper} from './components/MobileTabSwipeWrapper';
 import {GoalHomeCard} from './components/GoalHomeCard';
 import {ThinkingChecklistCard} from './components/ThinkingChecklistCard';
-import {buildPersonalCoachInsight, type CoachPlanAction} from './chess/coachPlan';
+import {
+  buildPersonalCoachInsight,
+  buildProgressiveCoachHint,
+  type CoachPlanAction,
+} from './chess/coachPlan';
+import {
+  loadPersonalRepertoire,
+  matchPersonalRepertoire,
+  type PersonalRepertoireLine,
+} from './chess/personalRepertoire';
+import {
+  JOURNAL_MOOD_META,
+  type JournalMood,
+  upsertJournalEntry,
+} from './chess/performanceJournal';
+import {
+  addStudyBranch,
+  type ChessStudy,
+  createStudyFromPosition,
+  deleteStudy,
+  loadStudies,
+  setStudyNote,
+  type StudyBranch,
+  studyToAnnotatedPgn,
+  studyToSavedGame,
+  upsertStudy,
+} from './chess/studiesStorage';
+import type {ScheduledTrainingTask} from './chess/trainingScheduler';
 
-type AnalyzeSub = 'lines' | 'moves' | 'review';
-type MoreTool = 'menu' | 'clock' | 'editor' | 'players' | 'blindfold';
 
 interface VariationState {
   branchPly: number;
@@ -439,20 +460,30 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const {theme, darkMode, cssVars} = useAppTheme();
 
   // ---- Navigation & modals ----
-  const [activeTab, setActiveTab] = useState<AppTab>('play');
-  const [moreTool, setMoreTool] = useState<MoreTool>('menu');
-  const [analyzeSub, setAnalyzeSub] = useState<AnalyzeSub>('lines');
-  const [playPositionMode, setPlayPositionMode] = useState<'standard' | 'openings' | 'endgames' | 'custom'>('standard');
-  const [showStartPosPicker, setShowStartPosPicker] = useState<boolean>(false);
-  const [boardEditorReturnToPlay, setBoardEditorReturnToPlay] = useState<boolean>(false);
-  const [mobileSheetOpen, setMobileSheetOpen] = useState<boolean>(false);
+  const {
+    activeTab,
+    setActiveTab,
+    moreTool,
+    setMoreTool,
+    analyzeSub,
+    setAnalyzeSub,
+    playPositionMode,
+    setPlayPositionMode,
+    showStartPosPicker,
+    setShowStartPosPicker,
+    boardEditorReturnToPlay,
+    setBoardEditorReturnToPlay,
+    mobileSheetOpen,
+    setMobileSheetOpen,
+    moreQuickGroup,
+    setMoreQuickGroup,
+  } = useNavigation();
   const [themeStudioOpen, setThemeStudioOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
   const [exportPgnOpen, setExportPgnOpen] = useState(false);
-  const [moreQuickGroup, setMoreQuickGroup] = useState<'board' | 'analysis' | null>(null);
 
   // ---- Profiles & social ----
   const [userProfile, setUserProfile] = useState<UserProfile>(loadUserProfile);
@@ -719,13 +750,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const [customFenInput, setCustomFenInput] = useState<string>('');
   const [customFenError, setCustomFenError] = useState<string | null>(null);
 
-  // ---- Engine & review ----
-  const [engineLines, setEngineLines] = useState<EngineLine[]>([]);
-  const [engineStatus, setEngineStatus] = useState<EngineStatus>({
-    state: 'idle',
-    name: 'Stockfish',
-    detail: 'Ready',
-  });
+  // ---- Review ----
   const [reviewSummary, setReviewSummary] = useState<GameSummaryStats | null>(null);
   const [reviewing, setReviewing] = useState<boolean>(false);
   const [reviewProgress, setReviewProgress] = useState<{done: number; total: number}>({done: 0, total: 0});
@@ -878,10 +903,19 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   const [trapStatus, setTrapStatus] = useState<'playing' | 'solved' | 'wrong'>('playing');
   const [trapShowHint, setTrapShowHint] = useState<boolean>(false);
 
-  // Study Games (All-Time Classics, Mikhail Tal, Samay Raina)
-  const [studyCategory, setStudyCategory] = useState<'all' | StudyGameCategory>('all');
+  // Study Games (All-Time Classics, Mikhail Tal, Samay Raina, plus Personal Studies)
+  const [studyCategory, setStudyCategory] = useState<'all' | 'personal' | StudyGameCategory>('all');
   const [studyGameId, setStudyGameId] = useState<string>(STUDY_GAMES[0].id);
   const [studyViewPly, setStudyViewPly] = useState<number>(0);
+  const [studies, setStudies] = useState<ChessStudy[]>(loadStudies);
+  const [activeStudyId, setActiveStudyId] = useState<string | null>(() => loadStudies()[0]?.id ?? null);
+  const [studyNoteOpen, setStudyNoteOpen] = useState<boolean>(false);
+  const [studyNoteDraft, setStudyNoteDraft] = useState<string>('');
+  const [studyCopiedFeedback, setStudyCopiedFeedback] = useState<boolean>(false);
+  const [reviewJournalOpen, setReviewJournalOpen] = useState<boolean>(false);
+  const [reviewJournalMood, setReviewJournalMood] = useState<JournalMood>('steady');
+  const [reviewJournalLesson, setReviewJournalLesson] = useState<string>('');
+  const [reviewJournalSaved, setReviewJournalSaved] = useState<boolean>(false);
 
   useEffect(() => {
     saveTrainingProgress(trainingProgress);
@@ -1224,9 +1258,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
   }, []);
 
   useEffect(() => {
-    sharedEngine.setCloudAllowed(isOnline);
     if (isOnline && (activeTab === 'feed' || (activeTab === 'more' && moreTool === 'players'))) {
-      preloadTop25Profiles(true).catch(() => {});
+      void import('./chess/playerProfileCache')
+        .then(({preloadTop25Profiles}) => preloadTop25Profiles(true))
+        .catch(() => {});
     }
   }, [activeTab, isOnline, moreTool]);
 
@@ -2306,10 +2341,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
             : 'Opponent moving…';
         })();
 
-  // ---- Study Games (All-Time Classics, Mikhail Tal, Samay Raina) ----
+  // ---- Study Games (All-Time Classics, Mikhail Tal, Samay Raina, Personal Studies) ----
   const filteredStudyGames = useMemo(
     () =>
-      studyCategory === 'all'
+      studyCategory === 'all' || studyCategory === 'personal'
         ? STUDY_GAMES
         : STUDY_GAMES.filter((g) => g.category === studyCategory),
     [studyCategory]
@@ -2324,10 +2359,25 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     [filteredStudyGames, studyGameId]
   );
 
+  const activePersonalStudy = useMemo(
+    () => studies.find((s) => s.id === activeStudyId) ?? studies[0] ?? null,
+    [studies, activeStudyId]
+  );
+
+  const isViewingPersonalStudy = studyCategory === 'personal' && Boolean(activePersonalStudy);
+  const studyStartFen =
+    isViewingPersonalStudy && activePersonalStudy?.initialFen
+      ? activePersonalStudy.initialFen
+      : START_FEN;
+  const studyMovesList =
+    studyCategory === 'personal'
+      ? activePersonalStudy?.movesSan ?? []
+      : activeStudyGame.movesSan;
+
   const studyHistory = useMemo(() => {
-    const g = new Chess();
+    const g = new Chess(studyStartFen === START_FEN ? undefined : studyStartFen);
     const out: Array<{fenAfter: string; from: string; to: string; san: string}> = [];
-    for (const san of activeStudyGame.movesSan) {
+    for (const san of studyMovesList) {
       try {
         const res = g.move(san);
         if (!res) break;
@@ -2337,11 +2387,11 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       }
     }
     return out;
-  }, [activeStudyGame]);
+  }, [studyStartFen, studyMovesList]);
 
   const boundedStudyPly = Math.max(0, Math.min(studyHistory.length, studyViewPly));
   const studyDisplayFen =
-    boundedStudyPly === 0 ? START_FEN : studyHistory[boundedStudyPly - 1]?.fenAfter ?? START_FEN;
+    boundedStudyPly === 0 ? studyStartFen : studyHistory[boundedStudyPly - 1]?.fenAfter ?? studyStartFen;
   const studyLastMove =
     boundedStudyPly > 0
       ? {
@@ -2349,6 +2399,26 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
           to: studyHistory[boundedStudyPly - 1].to,
         }
       : undefined;
+
+  const studyBarGame = useMemo(() => {
+    if (isViewingPersonalStudy && activePersonalStudy) {
+      return {
+        ...activeStudyGame,
+        id: activePersonalStudy.id,
+        title: activePersonalStudy.title,
+        white: 'Study',
+        black: 'Notes',
+        event: 'Personal Study',
+        date: activePersonalStudy.updatedAt.slice(0, 10),
+        result: '1-0' as const,
+        opening: `${activePersonalStudy.branches.length} branches`,
+        summary: `${activePersonalStudy.movesSan.length} moves · ${Object.keys(activePersonalStudy.notesByPly).length} notes`,
+        movesSan: activePersonalStudy.movesSan,
+        moveNotes: activePersonalStudy.notesByPly,
+      };
+    }
+    return activeStudyGame;
+  }, [isViewingPersonalStudy, activePersonalStudy, activeStudyGame]);
 
   const handleSelectStudyGame = useCallback((gameId: string) => {
     setStudyGameId(gameId);
@@ -2704,60 +2774,8 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     };
   }, [currentChess, gameOverText, isMultiplayerGame, multiplayerRoom, myMultiplayerSide]);
 
-  // Enforce Fair Play by clearing active hints, engine lines, and Coach overlays whenever a Fair Play match starts
-  useEffect(() => {
-    if (!isFairPlayActive) return;
-    setHintUci(null);
-    setCoachChecking(false);
-    setCoachNudge(null);
-    setEngineLines([]);
-  }, [isFairPlayActive]);
-
-  // ---- Live Stockfish analysis in Analyze tab ----
-  useEffect(() => {
-    if (
-      activeTab !== 'analyze' ||
-      reviewing ||
-      !settings.autoAnalyze ||
-      isFairPlayActive ||
-      analysisWaitForAi ||
-      analysisAiThinking ||
-      coachChecking
-    ) {
-      return;
-    }
-    let active = true;
-    let startedAnalysis = false;
-    const timer = window.setTimeout(() => {
-      if (!active) return;
-      startedAnalysis = true;
-      sharedEngine
-        .analyzePosition(currentFen, settings, (lines, status) => {
-          if (!active) return;
-          setEngineLines(lines);
-          setEngineStatus(status);
-          if (lines[0] && !variationRef.current) {
-            setMoves((prev) => {
-              if (currentPly <= 0 || currentPly > prev.length) return prev;
-              const target = prev[currentPly - 1];
-              if (!target || target.classification) return prev;
-              const copy = [...prev];
-              copy[currentPly - 1] = {...target, evalAfter: lines[0].score};
-              return copy;
-            });
-          }
-        })
-        .catch(() => {});
-    }, 180);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-      if (startedAnalysis) {
-        sharedEngine.stopAnalysis();
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
+  // ---- Live Stockfish / Cloud engine lifecycle ----
+  const {engineLines, setEngineLines, engineStatus} = useChessEngine({
     activeTab,
     analysisAiThinking,
     analysisWaitForAi,
@@ -2765,65 +2783,40 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     currentFen,
     currentPly,
     isFairPlayActive,
+    isOnline,
     reviewing,
-    settings.analysisDepth,
-    settings.autoAnalyze,
-    settings.backend,
-    settings.multiPv,
-  ]);
+    settings,
+    onLiveEval: (score, evalPly) => {
+      if (variationRef.current) return;
+      setMoves((prev) => {
+        if (evalPly <= 0 || evalPly > prev.length) return prev;
+        const target = prev[evalPly - 1];
+        if (!target || target.classification) return prev;
+        const copy = [...prev];
+        copy[evalPly - 1] = {...target, evalAfter: score};
+        return copy;
+      });
+    },
+  });
+
+  // Enforce Fair Play by clearing active hints, engine lines, and Coach overlays whenever a Fair Play match starts
+  useEffect(() => {
+    if (!isFairPlayActive) return;
+    setHintUci(null);
+    setCoachChecking(false);
+    setCoachNudge(null);
+    setEngineLines([]);
+  }, [isFairPlayActive, setEngineLines]);
 
   // ---- Keyboard navigation for board, move list & desktop Escape modal dismissal ----
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (runTopBackTrap()) {
-          e.preventDefault();
-        }
-        return;
-      }
-      const isBoardTab = activeTab === 'play' || activeTab === 'analyze';
-      if (!isBoardTab) return;
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
-        return;
-      }
-      if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        stepBack();
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        stepForward();
-      } else if (e.key === 'Home') {
-        e.preventDefault();
-        jumpToMainPly(0);
-      } else if (e.key === 'End') {
-        e.preventDefault();
-        jumpToMainPly(moves.length);
-      } else if (e.key === 'f' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        e.preventDefault();
-        setOrientation((o) => (o === 'w' ? 'b' : 'w'));
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
+  useKeyboardShortcuts({
     activeTab,
-    importOpen,
-    jumpToMainPly,
-    lobbyModalOpen,
-    loginModalOpen,
-    mobileSheetOpen,
-    moreTool,
-    moves.length,
-    myProfileOpen,
-    profileEditorOpen,
-    quickStartOpen,
-    selectedProfilePlayer,
-    settingsOpen,
+    movesLength: moves.length,
     stepBack,
     stepForward,
-    themeStudioOpen,
-  ]);
+    jumpToMainPly,
+    setOrientation,
+  });
 
   // ---- Finalize game helper ----
   const finalizeGame = useCallback(
@@ -3219,10 +3212,14 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         setMyProfileOpen(true);
         return;
       }
-      const resolved = resolveFollowedPlayerByName(clean, followedPlayers, hints);
-      if (resolved) {
-        openPlayerProfile(resolved);
-      }
+      void import('./chess/playerProfileCache')
+        .then(({resolveFollowedPlayerByName}) => {
+          const resolved = resolveFollowedPlayerByName(clean, followedPlayers, hints);
+          if (resolved) {
+            openPlayerProfile(resolved);
+          }
+        })
+        .catch(() => {});
     },
     [followedPlayers, openPlayerProfile, userProfile.username]
   );
@@ -4294,182 +4291,202 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     };
 
     if (watchedLiveSource === 'broadcast' && watchedLiveRoundId) {
-      const stop = streamBroadcastRound(watchedLiveRoundId, {
-        onStatus: (status) => {
-          setWatchedLiveMeta((prev) =>
-            prev && prev.roundId === watchedLiveRoundId ? {...prev, streamStatus: status} : prev
-          );
-        },
-        onGame: (incoming) => {
-          if (incoming.id !== watchedLiveGameId) return;
-          const rebuilt = rebuildMovesFromPgn(incoming.pgn);
-          const receivedAt = Date.now();
-          if (rebuilt) {
-            const wasAtLatest = currentPlyRef.current >= movesRef.current.length;
-            const prevLen = movesRef.current.length;
-            setInitialFen(rebuilt.startFen);
-            setMoves(rebuilt.built);
-            if (wasAtLatest) {
-              setCurrentPly(rebuilt.built.length);
-            }
-            const moved = rebuilt.built.length !== prevLen;
-            if (moved && settings.soundEnabled) {
-              const lastMv = rebuilt.built[rebuilt.built.length - 1];
-              if (lastMv) playChessSound(lastMv.san.includes('x') ? 'capture' : 'move');
-            }
-            setWatchedLiveMeta((prev) => {
-              if (!prev || prev.gameId !== watchedLiveGameId) return prev;
-              return {
-                ...prev,
-                isLive: incoming.isLive,
-                result: incoming.result || prev.result,
-                clocksMs: incoming.clocksMs ?? prev.clocksMs,
-                clockConfig: incoming.clockConfig ?? prev.clockConfig,
-                moveClocksMs:
-                  incoming.moveClocksMs ?? (rebuilt.moveClocksMs.length > 0 ? rebuilt.moveClocksMs : prev.moveClocksMs),
-                lastMoveAt:
-                  incoming.isLive && (incoming.clocksMs ?? prev.clocksMs)
-                    ? moved
-                      ? receivedAt
-                      : prev.lastMoveAt ?? receivedAt
-                    : undefined,
-              };
-            });
-          } else {
-            setWatchedLiveMeta((prev) =>
-              prev && prev.gameId === watchedLiveGameId
-                ? {
+      let cancelled = false;
+      let stopStream: (() => void) | null = null;
+      import('./chess/liveTournaments')
+        .then(({streamBroadcastRound}) => {
+          if (cancelled) return;
+          stopStream = streamBroadcastRound(watchedLiveRoundId, {
+            onStatus: (status) => {
+              setWatchedLiveMeta((prev) =>
+                prev && prev.roundId === watchedLiveRoundId ? {...prev, streamStatus: status} : prev
+              );
+            },
+            onGame: (incoming) => {
+              if (incoming.id !== watchedLiveGameId) return;
+              const rebuilt = rebuildMovesFromPgn(incoming.pgn);
+              const receivedAt = Date.now();
+              if (rebuilt) {
+                const wasAtLatest = currentPlyRef.current >= movesRef.current.length;
+                const prevLen = movesRef.current.length;
+                setInitialFen(rebuilt.startFen);
+                setMoves(rebuilt.built);
+                if (wasAtLatest) {
+                  setCurrentPly(rebuilt.built.length);
+                }
+                const moved = rebuilt.built.length !== prevLen;
+                if (moved && settings.soundEnabled) {
+                  const lastMv = rebuilt.built[rebuilt.built.length - 1];
+                  if (lastMv) playChessSound(lastMv.san.includes('x') ? 'capture' : 'move');
+                }
+                setWatchedLiveMeta((prev) => {
+                  if (!prev || prev.gameId !== watchedLiveGameId) return prev;
+                  return {
                     ...prev,
                     isLive: incoming.isLive,
                     result: incoming.result || prev.result,
                     clocksMs: incoming.clocksMs ?? prev.clocksMs,
-                    lastMoveAt: incoming.isLive ? prev.lastMoveAt ?? receivedAt : undefined,
-                  }
-                : prev
-            );
-          }
-        },
-      });
-      return () => stop();
+                    clockConfig: incoming.clockConfig ?? prev.clockConfig,
+                    moveClocksMs:
+                      incoming.moveClocksMs ?? (rebuilt.moveClocksMs.length > 0 ? rebuilt.moveClocksMs : prev.moveClocksMs),
+                    lastMoveAt:
+                      incoming.isLive && (incoming.clocksMs ?? prev.clocksMs)
+                        ? moved
+                          ? receivedAt
+                          : prev.lastMoveAt ?? receivedAt
+                        : undefined,
+                  };
+                });
+              } else {
+                setWatchedLiveMeta((prev) =>
+                  prev && prev.gameId === watchedLiveGameId
+                    ? {
+                        ...prev,
+                        isLive: incoming.isLive,
+                        result: incoming.result || prev.result,
+                        clocksMs: incoming.clocksMs ?? prev.clocksMs,
+                        lastMoveAt: incoming.isLive ? prev.lastMoveAt ?? receivedAt : undefined,
+                      }
+                    : prev
+                );
+              }
+            },
+          });
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+        stopStream?.();
+      };
     }
 
     if (watchedLiveSource === 'lichess') {
-      const stop = streamLichessGame(watchedLiveGameId, {
-        onStatus: (status) => {
-          setWatchedLiveMeta((prev) =>
-            prev && prev.gameId === watchedLiveGameId ? {...prev, streamStatus: status} : prev
-          );
-        },
-        onUpdate: (upd) => {
-          const receivedAt = Date.now();
-          let moved = false;
+      let cancelled = false;
+      let stopStream: (() => void) | null = null;
+      import('./chess/liveTournaments')
+        .then(({streamLichessGame}) => {
+          if (cancelled) return;
+          stopStream = streamLichessGame(watchedLiveGameId, {
+            onStatus: (status) => {
+              setWatchedLiveMeta((prev) =>
+                prev && prev.gameId === watchedLiveGameId ? {...prev, streamStatus: status} : prev
+              );
+            },
+            onUpdate: (upd) => {
+              const receivedAt = Date.now();
+              let moved = false;
 
-          if (upd.moves && upd.moves.trim()) {
-            const c = new Chess();
-            const built: AnalyzedMove[] = [];
-            const tokens = upd.moves.trim().split(/\s+/);
-            for (let i = 0; i < tokens.length; i++) {
-              const before = c.fen();
-              try {
-                const mv = c.move(tokens[i]);
-                if (!mv) break;
-                built.push({
-                  ply: i + 1,
-                  san: mv.san,
-                  uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
-                  from: mv.from,
-                  to: mv.to,
-                  color: mv.color,
-                  fenBefore: before,
-                  fenAfter: c.fen(),
-                });
-              } catch {
-                break;
-              }
-            }
-            const wasAtLatest = currentPlyRef.current >= movesRef.current.length;
-            moved = built.length > movesRef.current.length;
-            if (built.length >= movesRef.current.length) {
-              setMoves(built);
-              if (wasAtLatest) setCurrentPly(built.length);
-            }
-          } else if (upd.lm && upd.lm.length >= 4) {
-            const prevMoves = movesRef.current;
-            const lastExisting = prevMoves[prevMoves.length - 1];
-            if (!lastExisting || lastExisting.uci !== upd.lm) {
-              const baseFen = lastExisting?.fenAfter ?? initialFenRef.current;
-              try {
-                const c = new Chess(baseFen === START_FEN ? undefined : baseFen);
-                const mv = c.move({
-                  from: upd.lm.slice(0, 2) as Square,
-                  to: upd.lm.slice(2, 4) as Square,
-                  promotion: upd.lm[4] as PieceSymbol | undefined,
-                });
-                if (mv) {
-                  const nextMove: AnalyzedMove = {
-                    ply: prevMoves.length + 1,
-                    san: mv.san,
-                    uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
-                    from: mv.from,
-                    to: mv.to,
-                    color: mv.color,
-                    fenBefore: baseFen,
-                    fenAfter: c.fen(),
-                  };
-                  const wasAtLatest = currentPlyRef.current >= prevMoves.length;
-                  setMoves((cur) => {
-                    const tail = cur[cur.length - 1];
-                    if (tail && tail.uci === nextMove.uci && cur.length === prevMoves.length) return cur;
-                    return [...cur, nextMove];
-                  });
-                  if (wasAtLatest) setCurrentPly(prevMoves.length + 1);
-                  moved = true;
-                  if (settings.soundEnabled) {
-                    playChessSound(mv.captured ? 'capture' : 'move');
+              if (upd.moves && upd.moves.trim()) {
+                const c = new Chess();
+                const built: AnalyzedMove[] = [];
+                const tokens = upd.moves.trim().split(/\s+/);
+                for (let i = 0; i < tokens.length; i++) {
+                  const before = c.fen();
+                  try {
+                    const mv = c.move(tokens[i]);
+                    if (!mv) break;
+                    built.push({
+                      ply: i + 1,
+                      san: mv.san,
+                      uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
+                      from: mv.from,
+                      to: mv.to,
+                      color: mv.color,
+                      fenBefore: before,
+                      fenAfter: c.fen(),
+                    });
+                  } catch {
+                    break;
                   }
                 }
-              } catch {
-                // ignore out-of-sync move chunk
-              }
-            }
-          }
-
-          setWatchedLiveMeta((prev) => {
-            if (!prev || prev.gameId !== watchedLiveGameId) return prev;
-            const nextClocks =
-              typeof upd.wc === 'number' || typeof upd.bc === 'number'
-                ? {
-                    w: typeof upd.wc === 'number' ? Math.round(upd.wc * 1000) : prev.clocksMs?.w ?? 0,
-                    b: typeof upd.bc === 'number' ? Math.round(upd.bc * 1000) : prev.clocksMs?.b ?? 0,
+                const wasAtLatest = currentPlyRef.current >= movesRef.current.length;
+                moved = built.length > movesRef.current.length;
+                if (built.length >= movesRef.current.length) {
+                  setMoves(built);
+                  if (wasAtLatest) setCurrentPly(built.length);
+                }
+              } else if (upd.lm && upd.lm.length >= 4) {
+                const prevMoves = movesRef.current;
+                const lastExisting = prevMoves[prevMoves.length - 1];
+                if (!lastExisting || lastExisting.uci !== upd.lm) {
+                  const baseFen = lastExisting?.fenAfter ?? initialFenRef.current;
+                  try {
+                    const c = new Chess(baseFen === START_FEN ? undefined : baseFen);
+                    const mv = c.move({
+                      from: upd.lm.slice(0, 2) as Square,
+                      to: upd.lm.slice(2, 4) as Square,
+                      promotion: upd.lm[4] as PieceSymbol | undefined,
+                    });
+                    if (mv) {
+                      const nextMove: AnalyzedMove = {
+                        ply: prevMoves.length + 1,
+                        san: mv.san,
+                        uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
+                        from: mv.from,
+                        to: mv.to,
+                        color: mv.color,
+                        fenBefore: baseFen,
+                        fenAfter: c.fen(),
+                      };
+                      const wasAtLatest = currentPlyRef.current >= prevMoves.length;
+                      setMoves((cur) => {
+                        const tail = cur[cur.length - 1];
+                        if (tail && tail.uci === nextMove.uci && cur.length === prevMoves.length) return cur;
+                        return [...cur, nextMove];
+                      });
+                      if (wasAtLatest) setCurrentPly(prevMoves.length + 1);
+                      moved = true;
+                      if (settings.soundEnabled) {
+                        playChessSound(mv.captured ? 'capture' : 'move');
+                      }
+                    }
+                  } catch {
+                    // ignore out-of-sync move chunk
                   }
-                : prev.clocksMs;
-            const nextIsLive = upd.isFinished ? false : prev.isLive;
-            const nextResult = upd.isFinished
-              ? upd.winner === 'white'
-                ? '1-0'
-                : upd.winner === 'black'
-                ? '0-1'
-                : '1/2-1/2'
-              : prev.result;
-            return {
-              ...prev,
-              isLive: nextIsLive,
-              result: nextResult,
-              clocksMs: nextClocks,
-              lastMoveAt: nextIsLive && nextClocks ? receivedAt : undefined,
-              streamStatus: upd.isFinished ? 'closed' : prev.streamStatus,
-              moveClocksMs:
-                moved && nextClocks
-                  ? [
-                      ...(prev.moveClocksMs ?? []),
-                      movesRef.current.length % 2 === 0 ? nextClocks.w : nextClocks.b,
-                    ]
-                  : prev.moveClocksMs,
-            };
+                }
+              }
+
+              setWatchedLiveMeta((prev) => {
+                if (!prev || prev.gameId !== watchedLiveGameId) return prev;
+                const nextClocks =
+                  typeof upd.wc === 'number' || typeof upd.bc === 'number'
+                    ? {
+                        w: typeof upd.wc === 'number' ? Math.round(upd.wc * 1000) : prev.clocksMs?.w ?? 0,
+                        b: typeof upd.bc === 'number' ? Math.round(upd.bc * 1000) : prev.clocksMs?.b ?? 0,
+                      }
+                    : prev.clocksMs;
+                const nextIsLive = upd.isFinished ? false : prev.isLive;
+                const nextResult = upd.isFinished
+                  ? upd.winner === 'white'
+                    ? '1-0'
+                    : upd.winner === 'black'
+                    ? '0-1'
+                    : '1/2-1/2'
+                  : prev.result;
+                return {
+                  ...prev,
+                  isLive: nextIsLive,
+                  result: nextResult,
+                  clocksMs: nextClocks,
+                  lastMoveAt: nextIsLive && nextClocks ? receivedAt : undefined,
+                  streamStatus: upd.isFinished ? 'closed' : prev.streamStatus,
+                  moveClocksMs:
+                    moved && nextClocks
+                      ? [
+                          ...(prev.moveClocksMs ?? []),
+                          movesRef.current.length % 2 === 0 ? nextClocks.w : nextClocks.b,
+                        ]
+                      : prev.moveClocksMs,
+                };
+              });
+            },
           });
-        },
-      });
-      return () => stop();
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+        stopStream?.();
+      };
     }
   }, [watchedLiveActive, watchedLiveSource, watchedLiveRoundId, watchedLiveGameId, settings.soundEnabled]);
 
@@ -5046,6 +5063,205 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     setGameTitle(`${op.eco} · ${op.name}`);
   };
 
+  const handleSelectPersonalRepertoireLine = (line: PersonalRepertoireLine) => {
+    setPlayPositionMode('openings');
+    const sourceOp = line.sourceOpeningId
+      ? POPULAR_OPENINGS.find((o) => o.id === line.sourceOpeningId) ?? null
+      : null;
+    setSelectedOpening(sourceOp);
+    setSelectedEndgame(null);
+    setCustomPlayFen('');
+    setCustomFenError(null);
+    const replay = new Chess();
+    const built: AnalyzedMove[] = [];
+    line.movesSan.forEach((san, i) => {
+      const before = replay.fen();
+      try {
+        const mv = replay.move(san);
+        if (mv) {
+          built.push({
+            ply: i + 1,
+            san: mv.san,
+            uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
+            from: mv.from,
+            to: mv.to,
+            color: mv.color,
+            fenBefore: before,
+            fenAfter: replay.fen(),
+          });
+        }
+      } catch {
+        // ignore invalid token
+      }
+    });
+    setPlayOpeningMoves(built);
+    setInitialFen(START_FEN);
+    setMoves(built);
+    setCurrentPly(built.length);
+    setVariation(null);
+    setIsPlayingVsCpu(false);
+    setIsPassAndPlayGame(false);
+    setGameOverText(null);
+    setHintUci(null);
+    setReviewSummary(null);
+    setOrientation(line.color);
+    setSetupSide(line.color);
+    setGameTitle(line.name);
+  };
+
+  const resolveActiveAnalysisStudy = (): ChessStudy => {
+    const matched =
+      studies.find(
+        (s) =>
+          s.id === activeStudyId ||
+          (activeSavedGameIdRef.current && s.sourceGameId === activeSavedGameIdRef.current)
+      ) ?? null;
+    if (matched) return matched;
+    return createStudyFromPosition({
+      title: gameTitle && gameTitle !== 'Free board' ? gameTitle : 'Analysis Study',
+      initialFen,
+      movesSan: moves.map((m) => m.san),
+      sourceGameId: activeSavedGameIdRef.current || undefined,
+    });
+  };
+
+  const handleSaveCurrentStudy = () => {
+    const existing =
+      studies.find(
+        (s) =>
+          s.id === activeStudyId ||
+          (activeSavedGameIdRef.current && s.sourceGameId === activeSavedGameIdRef.current)
+      ) ?? null;
+    const study: ChessStudy = existing
+      ? {
+          ...existing,
+          title:
+            gameTitle && gameTitle !== 'Free board' ? gameTitle : existing.title,
+          initialFen,
+          movesSan: moves.map((m) => m.san),
+        }
+      : createStudyFromPosition({
+          title: gameTitle && gameTitle !== 'Free board' ? gameTitle : 'Analysis Study',
+          initialFen,
+          movesSan: moves.map((m) => m.san),
+          sourceGameId: activeSavedGameIdRef.current || undefined,
+        });
+    const next = upsertStudy(study);
+    setStudies(next);
+    setActiveStudyId(study.id);
+  };
+
+  const handleSaveStudyNoteAtPly = (note: string) => {
+    const base = resolveActiveAnalysisStudy();
+    const updated = setStudyNote(
+      {
+        ...base,
+        initialFen,
+        movesSan: moves.map((m) => m.san),
+      },
+      currentPly,
+      note
+    );
+    const next = upsertStudy(updated);
+    setStudies(next);
+    setActiveStudyId(updated.id);
+    setStudyNoteOpen(false);
+  };
+
+  const handleSaveCurrentVariationBranch = () => {
+    if (!variation || variation.moves.length === 0) return;
+    const base = resolveActiveAnalysisStudy();
+    const updated = addStudyBranch(
+      {
+        ...base,
+        initialFen,
+        movesSan: moves.map((m) => m.san),
+      },
+      variation.branchPly,
+      variation.label || `Line at ${Math.ceil(Math.max(1, variation.branchPly) / 2)}`,
+      variation.moves.map((m) => m.san)
+    );
+    const next = upsertStudy(updated);
+    setStudies(next);
+    setActiveStudyId(updated.id);
+  };
+
+  const handleLoadStudyBranch = (branch: StudyBranch) => {
+    const anchorFen =
+      branch.anchorPly <= 0
+        ? initialFen
+        : moves[branch.anchorPly - 1]?.fenAfter ?? initialFen;
+    const g = new Chess(anchorFen === START_FEN ? undefined : anchorFen);
+    const built: AnalyzedMove[] = [];
+    let ply = branch.anchorPly;
+    for (const san of branch.movesSan) {
+      const before = g.fen();
+      try {
+        const mv = g.move(san);
+        if (!mv) break;
+        ply += 1;
+        built.push({
+          ply,
+          san: mv.san,
+          uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
+          from: mv.from,
+          to: mv.to,
+          color: mv.color,
+          fenBefore: before,
+          fenAfter: g.fen(),
+        });
+      } catch {
+        break;
+      }
+    }
+    if (built.length === 0) return;
+    setCurrentPly(branch.anchorPly);
+    setVariation({
+      branchPly: branch.anchorPly,
+      moves: built,
+      ply: 1,
+      source: 'manual',
+      label: branch.label,
+    });
+  };
+
+  const handleSelectScheduledTask = (task: ScheduledTrainingTask) => {
+    if (task.target === 'mistakes') {
+      if (dailyQuizMoments.length > 0) {
+        setMistakeQuizMoments(dailyQuizMoments);
+        setMistakeQuizOpen(true);
+      } else {
+        handleSelectDockTab('training');
+      }
+    } else if (task.target === 'puzzles') {
+      setPuzzleMode('tactics');
+      setPuzzleThemeFilter(task.puzzleTheme ?? 'all');
+      setPuzzleIndex(0);
+      handleSelectDockTab('puzzles');
+    } else if (task.target === 'practice-openings') {
+      if (task.repertoireLineId) {
+        const line = loadPersonalRepertoire().find((l) => l.id === task.repertoireLineId);
+        if (line) handleSelectPersonalRepertoireLine(line);
+      } else if (task.openingId) {
+        const op = POPULAR_OPENINGS.find((o) => o.id === task.openingId);
+        if (op) handleSelectOpening(op);
+      } else {
+        setPlayPositionMode('openings');
+      }
+      handleSelectDockTab('play');
+    } else if (task.target === 'practice-endgames') {
+      const eg = ENDGAME_LIBRARY.find((e) => e.id === task.endgameId) ?? ENDGAME_LIBRARY[0];
+      if (eg) handleSelectEndgame(eg);
+      handleSelectDockTab('play');
+    } else if (task.target === 'training-calc') {
+      setTrainingSubTab('calc');
+      handleSelectDockTab('training');
+    } else if (task.target === 'training-traps') {
+      setTrainingSubTab('traps');
+      handleSelectDockTab('training');
+    }
+  };
+
   const handleSelectEndgame = (eg: EndgameItem) => {
     setPlayPositionMode('endgames');
     setSelectedEndgame(eg);
@@ -5236,6 +5452,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
     if (!isOnline || syncingData) return;
     setSyncingData(true);
     try {
+      const {preloadTop25Profiles} = await import('./chess/playerProfileCache');
       await preloadTop25Profiles(true);
       const fresh = await pullLatestOnlinePuzzles();
       if (fresh.length > 0) setCachedPuzzles(fresh);
@@ -5688,6 +5905,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                       setQuickStartOpen(true);
                     }
                   }}
+                  onSelectScheduledTask={handleSelectScheduledTask}
                   onOpenGamesHub={() => {
                     if (mainScrollRef.current) {
                       tabScrollPositionsRef.current['insights'] = mainScrollRef.current.scrollTop;
@@ -7038,6 +7256,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                                     onAnalyzeCurrentPosition={() => setActiveTab('analyze')}
                                     savedGames={savedGames}
                                     onDrillStatusChange={setRepertoireDrill}
+                                    onLoadPersonalLine={handleSelectPersonalRepertoireLine}
                                   />
                                   </Suspense>
                                 </div>
@@ -7549,52 +7768,164 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                   )}
 
                   {(activeSub === 'moves' || isFairPlayActive) && (
-                    <div className="space-y-0.5">
-                      {moveRows.length === 0 ? (
-                        <div className="py-6 text-center text-xs" style={{color: 'var(--app-muted)'}}>
-                          Make moves on the board to begin analyzing.
-                        </div>
-                      ) : (
-                        moveRows.map((r) => (
-                          <div key={r.num} className="grid grid-cols-[2rem_1fr_1fr] gap-1 text-xs font-mono">
-                            <span className="opacity-45 tabular-nums py-1.5">{r.num}.</span>
-                            {r.white ? (
+                    <div className="space-y-2">
+                      {!isFairPlayActive && moves.length > 0 && (() => {
+                        const curStudy =
+                          studies.find(
+                            (s) =>
+                              s.id === activeStudyId ||
+                              (activeSavedGameIdRef.current &&
+                                s.sourceGameId === activeSavedGameIdRef.current)
+                          ) ?? null;
+                        const plyNote = curStudy?.notesByPly[currentPly];
+                        const plyBranches = curStudy?.branches.filter(
+                          (b) => b.anchorPly === currentPly
+                        ) ?? [];
+                        return (
+                          <div className="p-2 rounded-2xl app-surface-subtle space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => jumpToMainPly(r.white!.ply)}
-                                className="px-2 py-1.5 rounded-lg flex items-center justify-between gap-1 text-left"
-                                style={
-                                  currentPly === r.white.ply
-                                    ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', fontWeight: 700}
-                                    : undefined
-                                }
+                                onClick={handleSaveCurrentStudy}
+                                className="min-h-[28px] px-2.5 rounded-lg app-card text-[11px] font-semibold inline-flex items-center gap-1 hover:opacity-85"
                               >
-                                <span>{r.white.san}</span>
-                                {r.white.classification && (
-                                  <ClassificationBadge classification={r.white.classification} size="sm" />
-                                )}
+                                <BookOpen className="w-3 h-3" style={{color: 'var(--app-primary)'}} />
+                                <span>{curStudy ? 'Update Study' : 'Save Study'}</span>
                               </button>
-                            ) : <div />}
-                            {r.black ? (
                               <button
                                 type="button"
-                                onClick={() => jumpToMainPly(r.black!.ply)}
-                                className="px-2 py-1.5 rounded-lg flex items-center justify-between gap-1 text-left"
-                                style={
-                                  currentPly === r.black.ply
-                                    ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', fontWeight: 700}
-                                    : undefined
-                                }
+                                onClick={() => {
+                                  setStudyNoteDraft(plyNote ?? '');
+                                  setStudyNoteOpen((v) => !v);
+                                }}
+                                className="min-h-[28px] px-2.5 rounded-lg app-card text-[11px] font-semibold inline-flex items-center gap-1 hover:opacity-85"
                               >
-                                <span>{r.black.san}</span>
-                                {r.black.classification && (
-                                  <ClassificationBadge classification={r.black.classification} size="sm" />
-                                )}
+                                <PenLine className="w-3 h-3" style={{color: 'var(--app-primary)'}} />
+                                <span>{plyNote ? 'Edit Note' : '+ Note'}</span>
                               </button>
-                            ) : <div />}
+                              {isInVariation && variation && (
+                                <button
+                                  type="button"
+                                  onClick={handleSaveCurrentVariationBranch}
+                                  className="min-h-[28px] px-2.5 rounded-lg app-primary-btn text-[11px] font-semibold inline-flex items-center gap-1"
+                                >
+                                  <GitBranch className="w-3 h-3" />
+                                  <span>Save Branch</span>
+                                </button>
+                              )}
+                              {curStudy && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const pgn = studyToAnnotatedPgn(curStudy);
+                                    void navigator.clipboard?.writeText(pgn).then(() => {
+                                      setStudyCopiedFeedback(true);
+                                      window.setTimeout(() => setStudyCopiedFeedback(false), 1800);
+                                    });
+                                  }}
+                                  className="min-h-[28px] px-2 rounded-lg app-card text-[11px] font-semibold inline-flex items-center gap-1 ml-auto hover:opacity-85"
+                                  title="Copy annotated PGN (with notes & variations)"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                  <span>{studyCopiedFeedback ? 'Copied' : 'PGN'}</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {studyNoteOpen && (
+                              <div className="flex gap-1.5 pt-0.5">
+                                <input
+                                  type="text"
+                                  value={studyNoteDraft}
+                                  onChange={(e) => setStudyNoteDraft(e.target.value)}
+                                  placeholder={`Note for ply ${currentPly}…`}
+                                  className="flex-1 min-w-0 min-h-[30px] px-2.5 rounded-lg app-input text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveStudyNoteAtPly(studyNoteDraft)}
+                                  className="min-h-[30px] px-2.5 rounded-lg app-primary-btn text-[11px] font-semibold"
+                                >
+                                  Save
+                                </button>
+                              </div>
+                            )}
+
+                            {plyNote && !studyNoteOpen && (
+                              <div className="text-[11px] leading-snug px-2 py-1 rounded-lg app-card">
+                                <span className="font-semibold" style={{color: 'var(--app-primary)'}}>
+                                  Note:{' '}
+                                </span>
+                                {plyNote}
+                              </div>
+                            )}
+
+                            {plyBranches.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {plyBranches.map((br) => (
+                                  <button
+                                    key={br.id}
+                                    type="button"
+                                    onClick={() => handleLoadStudyBranch(br)}
+                                    className="px-2 py-0.5 rounded-lg app-card text-[10.5px] font-mono inline-flex items-center gap-1 hover:opacity-85"
+                                  >
+                                    <GitBranch className="w-3 h-3 opacity-70" />
+                                    <span>{br.movesSan.slice(0, 4).join(' ')}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                           </div>
-                        ))
-                      )}
+                        );
+                      })()}
+
+                      <div className="space-y-0.5">
+                        {moveRows.length === 0 ? (
+                          <div className="py-6 text-center text-xs" style={{color: 'var(--app-muted)'}}>
+                            Make moves on the board to begin analyzing.
+                          </div>
+                        ) : (
+                          moveRows.map((r) => (
+                            <div key={r.num} className="grid grid-cols-[2rem_1fr_1fr] gap-1 text-xs font-mono">
+                              <span className="opacity-45 tabular-nums py-1.5">{r.num}.</span>
+                              {r.white ? (
+                                <button
+                                  type="button"
+                                  onClick={() => jumpToMainPly(r.white!.ply)}
+                                  className="px-2 py-1.5 rounded-lg flex items-center justify-between gap-1 text-left"
+                                  style={
+                                    currentPly === r.white.ply
+                                      ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', fontWeight: 700}
+                                      : undefined
+                                  }
+                                >
+                                  <span>{r.white.san}</span>
+                                  {r.white.classification && (
+                                    <ClassificationBadge classification={r.white.classification} size="sm" />
+                                  )}
+                                </button>
+                              ) : <div />}
+                              {r.black ? (
+                                <button
+                                  type="button"
+                                  onClick={() => jumpToMainPly(r.black!.ply)}
+                                  className="px-2 py-1.5 rounded-lg flex items-center justify-between gap-1 text-left"
+                                  style={
+                                    currentPly === r.black.ply
+                                      ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', fontWeight: 700}
+                                      : undefined
+                                  }
+                                >
+                                  <span>{r.black.san}</span>
+                                  {r.black.classification && (
+                                    <ClassificationBadge classification={r.black.classification} size="sm" />
+                                  )}
+                                </button>
+                              ) : <div />}
+                            </div>
+                          ))
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -7713,6 +8044,81 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                               <span>Practice {allMistakePuzzles.length} mistake{allMistakePuzzles.length === 1 ? '' : 's'}</span>
                             </button>
                           )}
+
+                          <div className="pt-1 border-t space-y-2" style={{borderColor: 'var(--app-border-subtle)'}}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReviewJournalOpen((v) => !v);
+                                setReviewJournalSaved(false);
+                              }}
+                              className="w-full min-h-[34px] rounded-xl app-surface-subtle text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-90"
+                            >
+                              <PenLine className="w-3.5 h-3.5" style={{color: 'var(--app-primary)'}} />
+                              <span>
+                                {reviewJournalSaved
+                                  ? 'Saved to Performance Journal'
+                                  : reviewJournalOpen
+                                  ? 'Close Reflection'
+                                  : 'Log Post-Game Reflection'}
+                              </span>
+                            </button>
+
+                            {reviewJournalOpen && (
+                              <div className="p-2.5 rounded-2xl app-surface-subtle space-y-2">
+                                <div className="flex flex-wrap gap-1">
+                                  {(['confident', 'steady', 'rushed', 'tired'] as const).map((m) => (
+                                    <button
+                                      key={m}
+                                      type="button"
+                                      onClick={() => setReviewJournalMood(m)}
+                                      className="px-2 py-0.5 rounded-lg text-[10.5px] font-semibold"
+                                      style={
+                                        reviewJournalMood === m
+                                          ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                                          : {backgroundColor: 'var(--app-surface)', color: 'var(--app-muted)'}
+                                      }
+                                    >
+                                      {JOURNAL_MOOD_META[m].label}
+                                    </button>
+                                  ))}
+                                </div>
+                                <div className="flex gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={reviewJournalLesson}
+                                    onChange={(e) => setReviewJournalLesson(e.target.value)}
+                                    placeholder="Key takeaway from this game…"
+                                    className="flex-1 min-w-0 min-h-[32px] px-2.5 rounded-xl app-input text-xs"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={!reviewJournalLesson.trim()}
+                                    onClick={() => {
+                                      if (!reviewJournalLesson.trim()) return;
+                                      upsertJournalEntry({
+                                        gameId: activeSavedGameIdRef.current || undefined,
+                                        gameTitle: `${whiteLabel} vs ${blackLabel}`,
+                                        playerColor: orientation,
+                                        openingName: currentOpening?.name,
+                                        mood: reviewJournalMood,
+                                        focusTags: [
+                                          reviewJournalMood === 'rushed' ? 'time-trouble' : 'calculation',
+                                        ],
+                                        keyLesson: reviewJournalLesson,
+                                      });
+                                      setReviewJournalLesson('');
+                                      setReviewJournalOpen(false);
+                                      setReviewJournalSaved(true);
+                                    }}
+                                    className="min-h-[32px] px-3 rounded-xl app-primary-btn text-xs font-semibold disabled:opacity-45"
+                                  >
+                                    Save
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -7891,6 +8297,23 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                     setCurrentPly(boundedStudyPly);
                   }}
                   onOpenPlayerByName={handleOpenPlayerByName}
+                  personalStudies={studies}
+                  activePersonalStudyId={activeStudyId}
+                  onSelectPersonalStudy={(id) => {
+                    setActiveStudyId(id);
+                    setStudyViewPly(0);
+                  }}
+                  onDeletePersonalStudy={(id) => {
+                    const next = deleteStudy(id);
+                    setStudies(next);
+                    if (activeStudyId === id) setActiveStudyId(next[0]?.id ?? null);
+                  }}
+                  onOpenPersonalStudyInAnalyze={(study) => {
+                    const saved = studyToSavedGame(study);
+                    loadSavedGame(saved);
+                    setActiveStudyId(study.id);
+                    setCurrentPly(boundedStudyPly);
+                  }}
                 />
                 </Suspense>
               )}
@@ -7912,7 +8335,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                 : trainingSubTab === 'quizzes'
                 ? activeQuiz.title
                 : trainingSubTab === 'study'
-                ? activeStudyGame.title
+                ? (isViewingPersonalStudy && activePersonalStudy ? activePersonalStudy.title : activeStudyGame.title)
                 : `${activeTrap.eco} · ${activeTrap.name}`
               : activePuzzle.title;
 
@@ -7939,7 +8362,9 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                 : trainingSubTab === 'quizzes'
                 ? `${activeQuiz.category} · Solved ${trainingProgress.quizSolvedIds.length}/${STRATEGY_QUIZZES.length}`
                 : trainingSubTab === 'study'
-                ? `${activeStudyGame.white} vs ${activeStudyGame.black} · ${activeStudyGame.result}`
+                ? (isViewingPersonalStudy && activePersonalStudy
+                    ? `My Study · ${activePersonalStudy.movesSan.length} moves · ${Object.keys(activePersonalStudy.notesByPly).length} notes`
+                    : `${activeStudyGame.white} vs ${activeStudyGame.black} · ${activeStudyGame.result}`)
                 : `${activeTrapLine.name} · ${trapPromptText}`
               : `Rating ${activePuzzle.rating} · Streak ${puzzleStats.streak} · Solved ${puzzleStats.solvedCount}`;
 
@@ -7974,6 +8399,20 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                 : engineLines[0]?.pvSan?.length
                 ? engineLines[0].pvSan.slice(0, 5).join(' ')
                 : undefined;
+            const progressiveHint = buildProgressiveCoachHint(mv ?? null, engineLines);
+            let repertoireHint: string | undefined;
+            if (initialFen === START_FEN && currentPly > 0 && currentPly <= 16 && !isInVariation) {
+              const repMatch = matchPersonalRepertoire(
+                loadPersonalRepertoire(),
+                moves.slice(0, currentPly).map((m) => m.san),
+                orientation
+              );
+              if (repMatch.deviation) {
+                repertoireHint = `Repertoire deviation: played ${repMatch.deviation.moveLabel}${repMatch.deviation.playedSan} (your line: ${repMatch.deviation.expectedSan})`;
+              } else if (repMatch.matchedLine && repMatch.expectedNextSan) {
+                repertoireHint = `${orientation === 'w' ? 'White' : 'Black'} repertoire (${repMatch.matchedLine.name}) · next: ${repMatch.expectedNextSan}`;
+              }
+            }
             return {
               currentPly: isInVariation ? variation.branchPly + variation.ply : currentPly,
               moveSan: mv?.san,
@@ -7981,6 +8420,8 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
               evalText,
               summary,
               bestLineText,
+              progressiveHint,
+              repertoireHint,
             };
           })();
 
@@ -9408,12 +9849,18 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                   onToggleTrapHint={() => setTrapShowHint((v) => !v)}
                   onRestartTrap={() => initTrapLine(trapIndex, activeTrapLine.kind, activeTrapLine.id)}
                   onNextTrap={() => handleSelectTrapIndex((trapIndex + 1) % OPENING_TRAPS.length)}
-                  studyGame={activeStudyGame}
+                  studyGame={studyBarGame}
                   studyViewPly={boundedStudyPly}
                   onSelectStudyPly={handleSelectStudyPly}
                   onOpenStudyInAnalyze={() => {
-                    const saved = studyGameToSavedGame(activeStudyGame);
-                    loadSavedGame(saved);
+                    if (isViewingPersonalStudy && activePersonalStudy) {
+                      const saved = studyToSavedGame(activePersonalStudy);
+                      loadSavedGame(saved);
+                      setActiveStudyId(activePersonalStudy.id);
+                    } else {
+                      const saved = studyGameToSavedGame(activeStudyGame);
+                      loadSavedGame(saved);
+                    }
                     setCurrentPly(boundedStudyPly);
                   }}
                   onOpenPlayerByName={handleOpenPlayerByName}

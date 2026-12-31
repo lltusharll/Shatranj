@@ -155,7 +155,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'roomId', 'whiteUid', 'whiteName', 'whitePhoto', 'whiteRating', 'whiteRd',
           'blackUid', 'blackName', 'blackPhoto', 'blackRating', 'blackRd',
-          'timeControl', 'status', 'fen', 'moves', 'turn',
+          'timeControl', 'status', 'fen', 'moves', 'movesCount', 'lastMove', 'turn',
           'whiteTimeMs', 'blackTimeMs', 'lastMoveTimestamp',
           'drawOfferBy', 'rematchRoomId', 'winner', 'reason',
           'createdAt', 'updatedAt'
@@ -175,6 +175,8 @@ service cloud.firestore {
         && data.status in ['waiting', 'active', 'completed', 'aborted']
         && data.fen is string && data.fen.size() <= 120
         && data.moves is list && data.moves.size() <= 600
+        && isOptionalNumber(data, 'movesCount', 0, 600)
+        && isOptionalMap(data, 'lastMove')
         && data.turn in ['w', 'b']
         && data.whiteTimeMs is number && data.whiteTimeMs >= 0 && data.whiteTimeMs <= 10800000
         && data.blackTimeMs is number && data.blackTimeMs >= 0 && data.blackTimeMs <= 10800000
@@ -185,6 +187,63 @@ service cloud.firestore {
         && isOptionalString(data, 'reason', 100)
         && data.createdAt is string && data.createdAt.size() <= 40
         && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function roomMovesCount(room) {
+      return ('movesCount' in room && room.movesCount is int) ? room.movesCount : room.moves.size();
+    }
+
+    function isValidFenFormat(fen) {
+      return fen is string
+        && fen.size() <= 120
+        && fen.matches('^[pnbrqkPNBRQK1-8/]+ [wb] (-|[KQkq]{1,4}) (-|[a-h][36]) [0-9]+ [1-9][0-9]*$');
+    }
+
+    function isValidRoomMove(entry, expectedPly, expectedColor) {
+      return entry is map
+        && entry.keys().hasAll(['ply', 'san', 'uci', 'from', 'to', 'color'])
+        && entry.keys().hasOnly(['ply', 'san', 'uci', 'from', 'to', 'color', 'promotion'])
+        && entry.ply is int && entry.ply == expectedPly
+        && entry.color == expectedColor
+        && entry.san is string && entry.san.size() >= 1 && entry.san.size() <= 12
+        && entry.uci is string && entry.uci.matches('^[a-h][1-8][a-h][1-8][qrbn]?$')
+        && entry.from is string && entry.from.matches('^[a-h][1-8]$')
+        && entry.to is string && entry.to.matches('^[a-h][1-8]$')
+        && (!( 'promotion' in entry ) || entry.promotion in ['q', 'r', 'b', 'n']);
+    }
+
+    function isValidImmutableMoveDoc(data, roomId, plyStr) {
+      let roomBefore = get(/databases/$(database)/documents/gameRooms/$(roomId)).data;
+      let roomAfter = getAfter(/databases/$(database)/documents/gameRooms/$(roomId)).data;
+      let expectedPly = roomMovesCount(roomBefore) + 1;
+      return plyStr.matches('^[1-9][0-9]*$')
+        && data.keys().hasAll([
+          'ply', 'san', 'uci', 'from', 'to', 'color',
+          'fenBefore', 'fenAfter', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ply', 'san', 'uci', 'from', 'to', 'color', 'promotion',
+          'fenBefore', 'fenAfter', 'createdBy', 'createdAt'
+        ])
+        && data.ply is int && data.ply >= 1 && data.ply <= 600
+        && string(data.ply) == plyStr
+        && data.ply == expectedPly
+        && data.san is string && data.san.size() >= 1 && data.san.size() <= 12
+        && data.uci is string && data.uci.matches('^[a-h][1-8][a-h][1-8][qrbn]?$')
+        && data.from is string && data.from.matches('^[a-h][1-8]$')
+        && data.to is string && data.to.matches('^[a-h][1-8]$')
+        && (!( 'promotion' in data ) || data.promotion in ['q', 'r', 'b', 'n'])
+        && isValidFenFormat(data.fenBefore)
+        && isValidFenFormat(data.fenAfter)
+        && data.createdBy is string && data.createdBy == request.auth.uid
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && roomBefore.status == 'active'
+        && isRoomTurnOwner(roomBefore)
+        && data.color == roomBefore.turn
+        && data.fenBefore == roomBefore.fen
+        && roomAfter.movesCount == data.ply
+        && roomAfter.fen == data.fenAfter
+        && roomAfter.turn != roomBefore.turn;
     }
 
     function isRoomParticipant(room) {
@@ -262,6 +321,7 @@ service cloud.firestore {
         && isValidRoomCode(roomId)
         && isValidGameRoom(incoming(), roomId)
         && incoming().moves.size() == 0
+        && (!( 'movesCount' in incoming() ) || incoming().movesCount == 0)
         && (
           (incoming().status == 'waiting'
             && (
@@ -301,20 +361,38 @@ service cloud.firestore {
                   'status', 'lastMoveTimestamp', 'updatedAt'
                 ]))
             )) ||
-          // Action 2: Make move (only current turn owner on an active game)
+          // Action 2: Make move (current turn owner only; parent moves array is immutable,
+          // and every ply is stored in the strictly append-only /moves/{ply} subcollection)
           (existing().status == 'active'
             && isRoomTurnOwner(existing())
             && incoming().whiteUid == existing().whiteUid
             && incoming().blackUid == existing().blackUid
-            && incoming().moves.size() == existing().moves.size() + 1
-            && (existing().moves.size() == 0 || (
-              incoming().moves[0] == existing().moves[0]
-              && incoming().moves[existing().moves.size() - 1] == existing().moves[existing().moves.size() - 1]
-            ))
+            && incoming().movesCount is int
+            && incoming().movesCount == roomMovesCount(existing()) + 1
+            && isValidRoomMove(incoming().lastMove, incoming().movesCount, existing().turn)
+            && existsAfter(/databases/$(database)/documents/gameRooms/$(roomId)/moves/$(string(incoming().movesCount)))
+            && getAfter(/databases/$(database)/documents/gameRooms/$(roomId)/moves/$(string(incoming().movesCount))).data.fenAfter == incoming().fen
+            && getAfter(/databases/$(database)/documents/gameRooms/$(roomId)/moves/$(string(incoming().movesCount))).data.fenBefore == existing().fen
             && incoming().turn != existing().turn
-            && incoming().status in ['active', 'completed']
+            && isValidFenFormat(incoming().fen)
+            && ((incoming().turn == 'w' && incoming().fen.matches('^[^ ]+ w .*'))
+              || (incoming().turn == 'b' && incoming().fen.matches('^[^ ]+ b .*')))
+            && (
+              (existing().turn == 'w'
+                && incoming().blackTimeMs == existing().blackTimeMs
+                && incoming().whiteTimeMs <= existing().whiteTimeMs + (existing().timeControl.incrementSeconds * 1000)) ||
+              (existing().turn == 'b'
+                && incoming().whiteTimeMs == existing().whiteTimeMs
+                && incoming().blackTimeMs <= existing().blackTimeMs + (existing().timeControl.incrementSeconds * 1000))
+            )
+            && (incoming().status == 'active' || (
+              incoming().status == 'completed'
+              && 'winner' in incoming() && incoming().winner in ['1-0', '0-1', '1/2-1/2']
+              && 'reason' in incoming() && incoming().reason is string
+              && incoming().reason.size() >= 1 && incoming().reason.size() <= 100
+            ))
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'fen', 'moves', 'turn', 'whiteTimeMs', 'blackTimeMs',
+              'fen', 'turn', 'movesCount', 'lastMove', 'whiteTimeMs', 'blackTimeMs',
               'lastMoveTimestamp', 'drawOfferBy', 'status', 'winner', 'reason', 'updatedAt'
             ])) ||
           // Action 3: Offer, cancel, accept, or decline a draw
@@ -346,7 +424,7 @@ service cloud.firestore {
               // Abort only while waiting or before any moves are played
               (incoming().status == 'aborted'
                 && incoming().winner == '*'
-                && (existing().status == 'waiting' || existing().moves.size() == 0)
+                && (existing().status == 'waiting' || roomMovesCount(existing()) == 0)
                 && incoming().diff(existing()).affectedKeys().hasOnly([
                   'status', 'winner', 'reason', 'updatedAt'
                 ])) ||
@@ -379,6 +457,15 @@ service cloud.firestore {
         );
 
       allow delete: if false;
+
+      // Immutable append-only move log per game room
+      match /moves/{ply} {
+        allow get, list: if isSignedIn() && isValidRoomCode(roomId);
+        allow create: if isSignedIn()
+          && isValidRoomCode(roomId)
+          && isValidImmutableMoveDoc(incoming(), roomId, ply);
+        allow update, delete: if false;
+      }
     }
 
     // ---- Direct match challenges (sender and receiver only) ----

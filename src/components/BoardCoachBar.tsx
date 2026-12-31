@@ -23,6 +23,7 @@ import {AnalyzedMove, MoveClassification} from '../chess/types';
 import {TrainingSubTab, TrapMode} from './TrainingPanel';
 import {BlindCalcDrill, OpeningTrap, StrategyQuiz, TrapLine} from '../chess/trainingData';
 import {StudyGame} from '../chess/studyGamesData';
+import type {ProgressiveCoachHint} from '../chess/coachPlan';
 
 export interface LiveCoachFeedback {
   kind?: 'move' | 'position';
@@ -62,6 +63,8 @@ export interface AnalyzeCoachBarProps {
   evalText?: string;
   summary: string;
   bestLineText?: string;
+  progressiveHint?: ProgressiveCoachHint;
+  repertoireHint?: string;
 }
 
 export interface BoardCoachBarProps {
@@ -226,6 +229,10 @@ export const BoardCoachBar: React.FC<BoardCoachBarProps> = React.memo(({
   onNextTrap,
 }) => {
   const fairPlayLocked = isFairPlayActive || (isMultiplayerGame && activeTab === 'play');
+  const [analyzeHintStep, setAnalyzeHintStep] = React.useState<0 | 1 | 2>(0);
+  React.useEffect(() => {
+    setAnalyzeHintStep(0);
+  }, [analyzeCoach?.currentPly, analyzeCoach?.moveSan]);
 
   const renderUniversalCoachCard = () => {
     if (coachChecking) {
@@ -540,6 +547,17 @@ export const BoardCoachBar: React.FC<BoardCoachBarProps> = React.memo(({
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
+                {analyzeCoach.progressiveHint && (
+                  <button
+                    type="button"
+                    onClick={() => setAnalyzeHintStep((s) => (s === 0 ? 1 : s === 1 ? 2 : 0))}
+                    className="min-h-[26px] px-2 rounded-lg app-surface-subtle text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                    title="Step-by-step Coach hint"
+                  >
+                    <Lightbulb className="w-3 h-3" style={{color: 'var(--app-primary)'}} />
+                    <span>{analyzeHintStep === 0 ? 'Clue' : analyzeHintStep === 1 ? 'Reveal plan' : 'Hide'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onToggleCoach}
@@ -551,8 +569,30 @@ export const BoardCoachBar: React.FC<BoardCoachBarProps> = React.memo(({
               </div>
             </div>
 
+            {analyzeCoach.repertoireHint && (
+              <div
+                className="text-[11px] px-2 py-1 rounded-lg font-medium"
+                style={{backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}}
+              >
+                {analyzeCoach.repertoireHint}
+              </div>
+            )}
+
             <p className="text-[11.5px] leading-snug opacity-90">{analyzeCoach.summary}</p>
-            {analyzeCoach.bestLineText && (
+            {analyzeHintStep >= 1 && analyzeCoach.progressiveHint && (
+              <div className="text-[11px] px-2 py-1 rounded-lg app-surface-subtle space-y-0.5">
+                <div>
+                  <span className="font-semibold">Clue: </span>
+                  {analyzeCoach.progressiveHint.clue}
+                </div>
+                {analyzeHintStep >= 2 && (
+                  <div className="font-mono text-[10.5px]" style={{color: 'var(--app-primary)'}}>
+                    {analyzeCoach.progressiveHint.plan}
+                  </div>
+                )}
+              </div>
+            )}
+            {analyzeCoach.bestLineText && (!analyzeCoach.progressiveHint || analyzeHintStep >= 2) && (
               <div className="text-[11px] font-mono app-muted truncate">
                 Best plan: {analyzeCoach.bestLineText}
               </div>

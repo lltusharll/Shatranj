@@ -7,11 +7,13 @@ import {
   Crown,
   Grid,
   Play,
+  Plus,
   RotateCcw,
   Search,
   Shuffle,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   Undo2,
   X,
 } from 'lucide-react';
@@ -23,6 +25,14 @@ import {
   recordRepertoireAttempt,
   RepertoireMasteryEntry,
 } from '../chess/drillsStorage';
+import {
+  deletePersonalRepertoireLine,
+  getDuePersonalRepertoireLines,
+  loadPersonalRepertoire,
+  PersonalRepertoireLine,
+  repertoireLineMasteryKey,
+  upsertPersonalRepertoireLine,
+} from '../chess/personalRepertoire';
 import {
   acceptAlternativeLine,
   buildRepertoireRepairList,
@@ -61,6 +71,7 @@ interface PracticePanelProps {
   savedGames?: SavedGame[];
   onStartEndgameConversionDrill?: (eg: EndgameItem) => void;
   onDrillStatusChange?: (status: RepertoireDrillBoardStatus | null) => void;
+  onLoadPersonalLine?: (line: PersonalRepertoireLine) => void;
   currentBoardFen?: string;
   disableTablebase?: boolean;
 }
@@ -109,6 +120,7 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
   savedGames = [],
   onStartEndgameConversionDrill,
   onDrillStatusChange,
+  onLoadPersonalLine,
   currentBoardFen,
   disableTablebase = false,
 }) => {
@@ -120,8 +132,11 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
   const [explorerOpen, setExplorerOpen] = useState(false);
   const [endgameCat, setEndgameCat] = useState<EndgameCategory | 'All'>('All');
   const [mastery, setMastery] = useState<Record<string, RepertoireMasteryEntry>>(loadRepertoireMastery);
+  const [personalRepertoire, setPersonalRepertoire] = useState<PersonalRepertoireLine[]>(loadPersonalRepertoire);
+  const [repertoireSideFilter, setRepertoireSideFilter] = useState<'all' | 'w' | 'b'>('all');
   const [acceptedAlts, setAcceptedAlts] = useState<string[]>(loadAcceptedAlternatives);
   const [drillOpening, setDrillOpening] = useState<PopularOpening | null>(null);
+  const [drillPersonalLine, setDrillPersonalLine] = useState<PersonalRepertoireLine | null>(null);
   const [drillFeedback, setDrillFeedback] = useState<string | null>(null);
   const [drillStatus, setDrillStatus] = useState<'playing' | 'correct' | 'wrong' | 'done'>('playing');
   const [tbResult, setTbResult] = useState<TablebaseResult | null>(null);
@@ -234,56 +249,119 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
   };
 
   const startOpeningDrill = (op: PopularOpening) => {
+    setDrillPersonalLine(null);
     setDrillOpening(op);
     setDrillFeedback(`Play the opening line moves directly on the board.`);
     setDrillStatus('playing');
     onResetPracticeBoard();
   };
 
-  const drillTokens = useMemo(
-    () => (drillOpening ? OPENING_TOKENS_BY_ID.get(drillOpening.id) ?? [] : []),
-    [drillOpening]
+  const startPersonalDrill = (line: PersonalRepertoireLine) => {
+    setDrillOpening(null);
+    setDrillPersonalLine(line);
+    setSideChoice(line.color);
+    setDrillFeedback(`Play your ${line.color === 'w' ? 'White' : 'Black'} line moves directly on the board.`);
+    setDrillStatus('playing');
+    onResetPracticeBoard();
+  };
+
+  const saveOpeningToPersonalRepertoire = (
+    color: Color,
+    name: string,
+    movesSan: string[],
+    eco?: string,
+    sourceOpeningId?: string
+  ) => {
+    if (movesSan.length === 0) return;
+    const next = upsertPersonalRepertoireLine({
+      color,
+      name,
+      movesSan,
+      eco,
+      sourceOpeningId,
+    });
+    setPersonalRepertoire(next);
+    setRepertoireSideFilter(color);
+  };
+
+  const duePersonalLines = useMemo(
+    () =>
+      getDuePersonalRepertoireLines(
+        personalRepertoire,
+        mastery,
+        repertoireSideFilter === 'all' ? undefined : repertoireSideFilter
+      ),
+    [personalRepertoire, mastery, repertoireSideFilter]
   );
 
-  // Check user's board moves against active repertoire drill
+  const drillTokens = useMemo(
+    () =>
+      drillPersonalLine
+        ? drillPersonalLine.movesSan
+        : drillOpening
+        ? OPENING_TOKENS_BY_ID.get(drillOpening.id) ?? []
+        : [],
+    [drillOpening, drillPersonalLine]
+  );
+
+  const drillTarget = useMemo(
+    () =>
+      drillPersonalLine
+        ? {
+            masteryKey: repertoireLineMasteryKey(drillPersonalLine.id),
+            name: drillPersonalLine.name,
+            eco: drillPersonalLine.eco || (drillPersonalLine.color === 'w' ? 'White' : 'Black'),
+            maxPlies: Math.min(drillPersonalLine.movesSan.length, 12),
+          }
+        : drillOpening
+        ? {
+            masteryKey: drillOpening.id,
+            name: drillOpening.name,
+            eco: drillOpening.eco,
+            maxPlies: Math.min(drillTokens.length, 8),
+          }
+        : null,
+    [drillOpening, drillPersonalLine, drillTokens.length]
+  );
+
+  // Check user's board moves against active repertoire drill (catalog or personal White/Black)
   useEffect(() => {
-    if (!drillOpening || drillTokens.length === 0) return;
+    if (!drillTarget || drillTokens.length === 0) return;
     if (activeBoardSans.length === 0) {
       setDrillStatus('playing');
-      setDrillFeedback(`Play ${drillTokens[0]} to start ${drillOpening.name}.`);
+      setDrillFeedback(`Play ${drillTokens[0]} to start ${drillTarget.name}.`);
       return;
     }
     const lastIdx = activeBoardSans.length - 1;
     const expected = drillTokens[lastIdx];
     const played = activeBoardSans[lastIdx];
     if (!expected) return;
-    const targetLen = Math.min(drillTokens.length, 8);
+    const targetLen = drillTarget.maxPlies;
     if (played !== expected) {
       setDrillStatus('wrong');
       setDrillFeedback(`You played ${played} — expected ${expected}. Tap Retry to try again.`);
-      setMastery(recordRepertoireAttempt(drillOpening.id, false));
+      setMastery(recordRepertoireAttempt(drillTarget.masteryKey, false));
     } else if (activeBoardSans.length >= targetLen) {
       setDrillStatus('done');
-      setDrillFeedback(`Perfect! ${drillOpening.name} drilled — next review scheduled.`);
-      setMastery(recordRepertoireAttempt(drillOpening.id, true));
+      setDrillFeedback(`Perfect! ${drillTarget.name} drilled — next review scheduled.`);
+      setMastery(recordRepertoireAttempt(drillTarget.masteryKey, true));
     } else {
       setDrillStatus('correct');
       setDrillFeedback(`Correct (${played})! Next move: ${drillTokens[lastIdx + 1] ?? 'done'}.`);
     }
-  }, [activeBoardSans, drillOpening, drillTokens]);
+  }, [activeBoardSans, drillTarget, drillTokens]);
 
   useEffect(() => {
     if (!onDrillStatusChange) return;
-    if (!drillOpening || subTab !== 'openings') {
+    if (!drillTarget || subTab !== 'openings') {
       onDrillStatusChange(null);
       return;
     }
-    const targetLen = Math.min(drillTokens.length, 8);
     onDrillStatusChange({
-      openingName: drillOpening.name,
-      eco: drillOpening.eco,
+      openingName: drillTarget.name,
+      eco: drillTarget.eco,
       progressCount: activeBoardSans.length,
-      totalCount: targetLen,
+      totalCount: drillTarget.maxPlies,
       expectedSan: drillTokens[activeBoardSans.length],
       feedback: drillFeedback,
       status: drillStatus,
@@ -292,6 +370,7 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
       },
       onStop: () => {
         setDrillOpening(null);
+        setDrillPersonalLine(null);
         setDrillFeedback(null);
         setDrillStatus('playing');
       },
@@ -300,8 +379,8 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
     activeBoardSans.length,
     currentPly,
     drillFeedback,
-    drillOpening,
     drillStatus,
+    drillTarget,
     drillTokens,
     onDrillStatusChange,
     onSelectPly,
@@ -429,41 +508,107 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
       {/* Openings mode: mirrors Endgames with a clean category bar + scrollable list of opening titles */}
       {subTab === 'openings' && (
         <div className="space-y-3">
-          {/* Opening Repertoire Trainer (Spaced Repetition) */}
+          {/* Opening Repertoire Trainer (Spaced Repetition + Personal White / Black Repertoire) */}
           <div className="p-2.5 rounded-2xl app-surface-subtle space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div className="text-[11px] font-bold inline-flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
                 <span>Repertoire Drill</span>
               </div>
-              {drillOpening && (
+              {drillTarget ? (
                 <button
                   type="button"
                   onClick={() => {
                     setDrillOpening(null);
+                    setDrillPersonalLine(null);
                     setDrillFeedback(null);
                   }}
                   className="text-[10.5px] font-semibold opacity-70 hover:opacity-100"
                 >
                   Stop
                 </button>
+              ) : (
+                <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg app-card">
+                  {([
+                    ['all', 'All'],
+                    ['w', 'White'],
+                    ['b', 'Black'],
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setRepertoireSideFilter(key)}
+                      className="px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors"
+                      style={
+                        repertoireSideFilter === key
+                          ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                          : {color: 'var(--app-muted)'}
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
 
-            {drillOpening ? (
+            {drillTarget ? (
               <div className="space-y-1.5 text-[11px]">
                 <div className="font-semibold">
-                  Drilling: {drillOpening.eco} · {drillOpening.name}
+                  Drilling: {drillTarget.eco} · {drillTarget.name}
                 </div>
                 <div className="opacity-75">
-                  Play the moves on the board ({activeBoardSans.length}/{Math.min(drillTokens.length, 8)}):{' '}
-                  <span className="font-mono">{drillTokens.slice(0, Math.min(drillTokens.length, 8)).join(' ')}</span>
+                  Play the moves on the board ({activeBoardSans.length}/{drillTarget.maxPlies}):{' '}
+                  <span className="font-mono">{drillTokens.slice(0, drillTarget.maxPlies).join(' ')}</span>
                 </div>
                 <div className="text-[10.5px] opacity-65">Live feedback appears below the board.</div>
               </div>
             ) : (
-              <div className="space-y-1.5">
-                {repertoireSuggestions.map(({op, winRate, due, deviationNote, deviationKind, deviationLineKey}) => (
+              <div className="space-y-2">
+                {duePersonalLines.length > 0 && (
+                  <div className="space-y-1.5 pb-1.5 border-b" style={{borderColor: 'var(--app-border-subtle)'}}>
+                    <div className="text-[10.5px] font-semibold app-muted">
+                      My {repertoireSideFilter === 'all' ? 'White & Black' : repertoireSideFilter === 'w' ? 'White' : 'Black'} lines ({duePersonalLines.length})
+                    </div>
+                    {duePersonalLines.slice(0, 6).map((item) => (
+                      <div key={item.line.id} className="flex items-center justify-between gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => onLoadPersonalLine?.(item.line)}
+                          className="min-w-0 flex-1 text-left truncate hover:underline"
+                          title={item.line.movesSan.join(' ')}
+                        >
+                          <span className="font-mono text-[10px] opacity-70 mr-1">
+                            {item.line.color === 'w' ? 'W' : 'B'}
+                          </span>
+                          <span className="font-medium">{item.line.name}</span>
+                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => startPersonalDrill(item.line)}
+                            className="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                          >
+                            {item.due ? 'Drill (Due)' : 'Drill'}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete ${item.line.name}`}
+                            onClick={() => setPersonalRepertoire(deletePersonalRepertoireLine(item.line.id))}
+                            className="p-1 rounded-md opacity-55 hover:opacity-100"
+                            title="Remove from repertoire"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {repertoireSuggestions
+                  .filter(({op}) => repertoireSideFilter === 'all' || op.side === 'both' || op.side === repertoireSideFilter)
+                  .map(({op, winRate, due, deviationNote, deviationKind, deviationLineKey}) => (
                   <div key={op.id} className="flex items-start justify-between gap-2 text-[11px]">
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-medium">
@@ -601,17 +746,53 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
                     <p className="text-[11.5px] mt-0.5 leading-snug opacity-80">{selectedOpening.summary}</p>
                   )}
                 </div>
-                {embeddedInPlay && (
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    onClick={onAnalyzeCurrentPosition}
-                    title="Inspect in Analysis"
-                    className="min-h-[28px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 app-secondary-btn shrink-0"
+                    onClick={() =>
+                      saveOpeningToPersonalRepertoire(
+                        'w',
+                        selectedOpening.name,
+                        OPENING_TOKENS_BY_ID.get(selectedOpening.id) ?? [],
+                        selectedOpening.eco,
+                        selectedOpening.id
+                      )
+                    }
+                    title="Save to White personal repertoire"
+                    className="min-h-[28px] px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-0.5 app-card hover:opacity-85"
                   >
-                    <Sparkles className="w-3 h-3" />
-                    <span>Analyze</span>
+                    <Plus className="w-3 h-3" />
+                    <span>W</span>
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      saveOpeningToPersonalRepertoire(
+                        'b',
+                        selectedOpening.name,
+                        OPENING_TOKENS_BY_ID.get(selectedOpening.id) ?? [],
+                        selectedOpening.eco,
+                        selectedOpening.id
+                      )
+                    }
+                    title="Save to Black personal repertoire"
+                    className="min-h-[28px] px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-0.5 app-card hover:opacity-85"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>B</span>
+                  </button>
+                  {embeddedInPlay && (
+                    <button
+                      type="button"
+                      onClick={onAnalyzeCurrentPosition}
+                      title="Inspect in Analysis"
+                      className="min-h-[28px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 app-secondary-btn shrink-0"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>Analyze</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {moves.length > 0 && (
@@ -812,6 +993,42 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
                   </div>
                   {activeBoardSans.length > 0 && (
                     <div className="flex items-center gap-1 shrink-0">
+                      {activeBoardSans.length >= 2 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              saveOpeningToPersonalRepertoire(
+                                'w',
+                                selectedOpening?.name || `Custom White (${activeBoardSans.slice(0, 2).join(' ')})`,
+                                activeBoardSans,
+                                selectedOpening?.eco
+                              )
+                            }
+                            className="px-2 py-1 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-0.5 app-card hover:opacity-85"
+                            title="Save current line to White repertoire"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>White</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              saveOpeningToPersonalRepertoire(
+                                'b',
+                                selectedOpening?.name || `Custom Black (${activeBoardSans.slice(0, 2).join(' ')})`,
+                                activeBoardSans,
+                                selectedOpening?.eco
+                              )
+                            }
+                            className="px-2 py-1 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-0.5 app-card hover:opacity-85"
+                            title="Save current line to Black repertoire"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Black</span>
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => onSelectPly(Math.max(0, currentPly - 1))}

@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express, {Request, Response} from 'express';
 import path from 'path';
 import {fileURLToPath} from 'url';
+import {createMultiplayerValidationHandler} from './src/server/multiplayerValidation';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,6 +17,8 @@ async function startServer() {
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ok: true});
   });
+
+  app.post('/api/multiplayer/validate-move', createMultiplayerValidationHandler());
 
   if (isProd) {
     const distDir = path.resolve(__dirname, 'dist');

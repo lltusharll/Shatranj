@@ -9,7 +9,7 @@ import {
   FullStockfishProgress,
   getFullStockfishCacheInfo,
 } from '../chess/stockfishCache';
-import {EngineBackend, EngineSettings} from '../chess/types';
+import {EngineBackend, EngineEvalSource, EngineSettings} from '../chess/types';
 
 interface SettingsModalProps {
   open: boolean;
@@ -29,8 +29,13 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
+const EVAL_SOURCES: Array<{id: EngineEvalSource; label: string; desc: string}> = [
+  {id: 'local', label: 'Local only', desc: 'Offline-first · always uses your selected engine'},
+  {id: 'cloud-first', label: 'Cloud + Local', desc: 'Tries Lichess Cloud Eval online, then local'},
+];
+
 const BACKENDS: Array<{id: EngineBackend; label: string; desc: string}> = [
-  {id: 'auto', label: 'Auto (Cloud + Local Stockfish)', desc: 'Deepest evaluation online with instant offline fallback'},
+  {id: 'auto', label: 'Auto Local Engine', desc: 'Bundled Lite Stockfish WASM with built-in fallback'},
   {id: 'local-stockfish', label: 'Lite Stockfish WASM (2.2 MB)', desc: 'Bundled, instant startup, fully offline in browser'},
   {id: 'full-stockfish', label: 'Full Stockfish 18 NNUE (~99 MB)', desc: 'Strongest local single-threaded engine (download on demand)'},
   {id: 'custom-uci', label: 'Custom UCI Engine URL', desc: 'Connect any single-threaded UCI worker script'},
@@ -222,6 +227,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             <div className="space-y-1.5 pt-1">
+              <div className="text-[11px] font-medium app-muted">Analysis source</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {EVAL_SOURCES.map((src) => {
+                  const active = (settings.evalSource ?? 'local') === src.id;
+                  return (
+                    <button
+                      key={src.id}
+                      type="button"
+                      onClick={() => update('evalSource', src.id)}
+                      className="text-left px-3 py-2 rounded-xl border transition-colors"
+                      style={
+                        active
+                          ? {backgroundColor: 'var(--app-primary-soft)', borderColor: 'var(--app-primary-border)'}
+                          : {backgroundColor: 'var(--app-surface-subtle)', borderColor: 'var(--app-border-subtle)'}
+                      }
+                    >
+                      <div className="text-xs font-semibold">{src.label}</div>
+                      <div className="text-[10.5px] app-muted leading-snug">{src.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+              {settings.evalSource === 'cloud-first' && (
+                <p className="text-[10.5px] app-muted">
+                  Sends position FENs to Lichess when online. Switch to Local only to keep all analysis on this device.
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5 pt-1">
+              <div className="text-[11px] font-medium app-muted">Local engine</div>
               {BACKENDS.map((b) => (
                 <button
                   key={b.id}

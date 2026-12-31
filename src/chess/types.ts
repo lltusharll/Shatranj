@@ -272,6 +272,7 @@ export interface AnalyzedMove {
 export type AppMode = 'play' | 'analyze';
 export type RightPanelTab = 'analysis' | 'moves' | 'lines' | 'games' | 'puzzles' | 'practice';
 export type EngineBackend = 'auto' | 'local-stockfish' | 'full-stockfish' | 'custom-uci' | 'builtin';
+export type EngineEvalSource = 'local' | 'cloud-first';
 
 export type TimeControlCategory = 'untimed' | 'bullet' | 'blitz' | 'rapid' | 'classical' | 'custom';
 
@@ -305,6 +306,7 @@ export interface EngineSettings {
   adaptiveEngine: boolean;
   showEvalDuringPlay: boolean;
   backend: EngineBackend;
+  evalSource?: EngineEvalSource;
   customUrl: string;
   multiPv: number; // 1..5
   analysisDepth: number; // 8..22
@@ -338,6 +340,7 @@ export const DEFAULT_SETTINGS: EngineSettings = {
   adaptiveEngine: true,
   showEvalDuringPlay: false,
   backend: 'auto',
+  evalSource: 'local',
   customUrl: '',
   multiPv: 3,
   analysisDepth: 14,

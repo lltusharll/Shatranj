@@ -29,6 +29,7 @@ import {
   TrapLine,
 } from '../chess/trainingData';
 import {STUDY_GAMES, StudyGame, StudyGameCategory} from '../chess/studyGamesData';
+import type {ChessStudy} from '../chess/studiesStorage';
 import {TrainingProgress} from '../chess/drillsStorage';
 
 export type TrainingSubTab = 'quizzes' | 'traps' | 'calc' | 'study';
@@ -90,8 +91,8 @@ interface TrainingPanelProps {
   onNextTrap: () => void;
 
   // Study Games state
-  studyCategory: 'all' | StudyGameCategory;
-  onStudyCategoryChange: (cat: 'all' | StudyGameCategory) => void;
+  studyCategory: 'all' | 'personal' | StudyGameCategory;
+  onStudyCategoryChange: (cat: 'all' | 'personal' | StudyGameCategory) => void;
   studyGames: StudyGame[];
   activeStudyGame: StudyGame;
   studyViewPly: number;
@@ -99,6 +100,11 @@ interface TrainingPanelProps {
   onSelectStudyPly: (ply: number) => void;
   onOpenStudyInAnalyze: () => void;
   onOpenPlayerByName?: (name: string) => void;
+  personalStudies?: ChessStudy[];
+  activePersonalStudyId?: string | null;
+  onSelectPersonalStudy?: (id: string) => void;
+  onDeletePersonalStudy?: (id: string) => void;
+  onOpenPersonalStudyInAnalyze?: (study: ChessStudy) => void;
 }
 
 export const TrainingPanel: React.FC<TrainingPanelProps> = ({
@@ -158,7 +164,14 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
   onSelectStudyPly,
   onOpenStudyInAnalyze,
   onOpenPlayerByName,
+  personalStudies = [],
+  activePersonalStudyId = null,
+  onSelectPersonalStudy,
+  onDeletePersonalStudy,
+  onOpenPersonalStudyInAnalyze,
 }) => {
+  const activePersonalStudy =
+    personalStudies.find((s) => s.id === activePersonalStudyId) ?? personalStudies[0] ?? null;
   const [sanInput, setSanInput] = useState('');
   const [calcTier, setCalcTier] = useState<'all' | 'starter' | 'club' | 'advanced'>('all');
 
@@ -856,6 +869,7 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
             {(
               [
                 ['all', `All (${STUDY_GAMES.length})`],
+                ['personal', `My Studies (${personalStudies.length})`],
                 ['all_time', `All-Time (${STUDY_GAMES.filter((g) => g.category === 'all_time').length})`],
                 ['tal', `Mikhail Tal (${STUDY_GAMES.filter((g) => g.category === 'tal').length})`],
                 ['samay', `Samay Raina (${STUDY_GAMES.filter((g) => g.category === 'samay').length})`],
@@ -879,6 +893,163 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
               );
             })}
           </div>
+
+          {studyCategory === 'personal' ? (
+            <div className="space-y-2.5">
+              {!activePersonalStudy ? (
+                <div className="p-4 rounded-2xl app-surface-subtle text-center space-y-1.5">
+                  <div className="text-xs font-semibold">No personal studies yet</div>
+                  <p className="text-[11px] app-muted leading-snug">
+                    Open any position in Analyze → Moves and tap Save Study to store move notes and side variations here.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="p-3 rounded-2xl app-surface-subtle space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold leading-snug truncate">
+                          {activePersonalStudy.title}
+                        </div>
+                        <div className="text-[10.5px] app-muted">
+                          {activePersonalStudy.movesSan.length} moves ·{' '}
+                          {Object.keys(activePersonalStudy.notesByPly).length} notes ·{' '}
+                          {activePersonalStudy.branches.length} branches
+                        </div>
+                      </div>
+                      {onDeletePersonalStudy && (
+                        <button
+                          type="button"
+                          onClick={() => onDeletePersonalStudy(activePersonalStudy.id)}
+                          aria-label="Delete study"
+                          title="Delete study"
+                          className="p-1.5 rounded-lg opacity-60 hover:opacity-100 shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {activePersonalStudy.notesByPly[studyViewPly] && (
+                      <div className="p-2 rounded-xl app-card text-[11.5px] leading-snug">
+                        <span className="font-semibold" style={{color: 'var(--app-primary)'}}>
+                          Note (ply {studyViewPly}):{' '}
+                        </span>
+                        {activePersonalStudy.notesByPly[studyViewPly]}
+                      </div>
+                    )}
+
+                    {activePersonalStudy.branches.filter((b) => b.anchorPly === studyViewPly).length > 0 && (
+                      <div className="space-y-1">
+                        {activePersonalStudy.branches
+                          .filter((b) => b.anchorPly === studyViewPly)
+                          .map((b) => (
+                            <div key={b.id} className="px-2 py-1 rounded-lg app-card text-[11px] font-mono">
+                              <span className="font-sans font-semibold opacity-75 mr-1">{b.label}:</span>
+                              {b.movesSan.join(' ')}
+                            </div>
+                          ))}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenPersonalStudyInAnalyze
+                          ? onOpenPersonalStudyInAnalyze(activePersonalStudy)
+                          : onOpenStudyInAnalyze()
+                      }
+                      className="w-full min-h-[34px] px-3 rounded-xl app-primary-btn text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Open in Analyze &amp; Coach</span>
+                    </button>
+
+                    <div className="pt-2 border-t space-y-1.5" style={{borderColor: 'var(--app-border-subtle)'}}>
+                      <div className="flex items-center justify-between text-[10.5px]" style={{color: 'var(--app-muted)'}}>
+                        <span className="font-semibold">Study moves</span>
+                        <span className="font-mono tabular-nums">
+                          Move {studyViewPly}/{activePersonalStudy.movesSan.length}
+                        </span>
+                      </div>
+                      <div className="max-h-[120px] overflow-y-auto thin-scroll flex flex-wrap items-center gap-x-1 gap-y-1 text-[11px] font-mono pr-0.5">
+                        <button
+                          type="button"
+                          onClick={() => onSelectStudyPly(0)}
+                          className={`px-1.5 py-0.5 rounded font-semibold ${
+                            studyViewPly === 0 ? 'app-primary-btn' : 'app-card hover:opacity-85'
+                          }`}
+                        >
+                          Start
+                        </button>
+                        {activePersonalStudy.movesSan.map((san, idx) => {
+                          const ply = idx + 1;
+                          const isCurrent = studyViewPly === ply;
+                          const hasNote = Boolean(activePersonalStudy.notesByPly[ply]);
+                          const hasBranch = activePersonalStudy.branches.some((b) => b.anchorPly === ply);
+                          return (
+                            <React.Fragment key={`${activePersonalStudy.id}-p-${idx}`}>
+                              {idx % 2 === 0 && (
+                                <span className="text-[10px] opacity-50 pl-0.5">{Math.floor(idx / 2) + 1}.</span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onSelectStudyPly(ply)}
+                                className={`px-1.5 py-0.5 rounded transition-colors ${
+                                  isCurrent
+                                    ? 'font-bold'
+                                    : hasNote || hasBranch
+                                    ? 'font-semibold underline decoration-dotted'
+                                    : 'hover:opacity-90'
+                                }`}
+                                style={
+                                  isCurrent
+                                    ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                                    : {backgroundColor: 'var(--app-card-bg)', color: 'var(--app-text)'}
+                                }
+                              >
+                                {san}
+                              </button>
+                            </React.Fragment>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 max-h-[240px] overflow-y-auto thin-scroll pr-0.5">
+                    {personalStudies.map((s) => {
+                      const active = s.id === activePersonalStudy.id;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => onSelectPersonalStudy?.(s.id)}
+                          className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left text-xs transition-colors"
+                          style={
+                            active
+                              ? {backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)'}
+                              : {backgroundColor: 'var(--app-surface-subtle)'}
+                          }
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold truncate">{s.title}</div>
+                            <div className="text-[10.5px] truncate" style={{color: 'var(--app-muted)'}}>
+                              {s.movesSan.length} plies · {Object.keys(s.notesByPly).length} notes · {s.branches.length} branches
+                            </div>
+                          </div>
+                          <span className="text-[10px] font-mono opacity-65 shrink-0">
+                            {s.updatedAt.slice(0, 10)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+          <>
 
           {/* Active Study Game Card */}
           <div className="p-3 rounded-2xl app-surface-subtle space-y-2">
@@ -1020,6 +1191,8 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
               );
             })}
           </div>
+          </>
+          )}
         </div>
       )}
     </div>

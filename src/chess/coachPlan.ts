@@ -12,7 +12,56 @@ import {
   MistakePatternId,
 } from './mistakeAnalyzer';
 import {PuzzleStats} from './storage';
-import {SavedGame} from './types';
+import {AnalyzedMove, EngineLine, SavedGame} from './types';
+
+export interface ProgressiveCoachHint {
+  clue: string;
+  plan: string;
+  bestSan?: string;
+}
+
+export function buildProgressiveCoachHint(
+  move: AnalyzedMove | null | undefined,
+  engineLines: EngineLine[] = []
+): ProgressiveCoachHint {
+  const bestSan = move?.bestMoveSan || engineLines[0]?.pvSan?.[0];
+  const pvPreview =
+    move?.bestLinePvSan && move.bestLinePvSan.length > 0
+      ? move.bestLinePvSan.slice(0, 4).join(' ')
+      : engineLines[0]?.pvSan?.length
+      ? engineLines[0].pvSan.slice(0, 4).join(' ')
+      : undefined;
+
+  if (move) {
+    const diag = diagnoseMovePattern(move, null);
+    const meta = MISTAKE_PATTERN_META[diag.primary];
+    const fromSq = move.bestMoveUci?.slice(0, 2);
+    const sqClue = fromSq ? `Look closely at moving from ${fromSq.toUpperCase()} — ` : '';
+    return {
+      clue: `${sqClue}${meta.drill}`,
+      plan: bestSan
+        ? `Best move: ${bestSan}${pvPreview ? ` (${pvPreview})` : ''}`
+        : meta.drill,
+      bestSan,
+    };
+  }
+
+  const line0 = engineLines[0];
+  if (line0?.pvUci?.[0]) {
+    const fromSq = line0.pvUci[0].slice(0, 2).toUpperCase();
+    const toSq = line0.pvUci[0].slice(2, 4).toUpperCase();
+    return {
+      clue: `Check candidate moves starting with the piece on ${fromSq} (watch ${toSq}).`,
+      plan: `Engine line: ${pvPreview || bestSan || ''}`,
+      bestSan,
+    };
+  }
+
+  return {
+    clue: 'Scan checks, captures, and undefended pieces before committing.',
+    plan: 'Run Game Review or enable live analysis to reveal concrete continuations.',
+  };
+}
 
 export type CoachPuzzleTheme =
   | 'all'
@@ -471,10 +520,16 @@ function buildSkillRows(
   ];
 }
 
+export interface CoachInsightContext {
+  dueRepertoireCount?: number;
+  endgameSuccessRate?: number | null;
+}
+
 export function buildPersonalCoachInsight(
   report: CombinedMistakeReport,
   savedGames: SavedGame[],
-  puzzleStats: PuzzleStats
+  puzzleStats: PuzzleStats,
+  context?: CoachInsightContext
 ): PersonalCoachInsight {
   const confidence = buildCoachingConfidence(savedGames, report.filteredReviewedMoves);
   const hasReviewedData = report.reviewedGamesPool > 0 && report.filteredGamesCount > 0;
@@ -687,9 +742,17 @@ export function buildPersonalCoachInsight(
     },
     {
       id: 'coach15-open',
-      title: openingLeak ? `Patch ${openingLeak.name}` : 'Opening & endgame drill',
+      title: context?.dueRepertoireCount
+        ? `Drill ${context.dueRepertoireCount} due repertoire line${context.dueRepertoireCount === 1 ? '' : 's'}`
+        : openingLeak
+        ? `Patch ${openingLeak.name}`
+        : context?.endgameSuccessRate !== null && context?.endgameSuccessRate !== undefined && context.endgameSuccessRate < 70
+        ? `Boost endgame conversion (${context.endgameSuccessRate}%)`
+        : 'Opening & endgame drill',
       detail: openingLeak
         ? `${openingLeak.errorsPerGame.toFixed(1)} errors/game in this opening`
+        : context?.dueRepertoireCount
+        ? 'Review your saved White/Black lines due today'
         : 'Sharpen fundamentals in Training',
       minutes: 3,
       actionLabel: 'Open Training',
