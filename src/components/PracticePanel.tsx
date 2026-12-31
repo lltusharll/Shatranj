@@ -18,10 +18,18 @@ import {
 import {ENDGAME_CATEGORIES, ENDGAME_LIBRARY, EndgameCategory, EndgameItem} from '../chess/endgames';
 import {OpeningFamily, POPULAR_OPENINGS, PopularOpening} from '../chess/openings';
 import {
+  loadEndgameResults,
   loadRepertoireMastery,
   recordRepertoireAttempt,
   RepertoireMasteryEntry,
 } from '../chess/drillsStorage';
+import {buildRepertoireRepairList} from '../chess/repertoireRepair';
+import {
+  countPiecesInFen,
+  formatTablebaseCategory,
+  queryLichessTablebase,
+  TablebaseResult,
+} from '../chess/tablebase';
 import {AnalyzedMove, SavedGame} from '../chess/types';
 import {RepertoireDrillBoardStatus} from './BoardCoachBar';
 
@@ -106,45 +114,68 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
   const [drillOpening, setDrillOpening] = useState<PopularOpening | null>(null);
   const [drillFeedback, setDrillFeedback] = useState<string | null>(null);
   const [drillStatus, setDrillStatus] = useState<'playing' | 'correct' | 'wrong' | 'done'>('playing');
+  const [tbResult, setTbResult] = useState<TablebaseResult | null>(null);
+  const [tbLoading, setTbLoading] = useState(false);
+  const [tbError, setTbError] = useState<string | null>(null);
+
+  const endgameDoneIds = useMemo(() => {
+    const done = new Set<string>();
+    for (const r of loadEndgameResults()) {
+      if (r.succeeded) done.add(r.endgameId);
+    }
+    return done;
+  }, [selectedEndgame, subTab]);
+
+  useEffect(() => {
+    setTbResult(null);
+    setTbError(null);
+  }, [selectedEndgame?.id]);
 
   const activeBoardSans = useMemo(
     () => (subTab === 'openings' && isStartPosition ? moves.slice(0, currentPly).map((m) => m.san) : []),
     [currentPly, isStartPosition, moves, subTab]
   );
 
-  // Recommend openings from user's weakest/most-played history (falls back to popular starter openings)
-  const repertoireSuggestions = useMemo<Array<{op: PopularOpening; winRate?: number; due: boolean}>>(() => {
-    const scoreByName = new Map<string, {games: number; score: number}>();
-    for (const g of savedGames) {
-      if (g.result === '*' || !g.openingName) continue;
-      const key = g.openingName.toLowerCase();
-      const side = g.playerColor ?? 'w';
-      const pts =
-        g.result === '1/2-1/2'
-          ? 0.5
-          : (g.result === '1-0' && side === 'w') || (g.result === '0-1' && side === 'b')
-          ? 1
-          : 0;
-      const prev = scoreByName.get(key) ?? {games: 0, score: 0};
-      scoreByName.set(key, {games: prev.games + 1, score: prev.score + pts});
+  // Recommend openings via real deviation-based Repertoire Repair (falls back to popular starter lines)
+  const repairItems = useMemo(
+    () => buildRepertoireRepairList(savedGames, mastery, Date.now(), 3),
+    [mastery, savedGames]
+  );
+
+  const repertoireSuggestions = useMemo<
+    Array<{op: PopularOpening; winRate?: number; due: boolean; deviationNote?: string}>
+  >(() => {
+    if (repairItems.length > 0) {
+      return repairItems.map((item) => ({
+        op: item.opening,
+        winRate: item.scorePct,
+        due: item.due,
+        deviationNote: item.lastDeviation
+          ? `${item.lastDeviation.moveLabel}${item.lastDeviation.playedSan} (theory: ${item.lastDeviation.expectedSan})`
+          : undefined,
+      }));
     }
-    const matched: Array<{op: PopularOpening; winRate?: number; due: boolean}> = [];
     const now = Date.now();
-    for (const op of POPULAR_OPENINGS) {
-      const stats = scoreByName.get(op.name.toLowerCase());
-      const m = mastery[op.id];
-      const due = !m || new Date(m.nextDueAt).getTime() <= now;
-      if (stats) {
-        matched.push({op, winRate: Math.round((stats.score / stats.games) * 100), due});
-      }
-    }
-    matched.sort((a, b) => (a.winRate ?? 50) - (b.winRate ?? 50));
-    if (matched.length > 0) return matched.slice(0, 3);
     return POPULAR_OPENINGS.slice(0, 3).map((op) => {
       const m = mastery[op.id];
       return {op, winRate: undefined, due: !m || new Date(m.nextDueAt).getTime() <= now};
     });
-  }, [mastery, savedGames]);
+  }, [mastery, repairItems]);
+
+  const handleCheckTablebase = async () => {
+    if (!selectedEndgame) return;
+    setTbLoading(true);
+    setTbError(null);
+    try {
+      const res = await queryLichessTablebase(selectedEndgame.fen);
+      setTbResult(res);
+    } catch (err) {
+      setTbResult(null);
+      setTbError(err instanceof Error ? err.message : 'Unable to check tablebase right now.');
+    } finally {
+      setTbLoading(false);
+    }
+  };
 
   const startOpeningDrill = (op: PopularOpening) => {
     setDrillOpening(op);
@@ -375,21 +406,28 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
                 <div className="text-[10.5px] opacity-65">Live feedback appears below the board.</div>
               </div>
             ) : (
-              <div className="space-y-1">
-                {repertoireSuggestions.map(({op, winRate, due}) => (
-                  <div key={op.id} className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="truncate font-medium">
-                      {op.name}
-                      {winRate !== undefined && (
-                        <span className="font-mono opacity-60"> · {winRate}%</span>
+              <div className="space-y-1.5">
+                {repertoireSuggestions.map(({op, winRate, due, deviationNote}) => (
+                  <div key={op.id} className="flex items-start justify-between gap-2 text-[11px]">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium">
+                        {op.name}
+                        {winRate !== undefined && (
+                          <span className="font-mono opacity-60"> · {winRate}%</span>
+                        )}
+                      </div>
+                      {deviationNote && (
+                        <div className="text-[10px] text-amber-600 dark:text-amber-400 truncate">
+                          Leak: {deviationNote}
+                        </div>
                       )}
-                    </span>
+                    </div>
                     <button
                       type="button"
                       onClick={() => startOpeningDrill(op)}
                       className="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shrink-0"
                     >
-                      {due ? 'Drill (Due)' : 'Drill'}
+                      {deviationNote ? 'Repair' : due ? 'Drill (Due)' : 'Drill'}
                     </button>
                   </div>
                 ))}
@@ -829,6 +867,52 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
                   </button>
                 </div>
               )}
+
+              {/* Optional on-demand Syzygy Tablebase check for <= 7-piece endgames */}
+              {countPiecesInFen(selectedEndgame.fen) <= 7 && (
+                <div className="pt-1 border-t border-black/10 dark:border-white/10 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] opacity-75">
+                      Syzygy Tablebase ({countPiecesInFen(selectedEndgame.fen)} pieces)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCheckTablebase()}
+                      disabled={tbLoading}
+                      className="min-h-[26px] px-2 rounded-lg text-[10.5px] font-semibold app-card hover:opacity-85 disabled:opacity-50"
+                    >
+                      {tbLoading ? 'Checking…' : tbResult ? 'Refresh' : 'Check verdict'}
+                    </button>
+                  </div>
+                  {tbError && <div className="text-[10.5px] text-amber-600 dark:text-amber-400">{tbError}</div>}
+                  {tbResult && (
+                    <div className="rounded-xl app-card p-2 space-y-1 text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`font-semibold ${formatTablebaseCategory(tbResult.category).tone}`}>
+                          {formatTablebaseCategory(tbResult.category).label}
+                        </span>
+                        {tbResult.dtm !== null ? (
+                          <span className="font-mono text-[10px] app-muted">DTM {Math.abs(tbResult.dtm)}</span>
+                        ) : tbResult.dtz !== null ? (
+                          <span className="font-mono text-[10px] app-muted">DTZ {Math.abs(tbResult.dtz)}</span>
+                        ) : null}
+                      </div>
+                      {tbResult.bestMoves.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {tbResult.bestMoves.slice(0, 3).map((m) => (
+                            <span
+                              key={m.uci}
+                              className="px-1.5 py-0.5 rounded-md app-surface-subtle font-mono text-[10px] font-semibold"
+                            >
+                              {m.san}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -858,7 +942,10 @@ export const PracticePanel: React.FC<PracticePanelProps> = ({
                   }
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold truncate">{eg.name}</span>
+                    <span className="text-xs font-semibold truncate">
+                      {endgameDoneIds.has(eg.id) ? '✓ ' : ''}
+                      {eg.name}
+                    </span>
                     <span className="text-[10.5px] font-mono tabular-nums shrink-0" style={{color: 'var(--app-primary)'}}>
                       {eg.goal} · ~{eg.recommendedElo}
                     </span>

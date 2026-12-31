@@ -1,8 +1,14 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AlertTriangle, BarChart3, History, User} from 'lucide-react';
 import {hydrateGamesFromReviewCache} from '../chess/batchGameReview';
+import {buildPersonalCoachInsight, CoachPlanAction} from '../chess/coachPlan';
 import {DailyPlanStep, DailyPlanStepId} from '../chess/dailyPlan';
-import {AnalyzedMistakeMoment, MistakeFilters} from '../chess/mistakeAnalyzer';
+import {
+  AnalyzedMistakeMoment,
+  buildCombinedMistakeReport,
+  DEFAULT_MISTAKE_FILTERS,
+  MistakeFilters,
+} from '../chess/mistakeAnalyzer';
 import {computeComprehensiveAnalytics} from '../chess/playerAnalytics';
 import {
   buildBaseProfileFromSeed,
@@ -15,10 +21,13 @@ import {
 import {PlayerRating} from '../chess/rating';
 import {PuzzleStats, UserProfile} from '../chess/storage';
 import {AnalyzedMove, GameSummaryStats, SavedGame} from '../chess/types';
-import {DailyPlanCard} from './DailyPlanCard';
+import {loadEndgameResults, loadRepertoireMastery, loadTrainingProgress} from '../chess/drillsStorage';
+import {computeProgressHistory} from '../chess/progressHistory';
 import {GameMistakeReport, MistakeOpenContext} from './GameMistakeReport';
 import {OpeningPerformanceSection} from './MyProfileView';
+import {PersonalCoachCard} from './PersonalCoachCard';
 import {ProfileStatsSection} from './ProfileStatsSection';
+import {ProgressHistoryCard} from './ProgressHistoryCard';
 
 export type InsightsSubTab = 'mistakes' | 'stats';
 
@@ -43,8 +52,10 @@ interface InsightsViewProps {
   onOpenMoment: (game: SavedGame, ply: number, context?: MistakeOpenContext) => void;
   onStartRetryQuiz?: (moments: AnalyzedMistakeMoment[]) => void;
   dailyPlanSteps?: DailyPlanStep[];
+  dailyPlanCompletedIds?: DailyPlanStepId[];
   dailyPlanStreak?: number;
   onSelectDailyPlanStep?: (stepId: DailyPlanStepId) => void;
+  onSelectCoachAction?: (action: CoachPlanAction, focusMoments: AnalyzedMistakeMoment[]) => void;
   onOpenGamesHub: (scope?: 'app' | 'online') => void;
   onOpenProfileEditor: () => void;
   onMergeSavedGames?: (games: SavedGame[]) => void;
@@ -74,8 +85,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   onOpenMoment,
   onStartRetryQuiz,
   dailyPlanSteps,
+  dailyPlanCompletedIds = [],
   dailyPlanStreak = 0,
   onSelectDailyPlanStep,
+  onSelectCoachAction,
   onOpenGamesHub,
   onOpenProfileEditor,
   onMergeSavedGames,
@@ -245,6 +258,27 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
     [analyticsGames, playerRating, statsScope, onlineRatingFallback]
   );
 
+  const coachReport = useMemo(
+    () => buildCombinedMistakeReport(savedGames, DEFAULT_MISTAKE_FILTERS, playerRating.rating),
+    [savedGames, playerRating.rating]
+  );
+
+  const coachInsight = useMemo(
+    () => buildPersonalCoachInsight(coachReport, savedGames, puzzleStats),
+    [coachReport, savedGames, puzzleStats]
+  );
+
+  const historyReport = useMemo(() => {
+    if (subTab !== 'stats') return null;
+    return computeProgressHistory(
+      savedGames,
+      puzzleStats,
+      loadTrainingProgress(),
+      loadEndgameResults(),
+      loadRepertoireMastery()
+    );
+  }, [subTab, savedGames, puzzleStats]);
+
   return (
     <div className="space-y-4">
       {/* Compact Header with Direct Mistakes / Stats Switcher & Games Hub Shortcut */}
@@ -280,13 +314,19 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         </div>
       </div>
 
-      {dailyPlanSteps && onSelectDailyPlanStep && (
-        <DailyPlanCard
-          steps={dailyPlanSteps}
-          streak={dailyPlanStreak}
-          onSelectStep={onSelectDailyPlanStep}
-        />
-      )}
+      <PersonalCoachCard
+        insight={coachInsight}
+        completedStepIds={dailyPlanCompletedIds}
+        streak={dailyPlanStreak}
+        onSelectAction={(action, focusMoments) => {
+          if (onSelectCoachAction) {
+            onSelectCoachAction(action, focusMoments);
+          } else if (action.dailyStepId && onSelectDailyPlanStep) {
+            onSelectDailyPlanStep(action.dailyStepId);
+          }
+        }}
+        onOpenStats={() => onSubTabChange('stats')}
+      />
 
       {/* Primary Segmented Switch: Mistakes | Stats */}
       <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl app-surface-subtle max-w-sm">
@@ -350,6 +390,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             onRefreshOnline={() => void refreshOnline(true)}
             onEditProfile={onOpenProfileEditor}
           />
+          {historyReport && <ProgressHistoryCard report={historyReport} />}
           <OpeningPerformanceSection games={appGames} />
         </div>
       )}

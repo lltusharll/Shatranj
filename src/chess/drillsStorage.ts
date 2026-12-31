@@ -86,6 +86,7 @@ export interface TrainingProgress {
   calcSolvedIds: string[];
   calcAttempts: number;
   calcStreak: number;
+  calcBestDepth?: number;
   quizSolvedIds: string[];
   quizAttempts: number;
   trapExecutedIds: string[];
@@ -98,6 +99,7 @@ export const DEFAULT_TRAINING_PROGRESS: TrainingProgress = {
   calcSolvedIds: [],
   calcAttempts: 0,
   calcStreak: 0,
+  calcBestDepth: 0,
   quizSolvedIds: [],
   quizAttempts: 0,
   trapExecutedIds: [],
@@ -113,6 +115,7 @@ export function loadTrainingProgress(): TrainingProgress {
       calcSolvedIds: Array.isArray(parsed.calcSolvedIds) ? parsed.calcSolvedIds : [],
       calcAttempts: typeof parsed.calcAttempts === 'number' ? parsed.calcAttempts : 0,
       calcStreak: typeof parsed.calcStreak === 'number' ? parsed.calcStreak : 0,
+      calcBestDepth: typeof parsed.calcBestDepth === 'number' ? parsed.calcBestDepth : 0,
       quizSolvedIds: Array.isArray(parsed.quizSolvedIds) ? parsed.quizSolvedIds : [],
       quizAttempts: typeof parsed.quizAttempts === 'number' ? parsed.quizAttempts : 0,
       trapExecutedIds: Array.isArray(parsed.trapExecutedIds) ? parsed.trapExecutedIds : [],
@@ -131,3 +134,37 @@ export function saveTrainingProgress(progress: TrainingProgress): void {
   }
 }
 
+export interface EndgameDrillResult {
+  endgameId: string;
+  goal: 'Win' | 'Hold Draw' | 'Mate';
+  succeeded: boolean;
+  completedAt: string;
+  elo: number;
+}
+
+const ENDGAME_RESULTS_KEY = 'shatranj_endgame_results_v1';
+
+export function loadEndgameResults(): EndgameDrillResult[] {
+  try {
+    const raw = localStorage.getItem(ENDGAME_RESULTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as EndgameDrillResult[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function recordEndgameResult(entry: Omit<EndgameDrillResult, 'completedAt'>): EndgameDrillResult[] {
+  const prev = loadEndgameResults();
+  const next: EndgameDrillResult[] = [
+    {...entry, completedAt: new Date().toISOString()},
+    ...prev,
+  ].slice(0, 120);
+  try {
+    localStorage.setItem(ENDGAME_RESULTS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}

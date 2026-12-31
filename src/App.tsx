@@ -81,6 +81,7 @@ import type {PuzzleThemeFilter} from './components/PuzzlesTab';
 import {
   loadTrainingProgress,
   loadWoodpeckerState,
+  recordEndgameResult,
   saveTrainingProgress,
   saveWoodpeckerState,
   TrainingProgress,
@@ -280,6 +281,9 @@ const MistakeQuizModal = lazy(() =>
 import {PassAndPlayViewMode, QuickStartModal} from './components/QuickStartModal';
 import {SwipeableSheet} from './components/SwipeableSheet';
 import {MobileTabSwipeWrapper} from './components/MobileTabSwipeWrapper';
+import {GoalHomeCard} from './components/GoalHomeCard';
+import {ThinkingChecklistCard} from './components/ThinkingChecklistCard';
+import {buildPersonalCoachInsight, type CoachPlanAction} from './chess/coachPlan';
 
 type AnalyzeSub = 'lines' | 'moves' | 'review';
 type MoreTool = 'menu' | 'clock' | 'editor' | 'players' | 'blindfold';
@@ -1936,6 +1940,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
         ...prev,
         calcAttempts: prev.calcAttempts + 1,
         calcStreak: prev.calcStreak + 1,
+        calcBestDepth: Math.max(prev.calcBestDepth ?? 0, activeCalcDrill.solutionSan.length),
         calcSolvedIds: prev.calcSolvedIds.includes(activeCalcDrill.id)
           ? prev.calcSolvedIds
           : [...prev.calcSolvedIds, activeCalcDrill.id],
@@ -2872,6 +2877,19 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       };
       setSavedGames((prev) => [saved, ...prev.filter((x) => x.id !== id)]);
 
+      if (wasVsCpu && selectedEndgame && initialFen === selectedEndgame.fen) {
+        const won =
+          (result === '1-0' && playerSide === 'w') || (result === '0-1' && playerSide === 'b');
+        const drew = result === '1/2-1/2';
+        const succeeded = selectedEndgame.goal === 'Hold Draw' ? won || drew : won;
+        recordEndgameResult({
+          endgameId: selectedEndgame.id,
+          goal: selectedEndgame.goal,
+          succeeded,
+          elo: settings.engineElo,
+        });
+      }
+
       // Lichess Glicko-2 update for BOTH Stockfish games AND Online Human games!
       if (wasVsCpu && gameRated) {
         const outcome: 1 | 0.5 | 0 =
@@ -2910,6 +2928,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       multiplayerRoom,
       myMultiplayerSide,
       playerSide,
+      selectedEndgame,
       settings.engineElo,
       whiteLabel,
     ]
@@ -5303,10 +5322,15 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
       if (tab === 'analyze' || tab === 'puzzles' || tab === 'training') {
         setMobileSheetOpen(true);
       } else if (tab === 'play') {
-        setMobileSheetOpen(!isActiveMatch && !gameOverText);
+        setMobileSheetOpen(
+          settings.homeMode === 'goal' ? false : !isActiveMatch && !gameOverText
+        );
       } else {
         setMobileSheetOpen(false);
       }
+    }
+    if (tab === 'play' && settings.homeMode === 'goal' && !isActiveMatch && !gameOverText) {
+      setBoardIdleDismissed(false);
     }
   };
 
@@ -5617,6 +5641,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                     setMistakeQuizOpen(true);
                   }}
                   dailyPlanSteps={dailyPlanSteps}
+                  dailyPlanCompletedIds={dailyPlan.completedIds}
                   dailyPlanStreak={dailyPlan.streak}
                   onSelectDailyPlanStep={(stepId) => {
                     if (stepId === 'puzzle') {
@@ -5630,6 +5655,29 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                         handleSelectDockTab('training');
                       }
                     } else if (stepId === 'play') {
+                      handleSelectDockTab('play');
+                      setQuickStartOpen(true);
+                    }
+                  }}
+                  onSelectCoachAction={(action: CoachPlanAction, focusMoments) => {
+                    if (action.target === 'puzzles') {
+                      setPuzzleMode('tactics');
+                      setPuzzleThemeFilter(action.puzzleTheme ?? 'all');
+                      setPuzzleIndex(0);
+                      handleSelectDockTab('puzzles');
+                    } else if (action.target === 'mistakes') {
+                      const pool = focusMoments.length > 0 ? focusMoments : dailyQuizMoments;
+                      if (pool.length > 0) {
+                        setMistakeQuizMoments(pool);
+                        setMistakeQuizOpen(true);
+                      } else {
+                        completeDailyPlanStep('mistake');
+                        handleSelectDockTab('training');
+                      }
+                    } else if (action.target === 'practice') {
+                      if (action.dailyStepId) completeDailyPlanStep(action.dailyStepId);
+                      handleSelectDockTab('training');
+                    } else if (action.target === 'play') {
                       handleSelectDockTab('play');
                       setQuickStartOpen(true);
                     }
@@ -6130,6 +6178,21 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                                 'During active games & Chess Clock'
                               )}
                               {renderSwitch(
+                                'Pre-move checklist',
+                                Boolean(settings.preMoveChecklist),
+                                (v) => setSettings((p) => ({...p, preMoveChecklist: v})),
+                                'Optional safety prompts in local & bot games'
+                              )}
+                              {renderSwitch(
+                                'Goal-based home',
+                                settings.homeMode === 'goal',
+                                (v) => {
+                                  setSettings((p) => ({...p, homeMode: v ? 'goal' : 'classic'}));
+                                  if (v) setBoardIdleDismissed(false);
+                                },
+                                'Show daily focus & quick actions on Play'
+                              )}
+                              {renderSwitch(
                                 'Sound effects',
                                 settings.soundEnabled,
                                 (v) => setSettings((p) => ({...p, soundEnabled: v}))
@@ -6318,6 +6381,40 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                           )}
                         </div>
                       )}
+
+                      {settings.homeMode === 'goal' &&
+                        (Boolean(gameOverText) ||
+                          moves.length > 0 ||
+                          playPositionMode !== 'standard' ||
+                          boardIdleDismissed) && (
+                          <GoalHomeCard
+                            variant="panel"
+                            insight={buildPersonalCoachInsight(
+                              buildCombinedMistakeReport(savedGames, DEFAULT_MISTAKE_FILTERS, playerRating.rating),
+                              savedGames,
+                              puzzleStats
+                            )}
+                            streak={dailyPlan.streak}
+                            onPlayNow={() => setQuickStartOpen(true)}
+                            onContinueTraining={() => {
+                              setActiveTab('training');
+                              if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                                setMobileSheetOpen(true);
+                              }
+                            }}
+                            onAnalyzeGame={() => {
+                              setActiveTab('analyze');
+                              if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                                setMobileSheetOpen(true);
+                              }
+                            }}
+                            onOpenCoach={() => {
+                              setInsightsSubTab('mistakes');
+                              setActiveTab('insights');
+                            }}
+                            onSwitchToClassic={() => setSettings((p) => ({...p, homeMode: 'classic'}))}
+                          />
+                        )}
 
                       {/* Opponent type segmented control */}
                       <div className="grid grid-cols-3 gap-1 p-1 rounded-xl app-surface-subtle">
@@ -7233,10 +7330,123 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                 </>
               )}
 
-              {activeTab === 'analyze' && (
+              {activeTab === 'analyze' && (() => {
+                const reviewMode: 'simple' | 'advanced' =
+                  settings.reviewViewMode ?? (playerRating.rating < 1200 ? 'simple' : 'advanced');
+                const isSimpleReview = !isFairPlayActive && reviewMode === 'simple';
+                const currentMoveObj = activeDisplayedMove;
+                const simpleReport =
+                  currentMoveObj && currentMoveObj.classification
+                    ? buildMoveCoachReport(currentMoveObj, engineLines)
+                    : null;
+                const bestSanSimple =
+                  currentMoveObj?.bestMoveSan || engineLines[0]?.pvSan?.[0] || null;
+                const activeSub =
+                  isFairPlayActive
+                    ? 'moves'
+                    : isSimpleReview && analyzeSub === 'lines'
+                    ? 'moves'
+                    : analyzeSub;
+                const tabs = isFairPlayActive
+                  ? (['moves'] as const)
+                  : isSimpleReview
+                  ? (['moves', 'review'] as const)
+                  : (['lines', 'moves', 'review'] as const);
+
+                return (
                 <div className="space-y-3">
-                  {/* Live elevated position graph above lines */}
-                  {!isFairPlayActive && moves.length > 0 && moves.some((m) => m.evalAfter) && (
+                  {/* Simple | Advanced view toggle */}
+                  {!isFairPlayActive && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold app-muted">View mode</span>
+                      <div className="p-0.5 rounded-xl app-surface-subtle flex items-center gap-0.5">
+                        {(['simple', 'advanced'] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() =>
+                              setSettings((prev) => ({...prev, reviewViewMode: m}))
+                            }
+                            className="min-h-[26px] px-2.5 rounded-lg text-[11px] font-semibold capitalize transition-all"
+                            style={
+                              reviewMode === m
+                                ? {
+                                    backgroundColor: 'var(--app-primary)',
+                                    color: 'var(--app-primary-ink)',
+                                  }
+                                : {color: 'var(--app-muted)'}
+                            }
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Simple plain-English move card (hides eval graph & multi-PV jargon) */}
+                  {isSimpleReview && (
+                    <div className="rounded-2xl p-3 app-surface-subtle border app-border-subtle space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className="text-[11px] font-semibold"
+                          style={{color: 'var(--app-primary)'}}
+                        >
+                          Plain-English Coach
+                        </span>
+                        {currentMoveObj && (
+                          <span className="font-mono text-xs font-bold">
+                            {currentMoveObj.san}
+                          </span>
+                        )}
+                      </div>
+                      {simpleReport ? (
+                        <div className="space-y-1.5 text-xs leading-relaxed">
+                          <p>{simpleReport.summary}</p>
+                          {bestSanSimple &&
+                            currentMoveObj?.classification &&
+                            ['inaccuracy', 'mistake', 'blunder', 'miss'].includes(
+                              currentMoveObj.classification
+                            ) && (
+                              <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
+                                <span>
+                                  Better move:{' '}
+                                  <span
+                                    className="font-mono font-bold"
+                                    style={{color: '#10b981'}}
+                                  >
+                                    {bestSanSimple}
+                                  </span>
+                                </span>
+                                {allMistakePuzzles.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPuzzleMode('mistakes');
+                                      setPuzzleIndex(0);
+                                      setActiveTab('puzzles');
+                                    }}
+                                    className="font-semibold hover:underline"
+                                    style={{color: 'var(--app-primary)'}}
+                                  >
+                                    Practice mistakes →
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                        </div>
+                      ) : (
+                        <p className="text-xs app-muted">
+                          {moves.length === 0
+                            ? 'Play a move or load a game to get plain-English feedback.'
+                            : 'Tap Review below to see a simple summary of every move without engine jargon.'}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Live elevated position graph above lines (Advanced mode only) */}
+                  {!isFairPlayActive && !isSimpleReview && moves.length > 0 && moves.some((m) => m.evalAfter) && (
                     <div className="rounded-2xl p-2.5 app-surface-subtle">
                       <EvalChart
                         moves={moves}
@@ -7248,16 +7458,16 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                     </div>
                   )}
 
-                  {/* Sub-tabs (Best Line & Stockfish Coach controls live directly on the board bar; hidden during active Fair Play matches) */}
-                  <div className={`grid ${isFairPlayActive ? 'grid-cols-1' : 'grid-cols-3'} gap-1 p-1 rounded-2xl app-surface-subtle`}>
-                    {(isFairPlayActive ? (['moves'] as const) : (['lines', 'moves', 'review'] as const)).map((t) => (
+                  {/* Sub-tabs */}
+                  <div className={`grid ${tabs.length === 1 ? 'grid-cols-1' : tabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3'} gap-1 p-1 rounded-2xl app-surface-subtle`}>
+                    {tabs.map((t) => (
                       <button
                         key={t}
                         type="button"
                         onClick={() => setAnalyzeSub(t)}
                         className="min-h-[34px] rounded-xl text-xs font-semibold capitalize"
                         style={
-                          (isFairPlayActive ? 'moves' : analyzeSub) === t
+                          activeSub === t
                             ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
                             : {color: 'var(--app-muted)'}
                         }
@@ -7267,7 +7477,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                     ))}
                   </div>
 
-                  {!isFairPlayActive && analyzeSub === 'lines' && (
+                  {!isFairPlayActive && !isSimpleReview && activeSub === 'lines' && (
                     <div className="space-y-1.5">
                       {engineLines.length === 0 ? (
                         <div className="py-6 text-center text-xs" style={{color: 'var(--app-muted)'}}>
@@ -7324,7 +7534,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                     </div>
                   )}
 
-                  {(analyzeSub === 'moves' || isFairPlayActive) && (
+                  {(activeSub === 'moves' || isFairPlayActive) && (
                     <div className="space-y-0.5">
                       {moveRows.length === 0 ? (
                         <div className="py-6 text-center text-xs" style={{color: 'var(--app-muted)'}}>
@@ -7374,7 +7584,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                     </div>
                   )}
 
-                  {!isFairPlayActive && analyzeSub === 'review' && (
+                  {!isFairPlayActive && activeSub === 'review' && (
                     <div className="space-y-3">
                       {reviewing ? (
                         <div className="space-y-2 py-2">
@@ -7494,7 +7704,8 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                     </div>
                   )}
                 </div>
-              )}
+                );
+              })()}
 
               {activeTab === 'puzzles' && (
                 <Suspense fallback={<PanelSuspenseFallback />}>
@@ -7944,7 +8155,10 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
 
                 {/* Board Frame with generous Eval Bar spacing */}
                 <div className="w-full shrink-0 app-surface rounded-3xl p-2 sm:p-2.5 flex items-stretch gap-3 sm:gap-3.5">
-                  {activeTab === 'analyze' && !isFairPlayActive && (
+                  {activeTab === 'analyze' &&
+                    !isFairPlayActive &&
+                    (settings.reviewViewMode ?? (playerRating.rating < 1200 ? 'simple' : 'advanced')) !==
+                      'simple' && (
                     <EvalBar score={latestEval} orientation={orientation} />
                   )}
                   <div className="relative flex-1 min-w-0 aspect-square rounded-xl overflow-hidden">
@@ -8087,7 +8301,7 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                       />
                     )}
 
-                    {/* Centered Quick Play CTA on idle starting Play board */}
+                    {/* Centered Quick Play CTA (or Goal-based Home) on idle starting Play board */}
                     {activeTab === 'play' &&
                       !isActiveMatch &&
                       !isMultiplayerGame &&
@@ -8096,32 +8310,63 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                       playPositionMode === 'standard' &&
                       !quickStartOpen &&
                       !boardIdleDismissed && (
-                        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-black/25 backdrop-blur-[1.5px]">
-                          <div className="rounded-2xl app-modal border app-border shadow-2xl px-6 py-5 text-center space-y-3 max-w-[260px] w-full">
-                            <div className="space-y-1">
-                              <div className="font-display text-base font-bold tracking-tight">
-                                Ready to Play
+                        <div className="absolute inset-0 z-20 flex items-center justify-center p-3 sm:p-4 bg-black/30 backdrop-blur-[2px]">
+                          {settings.homeMode === 'goal' ? (
+                            <GoalHomeCard
+                              variant="overlay"
+                              insight={buildPersonalCoachInsight(
+                                buildCombinedMistakeReport(savedGames, DEFAULT_MISTAKE_FILTERS, playerRating.rating),
+                                savedGames,
+                                puzzleStats
+                              )}
+                              streak={dailyPlan.streak}
+                              onPlayNow={() => setQuickStartOpen(true)}
+                              onContinueTraining={() => {
+                                setActiveTab('training');
+                                if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                                  setMobileSheetOpen(true);
+                                }
+                              }}
+                              onAnalyzeGame={() => {
+                                setActiveTab('analyze');
+                                if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                                  setMobileSheetOpen(true);
+                                }
+                              }}
+                              onOpenCoach={() => {
+                                setInsightsSubTab('mistakes');
+                                setActiveTab('insights');
+                              }}
+                              onSwitchToClassic={() => setSettings((p) => ({...p, homeMode: 'classic'}))}
+                              onExploreBoard={() => setBoardIdleDismissed(true)}
+                            />
+                          ) : (
+                            <div className="rounded-2xl app-modal border app-border shadow-2xl px-6 py-5 text-center space-y-3 max-w-[260px] w-full">
+                              <div className="space-y-1">
+                                <div className="font-display text-base font-bold tracking-tight">
+                                  Ready to Play
+                                </div>
+                                <p className="text-xs app-muted leading-snug">
+                                  Choose Stockfish, a bot, or Pass &amp; Play.
+                                </p>
                               </div>
-                              <p className="text-xs app-muted leading-snug">
-                                Choose Stockfish, a bot, or Pass &amp; Play.
-                              </p>
+                              <button
+                                type="button"
+                                onClick={() => setQuickStartOpen(true)}
+                                className="w-full min-h-[44px] px-5 rounded-xl app-primary-btn text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-md hover:opacity-95 transition-opacity"
+                              >
+                                <Play className="w-4 h-4 fill-current" />
+                                <span>Start Game</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setBoardIdleDismissed(true)}
+                                className="w-full py-1 text-xs font-medium app-muted hover:text-[var(--app-text)] transition-colors"
+                              >
+                                Explore board
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => setQuickStartOpen(true)}
-                              className="w-full min-h-[44px] px-5 rounded-xl app-primary-btn text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-md hover:opacity-95 transition-opacity"
-                            >
-                              <Play className="w-4 h-4 fill-current" />
-                              <span>Start Game</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setBoardIdleDismissed(true)}
-                              className="w-full py-1 text-xs font-medium app-muted hover:text-[var(--app-text)] transition-colors"
-                            >
-                              Explore board
-                            </button>
-                          </div>
+                          )}
                         </div>
                       )}
 
@@ -9156,6 +9401,16 @@ const AppWorkspace: React.FC<AppWorkspaceProps> = ({settings, setSettings}) => {
                   }}
                   onOpenPlayerByName={handleOpenPlayerByName}
                 />
+
+                {activeTab === 'play' &&
+                  isActiveMatch &&
+                  !gameOverText &&
+                  !isMultiplayerGame &&
+                  Boolean(settings.preMoveChecklist) && (
+                    <div className="pt-1.5">
+                      <ThinkingChecklistCard resetKey={currentPly} />
+                    </div>
+                  )}
                 </div>
               </div>
 

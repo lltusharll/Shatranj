@@ -6,6 +6,9 @@ export type MistakePatternId =
   | 'fork'
   | 'pin-skewer'
   | 'discovered-attack'
+  | 'overloaded-defender'
+  | 'deflection'
+  | 'decoy'
   | 'back-rank-mate'
   | 'missed-mate'
   | 'missed-tactic'
@@ -82,6 +85,30 @@ export const MISTAKE_PATTERN_META: Record<MistakePatternId, MistakePatternMeta> 
     shortLabel: 'Discovered',
     summary: 'Allowed an opponent to move one piece and unleash a hidden attack from behind.',
     drill: 'Look past the blocking piece whenever a slider faces your king or queen — expect the blocker to move with tempo.',
+    severityWeight: 1.15,
+  },
+  'overloaded-defender': {
+    id: 'overloaded-defender',
+    label: 'Overloaded defender',
+    shortLabel: 'Overloaded',
+    summary: 'One piece was asked to defend two threatened targets at once, letting the opponent overwhelm it.',
+    drill: 'Count how many key squares each defender protects — reinforce or trade before a single piece carries two duties.',
+    severityWeight: 1.15,
+  },
+  deflection: {
+    id: 'deflection',
+    label: 'Deflection',
+    shortLabel: 'Deflection',
+    summary: 'An opponent forcing move lured a critical defender away from your king, back rank, or another piece.',
+    drill: 'Before recapturing or chasing a piece, ask: what square or piece am I leaving unguarded?',
+    severityWeight: 1.15,
+  },
+  decoy: {
+    id: 'decoy',
+    label: 'Decoy / attraction',
+    shortLabel: 'Decoy',
+    summary: 'A check or bait move pulled your king or queen onto a vulnerable tactical square.',
+    drill: 'Check every follow-up fork, pin, or mate before accepting a free-looking sacrifice with your king or queen.',
     severityWeight: 1.15,
   },
   'back-rank-mate': {
@@ -658,6 +685,9 @@ function classifyMistakePatterns(
   let forkFound = false;
   let pinSkewerFound = false;
   let discoveredFound = false;
+  let overloadedFound = false;
+  let deflectionFound = false;
+  let decoyFound = false;
   let kingSafetyFound = false;
 
   const movedAfter = toIdx >= 0 ? afterParsed.board[toIdx] : null;
@@ -692,8 +722,54 @@ function classifyMistakePatterns(
     }
   }
 
-  // Check if any existing opponent slider pins/skewers mover's pieces or exposes a discovered check
+  // Helper: check whether piece at `defIdx` is the sole defender of `targetIdx`
+  const isSoleDefender = (board: FastBoard, defIdx: number, targetIdx: number, color: Color): boolean => {
+    const saved = board[defIdx];
+    if (!saved || saved.color !== color) return false;
+    const target = board[targetIdx];
+    if (!target || target.color !== color) return false;
+    const wasDefended = isAttackedFast(board, targetIdx, color);
+    if (!wasDefended) return false;
+    board[defIdx] = null;
+    const stillDefended = isAttackedFast(board, targetIdx, color);
+    board[defIdx] = saved;
+    return !stillDefended;
+  };
+
+  // Detect overloaded defenders: one friendly piece uniquely defending 2+ attacked valuable pieces
   const moverKingIdx = mover === 'w' ? afterParsed.wKing : afterParsed.bKing;
+  if (winLoss >= 7) {
+    const attackedValuable: number[] = [];
+    for (let idx = 0; idx < 64; idx += 1) {
+      const p = afterParsed.board[idx];
+      if (!p || p.color !== mover) continue;
+      if (p.type !== 'k' && PIECE_VAL[p.type] < 3) continue;
+      if (isAttackedFast(afterParsed.board, idx, opp)) {
+        attackedValuable.push(idx);
+      }
+    }
+    if (attackedValuable.length >= 2) {
+      const tempBoard = afterParsed.board.slice();
+      for (let dIdx = 0; dIdx < 64; dIdx += 1) {
+        const dp = tempBoard[dIdx];
+        if (!dp || dp.color !== mover) continue;
+        let soleCount = 0;
+        for (let t = 0; t < attackedValuable.length; t += 1) {
+          const tIdx = attackedValuable[t];
+          if (tIdx !== dIdx && isSoleDefender(tempBoard, dIdx, tIdx, mover)) {
+            soleCount += 1;
+            if (soleCount >= 2) {
+              overloadedFound = true;
+              break;
+            }
+          }
+        }
+        if (overloadedFound) break;
+      }
+    }
+  }
+
+  // Check if any existing opponent slider pins/skewers mover's pieces or exposes a discovered check
   if (winLoss >= 6) {
     for (let idx = 0; idx < 64; idx += 1) {
       const p = afterParsed.board[idx];
@@ -720,6 +796,7 @@ function classifyMistakePatterns(
     if (rFrom >= 0 && rTo >= 0 && afterParsed.board[rFrom]?.color === opp) {
       const simBoard = afterParsed.board.slice();
       const rp = simBoard[rFrom]!;
+      const capturedByReply = simBoard[rTo];
       simBoard[rFrom] = null;
       simBoard[rTo] = rp;
       if (!forkFound && countForkTargetsFast(simBoard, rTo, mover) >= 2) {
@@ -732,6 +809,39 @@ function classifyMistakePatterns(
       if (!discoveredFound && moverKingIdx >= 0 && isAttackedFast(simBoard, moverKingIdx, opp)) {
         const directCheck = countForkTargetsFast(simBoard, rTo, mover);
         if (directCheck === 0) discoveredFound = true;
+      }
+      // Deflection: reply captures or attacks a piece that was uniquely defending a high-value friendly target
+      if (!deflectionFound && winLoss >= 8 && capturedByReply && capturedByReply.color === mover && capturedByReply.type !== 'k') {
+        const prevBoard = afterParsed.board.slice();
+        for (let tIdx = 0; tIdx < 64; tIdx += 1) {
+          const tp = afterParsed.board[tIdx];
+          if (!tp || tp.color !== mover || tIdx === rTo) continue;
+          if (tp.type !== 'k' && PIECE_VAL[tp.type] < 5) continue;
+          if (isAttackedFast(simBoard, tIdx, opp) && isSoleDefender(prevBoard, rTo, tIdx, mover)) {
+            deflectionFound = true;
+            break;
+          }
+        }
+      }
+      // Decoy: opponent checks/offers a piece onto `rTo` that is capturable by mover's king/queen and leads to a tactic
+      const pvFollowUp = move.bestLinePvUci?.[2];
+      if (!decoyFound && winLoss >= 9 && pvFollowUp && pvFollowUp.length >= 4 && rp.type !== 'k') {
+        const fFrom = sqToIdx(pvFollowUp.slice(0, 2));
+        const fTo = sqToIdx(pvFollowUp.slice(2, 4));
+        const attractor = fFrom >= 0 ? simBoard[fFrom] : null;
+        if (attractor && attractor.color === mover && fTo === rTo && (attractor.type === 'k' || attractor.type === 'q')) {
+          const lureBoard = simBoard.slice();
+          lureBoard[fFrom] = null;
+          lureBoard[fTo] = attractor;
+          for (let idx = 0; idx < 64; idx += 1) {
+            const opPiece = lureBoard[idx];
+            if (!opPiece || opPiece.color !== opp) continue;
+            if (countForkTargetsFast(lureBoard, idx, mover) >= 2 || detectsPinOrSkewerFast(lureBoard, idx, mover)) {
+              decoyFound = true;
+              break;
+            }
+          }
+        }
       }
     }
   }
@@ -754,6 +864,9 @@ function classifyMistakePatterns(
   if (forkFound) secondary.push('fork');
   if (pinSkewerFound) secondary.push('pin-skewer');
   if (discoveredFound) secondary.push('discovered-attack');
+  if (overloadedFound) secondary.push('overloaded-defender');
+  if (deflectionFound) secondary.push('deflection');
+  if (decoyFound) secondary.push('decoy');
   if (kingSafetyFound) secondary.push('king-safety');
 
   // Choose most specific & actionable primary pattern
@@ -761,6 +874,9 @@ function classifyMistakePatterns(
   if (badTradeFound) primary = 'bad-trade';
   else if (forkFound) primary = 'fork';
   else if (discoveredFound) primary = 'discovered-attack';
+  else if (decoyFound) primary = 'decoy';
+  else if (deflectionFound) primary = 'deflection';
+  else if (overloadedFound) primary = 'overloaded-defender';
   else if (pinSkewerFound) primary = 'pin-skewer';
   else if (hangingFound) primary = 'hanging-piece';
   else if (

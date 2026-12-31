@@ -160,6 +160,33 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
   onOpenPlayerByName,
 }) => {
   const [sanInput, setSanInput] = useState('');
+  const [calcTier, setCalcTier] = useState<'all' | 'starter' | 'club' | 'advanced'>('all');
+
+  const calcTierMatches = (plyCount: number, tier: 'all' | 'starter' | 'club' | 'advanced') => {
+    if (tier === 'starter') return plyCount <= 3;
+    if (tier === 'club') return plyCount === 4;
+    if (tier === 'advanced') return plyCount >= 5;
+    return true;
+  };
+
+  const handleSelectTier = (tier: 'all' | 'starter' | 'club' | 'advanced') => {
+    setCalcTier(tier);
+    const firstIdx = BLIND_CALC_DRILLS.findIndex((d) => calcTierMatches(d.solutionSan.length, tier));
+    if (firstIdx >= 0) onSelectCalcIndex(firstIdx);
+  };
+
+  const calcAccuracyPlies = (() => {
+    let matched = 0;
+    const len = Math.min(calcUserSans.length, calcDrill.solutionSan.length);
+    for (let i = 0; i < len; i += 1) {
+      if (calcUserSans[i].replace(/[+#?!]+$/g, '') === calcDrill.solutionSan[i].replace(/[+#?!]+$/g, '')) {
+        matched += 1;
+      } else {
+        break;
+      }
+    }
+    return matched;
+  })();
 
   const handleSubmitSan = (e: React.FormEvent) => {
     e.preventDefault();
@@ -202,12 +229,40 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
       {/* ================= BLIND CALCULATION VARIATION TRAINER ================= */}
       {subTab === 'calc' && (
         <div className="space-y-3.5">
+          {/* Depth tier selector */}
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl app-surface-subtle">
+            {[
+              {id: 'all' as const, label: 'All'},
+              {id: 'starter' as const, label: '2–3 ply'},
+              {id: 'club' as const, label: '4 ply'},
+              {id: 'advanced' as const, label: '5+ ply'},
+            ].map((t) => {
+              const active = calcTier === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => handleSelectTier(t.id)}
+                  className="min-h-[28px] px-1.5 rounded-lg text-[10.5px] font-semibold transition-colors whitespace-nowrap"
+                  style={
+                    active
+                      ? {backgroundColor: 'var(--app-primary)', color: 'var(--app-primary-ink)'}
+                      : {color: 'var(--app-muted)'}
+                  }
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+
           <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="font-semibold">
+            <span className="font-semibold truncate">
               #{calcIndex + 1}/{calcTotal} · {calcDrill.title}
             </span>
-            <span className="font-mono text-[11px]" style={{color: 'var(--app-muted)'}}>
-              Solved {progress.calcSolvedIds.length}/{BLIND_CALC_DRILLS.length} · Streak {progress.calcStreak}
+            <span className="font-mono text-[11px] shrink-0" style={{color: 'var(--app-muted)'}}>
+              {progress.calcSolvedIds.length}/{BLIND_CALC_DRILLS.length}
+              {(progress.calcBestDepth ?? 0) > 0 ? ` · Max ${progress.calcBestDepth}p` : ''}
             </span>
           </div>
 
@@ -313,12 +368,26 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
             >
               <div className="flex items-center justify-between gap-2 text-xs font-bold">
                 <span className={calcStatus === 'solved' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}>
-                  {calcStatus === 'solved' ? 'Calculation Verified!' : 'Line Mismatch'}
+                  {calcStatus === 'solved'
+                    ? 'Calculation Verified!'
+                    : `Matched ${calcAccuracyPlies}/${calcDrill.solutionSan.length} plies`}
                 </span>
-                <span className="font-mono text-[11px]">
-                  Solution: {calcDrill.solutionSan.join(' ')}
+                <span className="font-mono text-[11px] truncate">
+                  {calcDrill.solutionSan.join(' ')}
                 </span>
               </div>
+              {calcStatus === 'wrong' && calcAccuracyPlies < calcDrill.solutionSan.length && (
+                <div className="text-[11px] font-medium opacity-85">
+                  First forcing move missed: ply {calcAccuracyPlies + 1}{' '}
+                  <span className="font-mono font-bold">{calcDrill.solutionSan[calcAccuracyPlies]}</span>
+                  {calcUserSans[calcAccuracyPlies] ? (
+                    <>
+                      {' '}
+                      (you entered <span className="font-mono">{calcUserSans[calcAccuracyPlies]}</span>)
+                    </>
+                  ) : null}
+                </div>
+              )}
               <p className="text-xs leading-relaxed opacity-90">{calcDrill.explanation}</p>
 
               {/* Visual Replay Controls */}
